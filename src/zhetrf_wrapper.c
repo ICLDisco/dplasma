@@ -71,8 +71,8 @@ dplasma_zhetrf_Destruct( parsec_taskpool_t *tp )
 
     dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
 
-    dplasma_private_memory_fini( pool_0 );
-    dplasma_private_memory_fini( pool_1 );
+    parsec_private_memory_fini( pool_0 );
+    parsec_private_memory_fini( pool_1 );
     free( pool_0 );
     free( pool_1 );
 

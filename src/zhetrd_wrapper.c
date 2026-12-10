@@ -110,10 +110,10 @@ cleanup:
         dplasma_unwrap_data_collection(ddc_T);
     }
     if( ddc_DE ) dplasma_unwrap_data_collection(ddc_DE);
-    dplasma_private_memory_fini( &pool[0] );
-    dplasma_private_memory_fini( &pool[1] );
-    dplasma_private_memory_fini( &pool[2] );
-    dplasma_private_memory_fini( &pool[3] );
+    parsec_private_memory_fini( &pool[0] );
+    parsec_private_memory_fini( &pool[1] );
+    parsec_private_memory_fini( &pool[2] );
+    parsec_private_memory_fini( &pool[3] );
     return *info;
 }
 

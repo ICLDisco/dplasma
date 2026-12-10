@@ -97,7 +97,7 @@ void dplasma_zherbt_Destruct( parsec_taskpool_t *tp )
     dplasma_clean_adtt_all_loc(ddc_T, MAX_SHAPES);
 
     for( int i = 0; i < 4; i++ ) {
-        dplasma_private_memory_fini( pool[i] );
+        parsec_private_memory_fini( pool[i] );
         free( pool[i] );
     }
 

@@ -160,7 +160,7 @@ dplasma_zunglq_Destruct( parsec_taskpool_t *tp )
     dplasma_clean_adtt_all_loc(ddc_T, MAX_SHAPES);
     dplasma_clean_adtt_all_loc(ddc_Q, MAX_SHAPES);
 
-    dplasma_private_memory_fini( parsec_zunglq->_g_p_work );
+    parsec_private_memory_fini( parsec_zunglq->_g_p_work );
     free( parsec_zunglq->_g_p_work );
 
     parsec_taskpool_free(tp);

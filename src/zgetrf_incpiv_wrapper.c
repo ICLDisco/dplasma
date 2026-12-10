@@ -177,7 +177,7 @@ dplasma_zgetrf_incpiv_Destruct( parsec_taskpool_t *tp )
     dplasma_clean_adtt_all_loc(ddc_L, MAX_SHAPES);
     dplasma_clean_adtt_all_loc(ddc_IPIV, MAX_SHAPES);
 
-    dplasma_private_memory_fini( parsec_zgetrf_incpiv->_g_work_pool );
+    parsec_private_memory_fini( parsec_zgetrf_incpiv->_g_work_pool );
     free( parsec_zgetrf_incpiv->_g_work_pool );
 
     parsec_taskpool_free(tp);

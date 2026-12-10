@@ -411,8 +411,8 @@ dplasma_zgebrd_ge2gbx_Destruct( parsec_taskpool_t *tp)
     dplasma_clean_adtt_all_loc(ddc_Band, MAX_SHAPES);
     dplasma_matrix_del2arena( &parsec_zgebrd_ge2gb->arenas_datatypes[PARSEC_zgebrd_ge2gb_LITTLE_T_ADT_IDX] );
 
-    dplasma_private_memory_fini( parsec_zgebrd_ge2gb->_g_p_work );
-    dplasma_private_memory_fini( parsec_zgebrd_ge2gb->_g_p_tau  );
+    parsec_private_memory_fini( parsec_zgebrd_ge2gb->_g_p_work );
+    parsec_private_memory_fini( parsec_zgebrd_ge2gb->_g_p_tau  );
     free( parsec_zgebrd_ge2gb->_g_p_work );
     free( parsec_zgebrd_ge2gb->_g_p_tau  );
 

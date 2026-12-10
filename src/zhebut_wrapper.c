@@ -75,7 +75,7 @@ dplasma_zhebut_Destruct( parsec_taskpool_t *tp )
 
     /* The datatypes of the segments and the pool are not used anymore */
     parsec_seg_dc_free(seg_descA);
-    dplasma_private_memory_fini(pool_0);
+    parsec_private_memory_fini(pool_0);
     free(pool_0);
 }
 
@@ -125,7 +125,7 @@ dplasma_zgebut_Destruct( parsec_taskpool_t *tp )
 
     /* The datatypes of the segments and the pool are not used anymore */
     parsec_seg_dc_free(seg_descA);
-    dplasma_private_memory_fini(pool_0);
+    parsec_private_memory_fini(pool_0);
     free(pool_0);
 }
 
@@ -171,7 +171,7 @@ dplasma_zgebmm_Destruct( parsec_taskpool_t *tp )
 
     /* The datatypes of the segments and the pool are not used anymore */
     parsec_seg_dc_free(seg_descA);
-    dplasma_private_memory_fini(pool_0);
+    parsec_private_memory_fini(pool_0);
     free(pool_0);
 }
 

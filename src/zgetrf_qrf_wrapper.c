@@ -307,8 +307,8 @@ dplasma_zgetrf_qrf_Destruct( parsec_taskpool_t *tp )
     dplasma_matrix_del2arena( &parsec_zgetrf_qrf->arenas_datatypes[PARSEC_zgetrf_qrf_ReduceVec_ADT_IDX ] );
     dplasma_matrix_del2arena( &parsec_zgetrf_qrf->arenas_datatypes[PARSEC_zgetrf_qrf_CHOICE_ADT_IDX    ] );
 
-    dplasma_private_memory_fini( parsec_zgetrf_qrf->_g_p_work );
-    dplasma_private_memory_fini( parsec_zgetrf_qrf->_g_p_tau  );
+    parsec_private_memory_fini( parsec_zgetrf_qrf->_g_p_work );
+    parsec_private_memory_fini( parsec_zgetrf_qrf->_g_p_tau  );
 
     if ( parsec_zgetrf_qrf->_g_getrfdata != NULL )
         free( parsec_zgetrf_qrf->_g_getrfdata );
