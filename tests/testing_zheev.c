@@ -381,4 +381,9 @@ static void warmup_zherbt(int rank, int random_seed, int uplo, parsec_context_t 
     }
 
     dplasma_zherbt_Destruct(zherbt);
+
+    parsec_data_free(dcA.mat); dcA.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    parsec_data_free(dcT.mat); dcT.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT );
 }

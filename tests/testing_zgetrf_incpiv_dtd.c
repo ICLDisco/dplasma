@@ -654,4 +654,10 @@ static void warmup_zgetrf(int rank, int random_seed, parsec_context_t *parsec)
 
     dplasma_zgetrf_incpiv_Destruct(zgetrf_incpiv);
 
+    parsec_data_free(dcA.mat); dcA.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    parsec_data_free(dcL.mat); dcL.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcL );
+    parsec_data_free(dcIPIV.mat); dcIPIV.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcIPIV );
 }
