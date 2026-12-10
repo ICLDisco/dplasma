@@ -8,16 +8,46 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
+
+#define MAX_SHAPES 4
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A1_SHAPE 0
+#define A2_SHAPE 1
+#define V_SHAPE 2
+#define T_SHAPE 3
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
-descA1 [type = "parsec_tiled_matrix_t*"]
-descA2 [type = "parsec_tiled_matrix_t*" aligned=descA1]
-descV  [type = "parsec_tiled_matrix_t*" aligned=descA1]
-descT  [type = "parsec_tiled_matrix_t*" aligned=descA1]
+ddescA1 [type = "dplasma_data_collection_t*"]
+descA1  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA1)->dc_original"]
+ddescA2 [type = "dplasma_data_collection_t*" aligned=ddescA1]
+descA2  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA2)->dc_original" aligned=ddescA1]
+ddescV [type = "dplasma_data_collection_t*" aligned=ddescA1]
+descV  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescV)->dc_original" aligned=ddescA1]
+ddescT [type = "dplasma_data_collection_t*" aligned=ddescA1]
+descT  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescT)->dc_original" aligned=ddescA1]
 
 p_work [type = "parsec_memory_pool_t *"]
 
@@ -30,25 +60,34 @@ ztsmqr_ztsmqr(k, n)
 
   : descA2(0,n)
 
-  RW    A1 <- (k == 0)           ? descA1(0, n) : A1 ztsmqr_ztsmqr(k-1, n)
-           -> (k == descV->nt-1) ? descA1(0, n) : A1 ztsmqr_ztsmqr(k+1, n)
+  RW    A1 <- (k == 0) ? ddescA1(0, n)  [ type = %{ return ADTT_MEM_IN(A1, 0, n); %}
+                                          type_data = %{ return ADTT_MEM_IN_DATA(A1, 0, n); %} ]
+           <- !(k == 0) ? A1 ztsmqr_ztsmqr(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A1, 0, n); %} ]
+           -> (k == descV->nt-1) ? ddescA1(0, n)  [ type = %{ return ADTT_MEM_OUT(A1, A1, 0, n); %}
+                                                    type_data = %{ return ADTT_MEM_OUT_DATA(A1, 0, n); %} ]
+           -> !(k == descV->nt-1) ? A1 ztsmqr_ztsmqr(k+1, n)
 
-  RW    A2 <- (k == 0)           ? descA2(0, n) : A2 ztsmqr_ztsmqr(k-1, n)
-           -> (k == descV->nt-1) ? descA2(0, n) : A2 ztsmqr_ztsmqr(k+1, n)
+  RW    A2 <- (k == 0) ? ddescA2(0, n)  [ type = %{ return ADTT_MEM_IN(A2, 0, n); %}
+                                          type_data = %{ return ADTT_MEM_IN_DATA(A2, 0, n); %} ]
+           <- !(k == 0) ? A2 ztsmqr_ztsmqr(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, n); %} ]
+           -> (k == descV->nt-1) ? ddescA2(0, n)  [ type = %{ return ADTT_MEM_OUT(A2, A2, 0, n); %}
+                                                    type_data = %{ return ADTT_MEM_OUT_DATA(A2, 0, n); %} ]
+           -> !(k == descV->nt-1) ? A2 ztsmqr_ztsmqr(k+1, n)
 
-  READ  V  <- V read_VT(k)
-  READ  T  <- T read_VT(k)                                 [type_remote = LITTLE_T]
+  READ  V  <- V read_VT(k)  [ type_remote = %{ return ADTT_REMOTE(V, 0, k); %} ]
+  READ  T  <- T read_VT(k)  [ type_remote = %{ return ADTT_REMOTE(T, 0, k); %} ]
 
 BODY
 {
+    int ld_T = LDA(ddescT, T);
     dplasma_complex64_t *lA1 = ((dplasma_complex64_t*)A1) + k * descA1->nb;
 
     int tempm  = descA1->m - k * descA1->nb;
     int tempnn = (n == (descA2->nt-1)) ? (descA2->n - n * descA2->nb) : descA2->nb;
     int tempkk = (k == (descV->nt -1)) ? (descV->n  - k * descV->nb ) : descV->nb;
-    int ldv  = BLKLDD( descV,  0 );
-    int lda1 = BLKLDD( descA1, 0 );
-    int lda2 = BLKLDD( descA2, 0 );
+    int ldv = LDA(ddescV, V);
+    int lda1 = LDA(ddescA1, A1);
+    int lda2 = LDA(ddescA2, A2);
 
     printlog("CORE_ztsmqr(%d, %d)\n", k, n);
 
@@ -60,7 +99,7 @@ BODY
         lA1, lda1,
         A2,  lda2,
         V,   ldv,
-        T,   descT->mb,
+        T,   ld_T,
         p_elem_W, descT->mb);
 
     parsec_private_memory_push( p_work, p_elem_W );
@@ -73,11 +112,13 @@ read_VT(k) [profile = off]
 
   : descV(0, k)
 
-  READ V <- descV(0, k)
+  READ V <- ddescV(0, k)  [ type = %{ return ADTT_MEM_IN(V, 0, k); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(V, 0, k); %} ]
          -> V ztsmqr_ztsmqr(k, 0 .. descA2->nt-1)
 
-  READ T <- descT(0, k)                         /*[type = LITTLE_T type_data = LITTLE_T]*/
-         -> T ztsmqr_ztsmqr(k, 0 .. descA2->nt-1) [type_remote = LITTLE_T]
+  READ T <- ddescT(0, k)  [ type = %{ return ADTT_MEM_IN(T, 0, k); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(T, 0, k); %} ]
+         -> T ztsmqr_ztsmqr(k, 0 .. descA2->nt-1)
 BODY
 {
     /* nothing */
@@ -159,22 +200,35 @@ dplasma_zgeqrfr_tsmqr_New( parsec_tiled_matrix_t *A1,
 {
     parsec_taskpool_t* tp;
 
-    tp = (parsec_taskpool_t*)parsec_zgeqrfr_tsmqr_new( A1,
-                                                       A2,
-                                                       V,
-                                                       T,
-                                                       (parsec_memory_pool_t*)work );
-    /* Default type */
-    dplasma_add2arena_rectangle( &((parsec_zgeqrfr_tsmqr_taskpool_t*)tp)->arenas_datatypes[PARSEC_zgeqrfr_tsmqr_DEFAULT_ADT_IDX],
-                                 A1->mb*A1->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, A1->mb , A1->nb, -1);
+    dplasma_data_collection_t * ddc_A1 = dplasma_wrap_data_collection(A1);
+    dplasma_data_collection_t * ddc_A2 = dplasma_wrap_data_collection(A2);
+    dplasma_data_collection_t * ddc_V = dplasma_wrap_data_collection(V);
+    dplasma_data_collection_t * ddc_T = dplasma_wrap_data_collection(T);
 
-    /* Little T */
-    dplasma_add2arena_rectangle( &((parsec_zgeqrfr_tsmqr_taskpool_t*)tp)->arenas_datatypes[PARSEC_zgeqrfr_tsmqr_LITTLE_T_ADT_IDX],
-                                 T->mb*T->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, T->mb, T->nb, -1);
+    tp = (parsec_taskpool_t*)parsec_zgeqrfr_tsmqr_new( ddc_A1,
+                                                       ddc_A2,
+                                                       ddc_V,
+                                                       ddc_T,
+                                                       (parsec_memory_pool_t*)work);
+
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A1,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_A2,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_V,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_T,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    assert(shape == MAX_SHAPES);
 
     return tp;
 }
@@ -202,12 +256,23 @@ dplasma_zgeqrfr_tsmqr_New( parsec_tiled_matrix_t *A1,
 void
 dplasma_zgeqrfr_tsmqr_Destruct( parsec_taskpool_t *tp )
 {
-    parsec_zgeqrfr_tsmqr_taskpool_t *parsec_zgeqrfr_tsmqr = (parsec_zgeqrfr_tsmqr_taskpool_t *)tp;
+    parsec_zgeqrfr_tsmqr_taskpool_t *tp_ = (parsec_zgeqrfr_tsmqr_taskpool_t *)tp;
+    dplasma_data_collection_t * ddc_A1 = tp_->_g_ddescA1;
+    dplasma_data_collection_t * ddc_A2 = tp_->_g_ddescA2;
+    dplasma_data_collection_t * ddc_V = tp_->_g_ddescV;
+    dplasma_data_collection_t * ddc_T = tp_->_g_ddescT;
 
-    dplasma_matrix_del2arena( &parsec_zgeqrfr_tsmqr->arenas_datatypes[PARSEC_zgeqrfr_tsmqr_DEFAULT_ADT_IDX ] );
-    dplasma_matrix_del2arena( &parsec_zgeqrfr_tsmqr->arenas_datatypes[PARSEC_zgeqrfr_tsmqr_LITTLE_T_ADT_IDX] );
+    dplasma_clean_adtt_all_loc(ddc_A1, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_A2, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_V, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_T, MAX_SHAPES);
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A1);
+    dplasma_unwrap_data_collection(ddc_A2);
+    dplasma_unwrap_data_collection(ddc_V);
+    dplasma_unwrap_data_collection(ddc_T);
 }
 
 %}
