@@ -64,7 +64,7 @@ int main(int argc, char ** argv)
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
 
 
-    PASTE_CODE_ALLOCATE_MATRIX(dcC0, check,
+    PASTE_CODE_ALLOCATE_MATRIX(dcC0, 1,
         parsec_matrix_block_cyclic, (&dcC0, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, MB, NB, LDC, N, 0, 0,
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
