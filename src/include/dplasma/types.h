@@ -73,7 +73,14 @@ dplasma_add2arena_lower( parsec_arena_datatype_t *adt, size_t elem_size, size_t 
 static inline int
 dplasma_matrix_del2arena( parsec_arena_datatype_t *adt )
 {
-    return dplasma_cleanup_datatype( &adt->opaque_dtt );
+    int rc = dplasma_cleanup_datatype( &adt->opaque_dtt );
+    /* Release the arena reference obtained by dplasma_get_or_construct_adt.
+     * The taskpool destructor does not release the arenas_datatypes it was
+     * given. */
+    if( NULL != adt->arena ) {
+        PARSEC_OBJ_RELEASE(adt->arena);
+    }
+    return rc;
 }
 
 #endif  /* DPLASMA_DATATYPE_H_HAS_BEEN_INCLUDED */
