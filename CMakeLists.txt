@@ -40,6 +40,10 @@ option(DPLASMA_WITH_SCALAPACK_WRAPPER
 option(DPLASMA_TRACE_KERNELS
   "Enable tracing dplasma kernel calls for debugging (slow)" OFF)
 
+option(DPLASMA_FULL_CONVERSION
+  "Convert LAPACK-layout input tiles to the tiled layout when they are read from the data collection (otherwise they are kept in LAPACK layout until a consumer needs the tiled one)" ON)
+mark_as_advanced(DPLASMA_FULL_CONVERSION)
+
 mark_as_advanced(DPLASMA_DEBUG_QR_PIVGEN)
 option(DPLASMA_DEBUG_QR_PIVGEN
   "Enable the QR pivgen testings" OFF)

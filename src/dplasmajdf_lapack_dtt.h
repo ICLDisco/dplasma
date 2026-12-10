@@ -109,6 +109,18 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
     return adt;
 }
 
+/* Datatype used by a memory input dep for the `type` / `type_data` attributes.
+ * With DPLASMA_FULL_CONVERSION (CMake option, ON by default) the tiles read
+ * from a LAPACK-layout collection are converted to the tiled layout; without
+ * it they stay in LAPACK layout. This is a project-wide setting, the JDFs
+ * must not override it.
+ */
+#if defined(DPLASMA_FULL_CONVERSION)
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
+#else
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
+#endif
+
 /* Shorthands for the type attributes of a flow, so that the JDF does not have
  * to carry a loc_<FLOW> variable per flow.
  *
@@ -125,8 +137,7 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
  *   ADTT_MEM_OUT(F, M, i, j)        type of a memory output dep of flow F
  *   ADTT_MEM_OUT_DATA(M, i, j)      type_data of a memory output dep
  *
- * The JDF must define M_SHAPE for each matrix and ADTT_READ (which decides
- * whether the memory input is converted to the tiled layout on read).
+ * The JDF must define M_SHAPE for each matrix.
  */
 #define ADTT_REMOTE(M, i, j) \
     ADTT_DC(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, TILED)
