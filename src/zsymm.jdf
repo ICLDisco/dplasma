@@ -56,6 +56,10 @@ plasma_right   [type="dplasma_enum_t" hidden=on default=dplasmaRight ]
 
 c [type="int" hidden=on default="( (side == dplasmaLeft) ? ((uplo == dplasmaLower) ? 0 : 1 ) : ((uplo == dplasmaLower) ? 2 : 3) )" ]
 
+/* Look ahead on the k dimension, as lookP/lookQ in GEMM: limits how many
+ * k-steps of A and B are read (and broadcast) ahead of the C updates */
+lookX  [type = "int" hidden=on default="dplasma_aux_getGEMMLookahead(descC)"]
+
 symm_in_A(m, n) [profile = off]
 // Execution space
 m = 0 .. descA->mt-1
@@ -68,6 +72,17 @@ n = ((uplo == plasma_upper) ? m : 0) .. ((uplo == plasma_upper) ? descA->nt-1 : 
        -> ((c == 0) || (c == 1)) && (m != n) ? A SYMM(n, 0..descC->nt-1, m)
        ->  (c == 2) || (c == 3)              ? B SYMM(0..descC->mt-1, n, m)
        -> ((c == 2) || (c == 3)) && (m != n) ? B SYMM(0..descC->mt-1, m, n)
+  /* Look ahead: A(m,n) is used at steps m and n, by rows (left) or columns (right) m and n.
+   * Release the read once rows/columns m and n completed step min(m,n)-lookX:
+   * ctls comes from the one with the smaller index, ctlg from the other one. */
+  CTL ctls <- ((c == 0) && (n >= lookX)) ? ctls SYMM(n, 0..descC->nt-1, n-lookX)
+           <- ((c == 1) && (m >= lookX)) ? ctls SYMM(m, 0..descC->nt-1, m-lookX)
+           <- ((c == 2) && (n >= lookX)) ? ctls SYMM(0..descC->mt-1, n, n-lookX)
+           <- ((c == 3) && (m >= lookX)) ? ctls SYMM(0..descC->mt-1, m, m-lookX)
+  CTL ctlg <- ((c == 0) && (m != n) && (n >= lookX)) ? ctlg SYMM(m, 0..descC->nt-1, n-lookX)
+           <- ((c == 1) && (m != n) && (m >= lookX)) ? ctlg SYMM(n, 0..descC->nt-1, m-lookX)
+           <- ((c == 2) && (m != n) && (n >= lookX)) ? ctlg SYMM(0..descC->mt-1, m, n-lookX)
+           <- ((c == 3) && (m != n) && (m >= lookX)) ? ctlg SYMM(0..descC->mt-1, n, m-lookX)
 BODY
 {
     /* nothing */
@@ -84,6 +99,9 @@ n = 0 .. descB->nt-1
   READ B <- ddescB(m, n)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
        -> (c == 0) || (c == 1) ? B SYMM(0..descB->mt-1, n, m)
        -> (c == 2) || (c == 3) ? A SYMM(m, 0..descB->nt-1, n)
+  /* Look ahead: B(m,n) is used at step m (left) or n (right) */
+  CTL ctlb <- ((c <  2) && (m >= lookX)) ? ctlb SYMM(0..descC->mt-1, n, m-lookX)
+           <- ((c >= 2) && (n >= lookX)) ? ctlb SYMM(m, 0..descC->nt-1, n-lookX)
 BODY
 {
     /* nothing */
@@ -119,6 +137,17 @@ RW    C <- ( k == 0 ) ? ddescC(m, n)                    [ shape = %{ SHAPE_FROM_
            ? ddescC( m, n )                             [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
         -> ( ( (side == plasma_left) && (k <  descC->mt-1) ) || ( (side == plasma_right) && (k <  descC->nt-1) ) )
            ? C SYMM(m, n, k+1)
+/* Look ahead: release the reads of A and B whose first use is step k+lookX */
+CTL   ctls  -> (c == 0) && ((k+lookX) == m) ? ctls symm_in_A(m .. descA->mt-1, m)
+            -> (c == 1) && ((k+lookX) == m) ? ctls symm_in_A(m, m .. descA->nt-1)
+            -> (c == 2) && ((k+lookX) == n) ? ctls symm_in_A(n .. descA->mt-1, n)
+            -> (c == 3) && ((k+lookX) == n) ? ctls symm_in_A(n, n .. descA->nt-1)
+CTL   ctlg  -> (c == 0) && ((k+lookX) <  m) ? ctlg symm_in_A(m, (k+lookX))
+            -> (c == 1) && ((k+lookX) <  m) ? ctlg symm_in_A((k+lookX), m)
+            -> (c == 2) && ((k+lookX) <  n) ? ctlg symm_in_A(n, (k+lookX))
+            -> (c == 3) && ((k+lookX) <  n) ? ctlg symm_in_A((k+lookX), n)
+CTL   ctlb  -> (k < (((c < 2) ? descC->mt : descC->nt)-lookX)) && (c <  2) ? ctlb symm_in_B((k+lookX), n)
+            -> (k < (((c < 2) ? descC->mt : descC->nt)-lookX)) && (c >= 2) ? ctlb symm_in_B(m, (k+lookX))
 BODY
 {
     dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.0;
