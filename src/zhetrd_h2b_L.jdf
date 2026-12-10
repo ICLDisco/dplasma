@@ -8,15 +8,38 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include "parsec/private_mempool.h"
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define T_SHAPE 1
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 ib     [type = "int"]
-descA  [type = "parsec_tiled_matrix_t*"]
-descT  [type = "parsec_tiled_matrix_t*" aligned=descA]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescT [type = "dplasma_data_collection_t*" aligned=ddescA]
+descT  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescT)->dc_original" aligned=ddescA]
 
 pool_3 [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t)*descT->nb*4 *descT->nb)"]
 pool_2 [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t)*descT->nb*2 *descT->nb)"]
@@ -27,10 +50,10 @@ pool_0 [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t)*des
 bcast_zgeqrt(k)
   k = 0..(descA->nt)-1-1
   : descA(k+1,k)
-  READ A <- A zgeqrt(k)
+  READ A <- A zgeqrt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
          -> (descA->mt>=(k+3)) ? F zunmqr(k, (k+2)..(descA->mt-1))
-  READ B <- B zgeqrt(k) [type_remote=LITTLE_T]
-         -> (descA->mt>=(k+3)) ? G zunmqr(k, (k+2)..(descA->mt-1)) [type_remote = LITTLE_T]
+  READ B <- B zgeqrt(k)  [ type_remote = %{ return ADTT_REMOTE(T, k+1, k); %} ]
+         -> (descA->mt>=(k+3)) ? G zunmqr(k, (k+2)..(descA->mt-1))
 
 ; (descA->nt-k)*(descA->nt-k)*(descA->nt-k)
 BODY
@@ -40,10 +63,10 @@ END
 zgeqrt_to_zherfb(k)
   k = 0..(descA->nt)-1-1
   : descA(k+1,k)
-  READ A <- A zgeqrt(k)
+  READ A <- A zgeqrt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
          -> C zherfb(k)
-  READ B <- B zgeqrt(k) [type_remote=LITTLE_T]
-         -> D zherfb(k) [type_remote=LITTLE_T]
+  READ B <- B zgeqrt(k)  [ type_remote = %{ return ADTT_REMOTE(T, k+1, k); %} ]
+         -> D zherfb(k)
 
 ; (descA->nt-k)*(descA->nt-k)*(descA->nt-k)
 BODY
@@ -66,18 +89,23 @@ zgeqrt(k)
   /* M == A(i,k+1) */
   /* V == A(m1,k+1) */
 
-  RW    A <- ((2+k)==descA->mt) & (k>=1) ? V ztsmqr_corner(k+1-2, k+1)
-          <- (0==k) ? descA(k+1,k)
-          <- (k>=1) & ((1+k)>=descA->mt) ? descA(k+1,k)
-          <- (k>=1) & (descA->mt>=(k+3)) ? M ztsmqr_hetra1(k+1-2, descA->mt-1, k+1)
+  RW    A <- ((2+k)==descA->mt) & (k>=1) ? V ztsmqr_corner(k+1-2, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
+          <- (0==k) ? ddescA(k+1,k)  [ type = %{ return ADTT_MEM_IN(A, k+1, k); %}
+                                       type_data = %{ return ADTT_MEM_IN_DATA(A, k+1, k); %} ]
+          <- (k>=1) & ((1+k)>=descA->mt) ? ddescA(k+1,k)  [ type = %{ return ADTT_MEM_IN(A, k+1, k); %}
+                                                            type_data = %{ return ADTT_MEM_IN_DATA(A, k+1, k); %} ]
+          <- (k>=1) & (descA->mt>=(k+3)) ? M ztsmqr_hetra1(k+1-2, descA->mt-1, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
           -> A zgeqrt_to_zherfb(k)
-          -> ((k+2)>=descA->mt) ? descA(k+1,k)
+          -> ((k+2)>=descA->mt) ? ddescA(k+1,k)  [ type = %{ return ADTT_MEM_OUT(A, A, k+1, k); %}
+                                                   type_data = %{ return ADTT_MEM_OUT_DATA(A, k+1, k); %} ]
           -> A bcast_zgeqrt(k)
           -> (descA->mt>=(k+3)) ? J ztsqrt(k, k+2)
-  RW    B <- descT(k+1,k)          /*[type = LITTLE_T type_data = LITTLE_T]*/
-          -> descT(k+1,k)            [type = LITTLE_T type_data = LITTLE_T]
-          -> B zgeqrt_to_zherfb(k)   [type_remote = LITTLE_T]
-          -> B bcast_zgeqrt(k)       [type_remote = LITTLE_T]
+  RW    B <- ddescT(k+1,k)  [ type = %{ return ADTT_MEM_IN(T, k+1, k); %}
+                              type_data = %{ return ADTT_MEM_IN_DATA(T, k+1, k); %} ]
+          -> ddescT(k+1,k)  [ type = %{ return ADTT_MEM_OUT(B, T, k+1, k); %}
+                              type_data = %{ return ADTT_MEM_OUT_DATA(T, k+1, k); %} ]
+          -> B zgeqrt_to_zherfb(k)
+          -> B bcast_zgeqrt(k)
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -87,16 +115,17 @@ zgeqrt(k)
 ; (descA->nt-k)*(descA->nt-k)*(descA->nt-k)
 
 BODY
+    int ld_B = LDA(ddescT, B);
 
   int tempkn = ((k+1)==((descA->nt)-1)) ? ((descA->n)-((k+1)*(descA->nb))) : (descA->nb);
-  int ldak = BLKLDD( descA, k+1 );
+  int ldak = LDA(ddescA, A);
 
   void *p_elem_A = parsec_private_memory_pop( pool_0 );
   void *p_elem_B = parsec_private_memory_pop( pool_1 );
 
   CORE_zgeqrt(tempkn, descA->nb, ib,
         A /* A(k+1,k) */, ldak, B /* T(k+1,k) */,
-        descT->mb, p_elem_A, p_elem_B );
+        ld_B, p_elem_A, p_elem_B );
 
   parsec_private_memory_push( pool_0, p_elem_A );
   parsec_private_memory_push( pool_1, p_elem_B );
@@ -121,12 +150,15 @@ zherfb(k)
   /* U == A(k+1,k+1) */
   /* W == A(m1,m1) */
 
-  READ  C <- A zgeqrt_to_zherfb(k)
-  READ  D <- B zgeqrt_to_zherfb(k)   [type_remote = LITTLE_T]
-  RW    E <- (0==k) ? descA(k+1,k+1)
-          <- (k>=1) & ((k+1)>=descA->mt) ? descA(k+1,k+1)
-          <- (k>=1) & (descA->mt>=(k+2)) ? W ztsmqr_corner(k+1-2, k+1)
-          -> ((2+k)>=descA->mt) ? descA(k+1,k+1)
+  READ  C <- A zgeqrt_to_zherfb(k)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
+  READ  D <- B zgeqrt_to_zherfb(k)  [ type_remote = %{ return ADTT_REMOTE(T, k+1, k); %} ]
+  RW    E <- (0==k) ? ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_IN(A, k+1, k+1); %}
+                                         type_data = %{ return ADTT_MEM_IN_DATA(A, k+1, k+1); %} ]
+          <- (k>=1) & ((k+1)>=descA->mt) ? ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_IN(A, k+1, k+1); %}
+                                                              type_data = %{ return ADTT_MEM_IN_DATA(A, k+1, k+1); %} ]
+          <- (k>=1) & (descA->mt>=(k+2)) ? W ztsmqr_corner(k+1-2, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
+          -> ((2+k)>=descA->mt) ? ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_OUT(E, A, k+1, k+1); %}
+                                                     type_data = %{ return ADTT_MEM_OUT_DATA(A, k+1, k+1); %} ]
           -> (descA->mt>=(k+3)) ? U ztsmqr_corner(k, k+2)
 
   /*
@@ -136,16 +168,18 @@ zherfb(k)
 ; (descA->nt-k)*(descA->nt-k)*(descA->nt-k)
 
 BODY
+    int ld_D = LDA(ddescT, D);
 
   int tempkn = ((k+1)==((descA->nt)-1)) ? ((descA->n)-((k+1)*(descA->nb))) : (descA->nb);
-  int ldak = BLKLDD( descA, k+1 );
+  int ldak = LDA(ddescA, C);
+  int ldak_E = LDA(ddescA, E);
 
   void *p_elem_A = parsec_private_memory_pop( pool_2 );
 
   CORE_zherfb(dplasmaLower, tempkn, tempkn,
         ib, descT->nb, C /* A(k+1,k) */,
-        ldak, D /* T(k+1,k) */, descT->mb,
-        E /* A(k+1,k+1) */, ldak, p_elem_A,
+        ldak, D /* T(k+1,k) */, ld_D,
+        E /* A(k+1,k+1) */, ldak_E, p_elem_A,
         descT->nb );
 
   parsec_private_memory_push( pool_2, p_elem_A );
@@ -172,10 +206,11 @@ zunmqr(k,m)
   /* Q == A(j,k+1) */
   /* V == A(m1,k+1) */
 
-  READ  F <- A bcast_zgeqrt(k)
-  READ  G <- B bcast_zgeqrt(k)  [type_remote = LITTLE_T]
-  RW    H <- (0==k) ? descA(m,k+1)
-          <- (k>=1) ? N ztsmqr_hetra1(k+1-2, m, k+1)
+  READ  F <- A bcast_zgeqrt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
+  READ  G <- B bcast_zgeqrt(k)  [ type_remote = %{ return ADTT_REMOTE(T, k+1, k); %} ]
+  RW    H <- (0==k) ? ddescA(m,k+1)  [ type = %{ return ADTT_MEM_IN(A, m, k+1); %}
+                                       type_data = %{ return ADTT_MEM_IN_DATA(A, m, k+1); %} ]
+          <- (k>=1) ? N ztsmqr_hetra1(k+1-2, m, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, m, k+1); %} ]
           -> (m>=(k+3)) ? Q ztsmqr(k, k+2, m)
           -> ((k+2)==m) & (descA->nt>=(k+2)) ? V ztsmqr_corner(m-2, m)
 
@@ -187,18 +222,19 @@ zunmqr(k,m)
 ; (descA->nt - k)*(descA->mt - m)*(descA->mt - m)
 
 BODY
+    int ld_G = LDA(ddescT, G);
 
   int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
   int tempkn = ((k+1)==((descA->nt)-1)) ? ((descA->n)-((k+1)*(descA->nb))) : (descA->nb);
-  int ldak = BLKLDD( descA, k+1 );
-  int ldam = BLKLDD( descA, m );
+  int ldak = LDA(ddescA, F);
+  int ldam = LDA(ddescA, H);
 
   void *p_elem_A = parsec_private_memory_pop( pool_1 );
 
   CORE_zunmqr(dplasmaRight, dplasmaNoTrans, tempmm,
         descA->nb, tempkn, ib,
         F /* A(k+1,k) */, ldak, G /* T(k+1,k) */,
-        descT->mb, H /* A(m,k+1) */, ldam,
+        ld_G, H /* A(m,k+1) */, ldam,
         p_elem_A, descT->nb );
 
   parsec_private_memory_push( pool_1, p_elem_A );
@@ -214,8 +250,9 @@ ztsqrt_out_A0(k,m1) [profile = off]
 
 :descA(k+1,k)
 
-RW J <- J ztsqrt(k,m1)
-     -> descA(k+1,k)
+RW J <- J ztsqrt(k,m1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
+     -> ddescA(k+1,k)  [ type = %{ return ADTT_MEM_OUT(J, A, k+1, k); %}
+                         type_data = %{ return ADTT_MEM_OUT_DATA(A, k+1, k); %} ]
 
 BODY
  /* Nothing */
@@ -227,12 +264,12 @@ bcast_ztsqrt(k,m1)
   k = 0..(descA->nt)-1-1
   m1 = k+2..descA->mt-1
   : descA(m1,k)
-  READ K <- K ztsqrt(k,m1)
+  READ K <- K ztsqrt(k,m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, 0); %} ]
          -> (m1>=(3+k)) ? O ztsmqr_hetra1(k, m1, (k+2)..(m1-1))
          -> (descA->mt>=(2+m1)) ? S ztsmqr(k, m1, (m1+1)..(descA->mt-1))
-  READ L <- L ztsqrt(k,m1) [type_remote=LITTLE_T]
-         -> (descA->mt>=(m1+2)) ? T ztsmqr(k, m1, (m1+1)..(descA->mt-1))   [type_remote = LITTLE_T]
-         -> (m1>=(k+3)) ? P ztsmqr_hetra1(k, m1, (k+2)..(m1-1))    [type_remote = LITTLE_T]
+  READ L <- L ztsqrt(k,m1)  [ type_remote = %{ return ADTT_REMOTE(T, m1, k); %} ]
+         -> (descA->mt>=(m1+2)) ? T ztsmqr(k, m1, (m1+1)..(descA->mt-1))
+         -> (m1>=(k+3)) ? P ztsmqr_hetra1(k, m1, (k+2)..(m1-1))
 
 ; (descA->nt - k)*(descA->mt - m1)*(descA->mt - m1)
 BODY
@@ -259,20 +296,24 @@ ztsqrt(k,m1)
   /* X == A(m1,k) */
   /* Y == T(m1,k) */
 
-  RW    J <- (m1==(2+k)) ? A zgeqrt(m1-2)
-          <- (m1>=(3+k)) ? J ztsqrt(k, m1-1)
+  RW    J <- (m1==(2+k)) ? A zgeqrt(m1-2)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
+          <- (m1>=(3+k)) ? J ztsqrt(k, m1-1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k); %} ]
           -> (descA->mt==(m1+1)) ? J ztsqrt_out_A0(k,m1)
           -> (descA->mt>=(m1+2)) ? J ztsqrt(k, m1+1)
-  RW    K <- ((m1+1)==descA->mt) & (k>=1) ? V ztsmqr_corner(k-1, descA->mt-1)
-          <- (0==k) ? descA(m1,k)
-          <- (descA->mt>=(m1+2)) & (k>=1) ? M ztsmqr_hetra1(k-1, descA->mt-1, m1)
+  RW    K <- ((m1+1)==descA->mt) & (k>=1) ? V ztsmqr_corner(k-1, descA->mt-1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, 0); %} ]
+          <- (0==k) ? ddescA(m1,k)  [ type = %{ return ADTT_MEM_IN(A, m1, k); %}
+                                      type_data = %{ return ADTT_MEM_IN_DATA(A, m1, k); %} ]
+          <- (descA->mt>=(m1+2)) & (k>=1) ? M ztsmqr_hetra1(k-1, descA->mt-1, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, 0); %} ]
           -> K bcast_ztsqrt(k, m1)
           -> X ztsmqr_corner(k, m1)
-          -> descA(m1,k)
-  RW    L <- descT(m1,k)             /*[type = LITTLE_T type_data = LITTLE_T]*/
-          -> L bcast_ztsqrt(k, m1)     [type_remote = LITTLE_T]
-          -> Y ztsmqr_corner(k, m1)    [type_remote = LITTLE_T]
-          -> descT(m1,k)               [type = LITTLE_T type_data = LITTLE_T]
+          -> ddescA(m1,k)  [ type = %{ return ADTT_MEM_OUT(K, A, m1, k); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(A, m1, k); %} ]
+  RW    L <- ddescT(m1,k)  [ type = %{ return ADTT_MEM_IN(T, m1, k); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(T, m1, k); %} ]
+          -> L bcast_ztsqrt(k, m1)
+          -> Y ztsmqr_corner(k, m1)
+          -> ddescT(m1,k)  [ type = %{ return ADTT_MEM_OUT(L, T, m1, k); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -282,17 +323,18 @@ ztsqrt(k,m1)
 ; (descA->nt - k)*(descA->mt - m1)*(descA->mt - m1)
 
 BODY
+    int ld_L = LDA(ddescT, L);
 
   int tempmm = ((m1)==((descA->mt)-1)) ? ((descA->m)-(m1*(descA->mb))) : (descA->mb);
-  int ldak = BLKLDD( descA, k+1 );
-  int ldam = BLKLDD( descA, m1 );
+  int ldak = LDA(ddescA, J);
+  int ldam_K = LDA(ddescA, K);
 
   void *p_elem_A = parsec_private_memory_pop( pool_0 );
   void *p_elem_B = parsec_private_memory_pop( pool_1 );
 
   CORE_ztsqrt(tempmm, descA->nb, ib,
         J /* A(k+1,k) */, ldak, K /* A(m1,k) */,
-        ldam, L /* T(m1,k) */, descT->mb,
+        ldam_K, L /* T(m1,k) */, ld_L,
         p_elem_A, p_elem_B );
 
   parsec_private_memory_push( pool_0, p_elem_A );
@@ -310,8 +352,9 @@ ztsmqr_hetra1_out_A0(k,m1,i) [profile = off]
 
   : descA(i, k+1)
 
-  RW M <- M ztsmqr_hetra1(k,m1,i)
-       -> descA(i,k+1)
+  RW M <- M ztsmqr_hetra1(k,m1,i)  [ type_remote = %{ return ADTT_REMOTE(A, i, k+1); %} ]
+       -> ddescA(i,k+1)  [ type = %{ return ADTT_MEM_OUT(M, A, i, k+1); %}
+                           type_data = %{ return ADTT_MEM_OUT_DATA(A, i, k+1); %} ]
 BODY
 /* nothing */
  printlog("ztsmqr_hetra1_out_A0(%d, %d, %d) A(%d, %d)[%p]\n",
@@ -337,19 +380,20 @@ ztsmqr_hetra1(k,m1,i)
   /* R == A(j,m1) */
   /* V == A(m1,k+1) */
 
-  RW    M <- (m1>=(2+i)) ? M ztsmqr_hetra1(k, m1-1, i)
-          <- ((1+i)==m1) ? V ztsmqr_corner(k, m1-1)
+  RW    M <- (m1>=(2+i)) ? M ztsmqr_hetra1(k, m1-1, i)  [ type_remote = %{ return ADTT_REMOTE(A, i, k+1); %} ]
+          <- ((1+i)==m1) ? V ztsmqr_corner(k, m1-1)  [ type_remote = %{ return ADTT_REMOTE(A, i, k+1); %} ]
           -> (descA->mt==(m1+1)) & ((k+2)==i) & (descA->nt>=(k+3)) ? A zgeqrt(i-1)
           -> (descA->mt==(m1+1)) & (i>=(k+3)) & (descA->nt>=(k+3)) ? K ztsqrt(k+1, i)
           -> (descA->mt>=(2+m1)) ? M ztsmqr_hetra1(k, m1+1, i)
           -> (descA->nt==i) ? M ztsmqr_hetra1_out_A0(k,m1,i)
           -> (descA->nt==(k+2)) & (i>=(descA->nt+1)) ? M ztsmqr_hetra1_out_A0(k,m1,i)
-  RW    N <- R ztsmqr(k, i, m1)
+  RW    N <- R ztsmqr(k, i, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, i); %} ]
           -> (i>=(k+3)) & (descA->nt>=(3+k)) ? R ztsmqr(k+1, i, m1)
-          -> (descA->nt==(k+2)) ? descA(m1,i)
+          -> (descA->nt==(k+2)) ? ddescA(m1,i)  [ type = %{ return ADTT_MEM_OUT(N, A, m1, i); %}
+                                                  type_data = %{ return ADTT_MEM_OUT_DATA(A, m1, i); %} ]
           -> (i==(k+2)) & (descA->nt>=(i+1)) ? H zunmqr(i-1, m1)
-  READ  O <- K bcast_ztsqrt(k, m1)
-  READ  P <- L bcast_ztsqrt(k, m1)    [type_remote = LITTLE_T]
+  READ  O <- K bcast_ztsqrt(k, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, 0); %} ]
+  READ  P <- L bcast_ztsqrt(k, m1)  [ type_remote = %{ return ADTT_REMOTE(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -357,10 +401,12 @@ ztsmqr_hetra1(k,m1,i)
   */
 
 BODY
+    int ld_P = LDA(ddescT, P);
 
   int tempmm = ((m1)==((descA->mt)-1)) ? ((descA->m)-(m1*(descA->mb))) : (descA->mb);
-  int ldai = BLKLDD( descA, i );
-  int ldam = BLKLDD( descA, m1 );
+  int ldai = LDA(ddescA, M);
+  int ldam = LDA(ddescA, N);
+  int ldam_O = LDA(ddescA, O);
   int ldwork = ((dplasmaLeft)==(dplasmaLeft)) ? (ib) : (descT->nb);
 
   void *p_elem_A = parsec_private_memory_pop( pool_1 );
@@ -369,8 +415,8 @@ BODY
         descA->nb, tempmm, descA->nb,
         descA->nb, ib, M /* A(i,k+1) */,
         ldai, N /* A(m1,i) */, ldam,
-        O /* A(m1,k) */, ldam, P /* T(m1,k) */,
-        descT->mb, p_elem_A, ldwork );
+        O /* A(m1,k) */, ldam_O, P /* T(m1,k) */,
+        ld_P, p_elem_A, ldwork );
 
   parsec_private_memory_push( pool_1, p_elem_A );
 
@@ -397,15 +443,16 @@ ztsmqr(k,m1,j)
   /* T == T(m1,k) */
   /* V == A(m1,k+1) */
 
-  RW    Q <- (m1>=(3+k)) ? Q ztsmqr(k, m1-1, j)
-          <- ((2+k)==m1) ? H zunmqr(m1-2, j)
+  RW    Q <- (m1>=(3+k)) ? Q ztsmqr(k, m1-1, j)  [ type_remote = %{ return ADTT_REMOTE(A, j, k+1); %} ]
+          <- ((2+k)==m1) ? H zunmqr(m1-2, j)  [ type_remote = %{ return ADTT_REMOTE(A, j, k+1); %} ]
           -> (j>=(2+m1)) ? Q ztsmqr(k, m1+1, j)
           -> ((1+m1)==j) ? V ztsmqr_corner(k, j)
-  RW    R <- (k>=1) ? N ztsmqr_hetra1(k-1, j, m1)
-          <- (0==k) ? descA(j,m1)
+  RW    R <- (k>=1) ? N ztsmqr_hetra1(k-1, j, m1)  [ type_remote = %{ return ADTT_REMOTE(A, j, m1); %} ]
+          <- (0==k) ? ddescA(j,m1)  [ type = %{ return ADTT_MEM_IN(A, j, m1); %}
+                                      type_data = %{ return ADTT_MEM_IN_DATA(A, j, m1); %} ]
           -> N ztsmqr_hetra1(k, j, m1)
-  READ  S <- K bcast_ztsqrt(k, m1)
-  READ  T <- L bcast_ztsqrt(k, m1)    [type_remote = LITTLE_T]
+  READ  S <- K bcast_ztsqrt(k, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, 0); %} ]
+  READ  T <- L bcast_ztsqrt(k, m1)  [ type_remote = %{ return ADTT_REMOTE(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -415,11 +462,13 @@ ztsmqr(k,m1,j)
 ; (descA->nt - k)*(descA->mt - j)*(descA->mt - m1)
 
 BODY
+    int ld_T = LDA(ddescT, T);
 
   int tempjj = ((j)==((descA->mt)-1)) ? ((descA->m)-(j*(descA->mb))) : (descA->mb);
   int tempmm = ((m1)==((descA->mt)-1)) ? ((descA->m)-(m1*(descA->mb))) : (descA->mb);
-  int ldaj = BLKLDD( descA, j );
-  int ldam = BLKLDD( descA, m1 );
+  int ldaj = LDA(ddescA, Q);
+  int ldaj_R = LDA(ddescA, R);
+  int ldam = LDA(ddescA, S);
   int ldwork = ((dplasmaRight)==(dplasmaLeft)) ? (ib) : (descT->nb);
 
   void *p_elem_A = parsec_private_memory_pop( pool_1 );
@@ -427,9 +476,9 @@ BODY
   CORE_ztsmqr(dplasmaRight, dplasmaNoTrans, tempjj,
         descA->nb, tempjj, tempmm,
         descA->nb, ib, Q /* A(j,k+1) */,
-        ldaj, R /* A(j,m1) */, ldaj,
+        ldaj, R /* A(j,m1) */, ldaj_R,
         S /* A(m1,k) */, ldam, T /* T(m1,k) */,
-        descT->mb, p_elem_A, ldwork );
+        ld_T, p_elem_A, ldwork );
 
   parsec_private_memory_push( pool_1, p_elem_A );
 
@@ -443,8 +492,9 @@ ztsmqr_corner_out_A0(k,m1) [profile = off]
   m1 = (descA->mt-1)
 
   : descA(k+1,k+1)
-  RW U <- U ztsmqr_corner(k,m1)
-       -> descA(k+1,k+1)
+  RW U <- U ztsmqr_corner(k,m1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
+       -> ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_OUT(U, A, k+1, k+1); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(A, k+1, k+1); %} ]
 BODY
 /* nothing */
  printlog("ztsmqr_corner_out_A0(%d, %d) A(%d, %d)[%p]\n",
@@ -487,12 +537,12 @@ ztsmqr_corner(k,m1)
   /* X == A(m1,k) */
   /* Y == T(m1,k) */
 
-  RW    U <- ((k+2)==m1) ? E zherfb(m1-2)
-          <- (m1>=(3+k)) ? U ztsmqr_corner(k, m1-1)
+  RW    U <- ((k+2)==m1) ? E zherfb(m1-2)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
+          <- (m1>=(3+k)) ? U ztsmqr_corner(k, m1-1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
           -> (descA->mt==(m1+1)) ? U ztsmqr_corner_out_A0(k,m1)
           -> (descA->mt>=(m1+2)) ? U ztsmqr_corner(k, m1+1)
-  RW    V <- ((k+2)==m1) ? H zunmqr(m1-2, m1)
-          <- (m1>=(k+3)) ? Q ztsmqr(k, m1-1, m1)
+  RW    V <- ((k+2)==m1) ? H zunmqr(m1-2, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, k+1); %} ]
+          <- (m1>=(k+3)) ? Q ztsmqr(k, m1-1, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, k+1); %} ]
 /*
  *            Not possible: because MT == descA->nt && descA->nt+1 == MT
  *        -> (descA->nt==m1) & (descA->nt==(k+2)) & ((descA->nt+1)==descA->mt) ? descA(m1,k+1)
@@ -502,13 +552,15 @@ ztsmqr_corner(k,m1)
           -> (descA->mt==(1+m1)) & (descA->mt==(k+3)) & (descA->nt>=descA->mt) ? A zgeqrt(m1-1)
           -> ((m1+1)==descA->mt) & (m1>=(3+k)) & (descA->nt>=(k+3)) ? K ztsqrt(k+1, m1)
           -> (descA->mt>=(m1+2)) ? M ztsmqr_hetra1(k, m1+1, m1)
-  RW    W <- (0==k) ? descA(m1,m1)
-          <- (k>=1) ? W ztsmqr_corner(k-1, m1)
+  RW    W <- (0==k) ? ddescA(m1,m1)  [ type = %{ return ADTT_MEM_IN(A, m1, m1); %}
+                                       type_data = %{ return ADTT_MEM_IN_DATA(A, m1, m1); %} ]
+          <- (k>=1) ? W ztsmqr_corner(k-1, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, m1); %} ]
           -> (m1>=(k+3)) & (descA->nt>=(k+3)) ? W ztsmqr_corner(k+1, m1)
-          -> (descA->nt==(k+2)) ? descA(m1,m1)
+          -> (descA->nt==(k+2)) ? ddescA(m1,m1)  [ type = %{ return ADTT_MEM_OUT(W, A, m1, m1); %}
+                                                   type_data = %{ return ADTT_MEM_OUT_DATA(A, m1, m1); %} ]
           -> ((k+2)==m1) & (descA->nt>=(k+3)) ? E zherfb(m1-1)
-  READ  X <- K ztsqrt(k, m1)
-  READ  Y <- L ztsqrt(k, m1) [type_remote = LITTLE_T]
+  READ  X <- K ztsqrt(k, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, 0); %} ]
+  READ  Y <- L ztsqrt(k, m1)  [ type_remote = %{ return ADTT_REMOTE(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -516,10 +568,13 @@ ztsmqr_corner(k,m1)
   */
 
 BODY
+    int ld_Y = LDA(ddescT, Y);
 
   int tempmm = ((m1)==((descA->mt)-1)) ? ((descA->m)-(m1*(descA->mb))) : (descA->mb);
-  int ldak = BLKLDD( descA, k+1 );
-  int ldam = BLKLDD( descA, m1 );
+  int ldak = LDA(ddescA, U);
+  int ldam_V = LDA(ddescA, V);
+  int ldam_W = LDA(ddescA, W);
+  int ldam_X = LDA(ddescA, X);
   int ldwork = descT->nb;
 
   void *p_elem_A = parsec_private_memory_pop( pool_3 );
@@ -528,9 +583,9 @@ BODY
         descA->nb, tempmm, tempmm,
         descA->nb, ib, descT->nb,
         U /* A(k+1,k+1) */, ldak, V /* A(m1,k+1) */,
-        ldam, W /* A(m1,m1) */, ldam,
-        X /* A(m1,k) */, ldam, Y /* T(m1,k) */,
-        descT->mb, p_elem_A, ldwork );
+        ldam_V, W /* A(m1,m1) */, ldam_W,
+        X /* A(m1,k) */, ldam_X, Y /* T(m1,k) */,
+        ld_Y, p_elem_A, ldwork );
 
   parsec_private_memory_push( pool_3, p_elem_A );
 

@@ -10,12 +10,17 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "cores/core_blas.h"
 
 #include "parsec/private_mempool.h"
 
 #include "zherbt_L.h"
+
+/* Number of shapes registered below; must match the *_SHAPE defines of
+ * zherbt_L.jdf */
+#define MAX_SHAPES 2
 
 parsec_taskpool_t *
 dplasma_zherbt_New( dplasma_enum_t uplo, int IB,
@@ -43,19 +48,20 @@ dplasma_zherbt_New( dplasma_enum_t uplo, int IB,
     parsec_private_memory_init( pool[3], (sizeof(dplasma_complex64_t)*T->nb*4 *T->nb) );
 
     if( dplasmaLower == uplo ) {
-        parsec_zherbt = parsec_zherbt_L_new(uplo, IB,
-                                          A,
-                                          T,
-                                          pool[3], pool[2], pool[1], pool[0]);
-        dplasma_add2arena_rectangle( &parsec_zherbt->arenas_datatypes[PARSEC_zherbt_L_DEFAULT_ADT_IDX],
-                                     A->mb*A->nb*sizeof(dplasma_complex64_t),
-                                     PARSEC_ARENA_ALIGNMENT_SSE,
-                                     parsec_datatype_double_complex_t, A->mb, A->nb, -1);
-        dplasma_add2arena_rectangle( &parsec_zherbt->arenas_datatypes[PARSEC_zherbt_L_LITTLE_T_ADT_IDX],
-                                     T->mb*T->nb*sizeof(dplasma_complex64_t),
-                                     PARSEC_ARENA_ALIGNMENT_SSE,
-                                     parsec_datatype_double_complex_t, T->mb, T->nb, -1);
+        dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection(A);
+        dplasma_data_collection_t * ddc_T = dplasma_wrap_data_collection(T);
+        int shape = 0;
 
+        parsec_zherbt = parsec_zherbt_L_new(uplo, IB,
+                                          ddc_A,
+                                          ddc_T,
+                                          pool[3], pool[2], pool[1], pool[0]);
+
+        dplasma_setup_adtt_all_loc( ddc_A, parsec_datatype_double_complex_t,
+                                    PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/, &shape );
+        dplasma_setup_adtt_all_loc( ddc_T, parsec_datatype_double_complex_t,
+                                    PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/, &shape );
+        assert(shape == MAX_SHAPES);
     }
 
     return (parsec_taskpool_t*)parsec_zherbt;
@@ -67,8 +73,11 @@ void dplasma_zherbt_Destruct( parsec_taskpool_t *tp )
 
     if( dplasmaLower == parsec_zherbt->_g_uplo ) {
 
-        dplasma_matrix_del2arena( &parsec_zherbt->arenas_datatypes[PARSEC_zherbt_L_DEFAULT_ADT_IDX   ] );
-        dplasma_matrix_del2arena( &parsec_zherbt->arenas_datatypes[PARSEC_zherbt_L_LITTLE_T_ADT_IDX  ] );
+        dplasma_data_collection_t * ddc_A = parsec_zherbt->_g_ddescA;
+        dplasma_data_collection_t * ddc_T = parsec_zherbt->_g_ddescT;
+
+        dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+        dplasma_clean_adtt_all_loc(ddc_T, MAX_SHAPES);
 
         parsec_private_memory_fini( parsec_zherbt->_g_pool_0 );
         free( parsec_zherbt->_g_pool_0 );
@@ -80,5 +89,8 @@ void dplasma_zherbt_Destruct( parsec_taskpool_t *tp )
         free( parsec_zherbt->_g_pool_3 );
 
         parsec_taskpool_free(tp);
+
+        dplasma_unwrap_data_collection(ddc_A);
+        dplasma_unwrap_data_collection(ddc_T);
     }
 }
