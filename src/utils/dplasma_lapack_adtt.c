@@ -47,6 +47,136 @@ static parsec_key_fn_t dtt_lapack_key_fns = {
 parsec_hash_table_t *dplasma_datatypes_lapack_helper = NULL;
 
 /*************************************************************/
+/* Per-thread cache of the lookups.                          */
+/*************************************************************/
+
+/*
+ * The bodies of the tasks look up the LAPACK information of the copies they
+ * get (LDA and the reshaping macros of dplasmajdf_lapack_dtt.h), several times
+ * per task. All the tiles of a collection share one datatype, so these lookups
+ * all go to one entry, in one bucket of the table, under one lock: with small
+ * tiles, the workers spend more time waiting for that lock than computing.
+ * So each thread keeps the last entries it found.
+ *
+ * When the entries go away. An entry is added by dplasma_set_datatype_info()
+ * when a taskpool sets up the datatypes of one of the collections it wraps
+ * (dplasma_setup_adtt_all_loc() in the *_New() functions); a later setup of
+ * the same key keeps the entry already there. It is removed by
+ * dplasma_cleanup_datatype_info() when that taskpool is destroyed
+ * (dplasma_clean_adtt_all_loc() in the *_Destruct() functions), and the
+ * entries left are removed when the PaRSEC context is finalized. A taskpool
+ * can be destroyed while others run: the recursive algorithms destroy each
+ * sub-taskpool in its completion callback, on a worker thread, while the
+ * tasks of the parent taskpool and of the other sub-taskpools keep looking up
+ * their own entries.
+ *
+ * What a cached entry relies on. The keys hold the address of the wrapped
+ * collection, and each taskpool wraps its own collections, so the entries of
+ * a taskpool are looked up only while it runs, and removed only once it is
+ * done. A lookup therefore never runs at the same time as the removal of the
+ * entry it finds. This is not new: the lookups have always returned pointers
+ * into the entry, used after the bucket lock is released.
+ *
+ * What the generation is for. Once a taskpool is destroyed, a collection of a
+ * later taskpool can be allocated at the address of one of its collections,
+ * and then looks up the same keys, which now name new entries. A thread must
+ * not find the old entries in its cache. So every removal starts a new
+ * generation of the table before freeing the entry, and each thread tags the
+ * entries it keeps with the generation it read before looking them up. The
+ * *_Destruct() functions remove the entries of a collection before freeing
+ * it, and a free() synchronizes with the malloc() that reuses its memory: the
+ * tasks that use the later collection thus read the new generation, and miss
+ * on the old entries.
+ *
+ * The cost of this is that destroying any taskpool makes each thread miss
+ * once on every key it looks up next; with the recursive algorithms, this
+ * happens for each task of the parent taskpool.
+ *
+ * The lookups read the generation with an atomic load, which is a plain load
+ * on x86 and adds no read-modify-write to their path; only the removals write
+ * it. It has 64 bits, so that it does not wrap.
+ */
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)
+#include <stdatomic.h>
+#define DPLASMA_ADTT_TLS _Thread_local
+static _Atomic uint64_t dplasma_adtt_generation = 1;
+#define DPLASMA_ADTT_GENERATION_READ() \
+    atomic_load_explicit(&dplasma_adtt_generation, memory_order_acquire)
+#define DPLASMA_ADTT_GENERATION_NEXT() \
+    ((void)atomic_fetch_add_explicit(&dplasma_adtt_generation, 1, memory_order_seq_cst))
+#elif defined(__GNUC__)
+#define DPLASMA_ADTT_TLS __thread
+static uint64_t dplasma_adtt_generation = 1;
+#define DPLASMA_ADTT_GENERATION_READ() \
+    __atomic_load_n(&dplasma_adtt_generation, __ATOMIC_ACQUIRE)
+#define DPLASMA_ADTT_GENERATION_NEXT() \
+    ((void)__atomic_fetch_add(&dplasma_adtt_generation, 1, __ATOMIC_SEQ_CST))
+#else
+/* Neither thread-local storage nor atomics: nothing is cached */
+#define DPLASMA_ADTT_GENERATION_READ() ((uint64_t)0)
+#define DPLASMA_ADTT_GENERATION_NEXT() ((void)0)
+#endif
+
+#if defined(DPLASMA_ADTT_TLS)
+/* The slots are replaced round robin, so the cache only helps while the keys a
+ * thread cycles through fit in it: with more, each key is replaced before it is
+ * looked up again, and every lookup goes to the table, as without the cache.
+ * A task on interior tiles stays under 8: a GEMM touches 3 collections, with 2
+ * kinds of keys each. The loc and shape variants of the LAPACK edge tiles, and
+ * the operations that combine several collections (dposv, dgesv, ...), can go
+ * past it, which costs no correctness, only the speedup. */
+#define DPLASMA_ADTT_CACHE_SIZE 8
+typedef struct {
+    uint64_t generation;            /* 0 for an empty slot */
+    const dplasma_data_collection_t *dc;
+    intptr_t key[4];                /* dtt, -1, -1, -1 or -1, loc, shape, layout */
+    dplasma_datatype_lapack_helper_t *entry;
+} dplasma_adtt_cache_slot_t;
+
+static DPLASMA_ADTT_TLS dplasma_adtt_cache_slot_t dplasma_adtt_cache[DPLASMA_ADTT_CACHE_SIZE];
+static DPLASMA_ADTT_TLS int dplasma_adtt_cache_next = 0;
+
+static inline dplasma_datatype_lapack_helper_t *
+dplasma_adtt_cache_find(uint64_t generation, const dplasma_data_collection_t *dc, const intptr_t key[4])
+{
+    for( int i = 0; i < DPLASMA_ADTT_CACHE_SIZE; i++ ) {
+        dplasma_adtt_cache_slot_t *slot = &dplasma_adtt_cache[i];
+        if( (slot->generation == generation) && (slot->dc == dc) &&
+            (slot->key[0] == key[0]) && (slot->key[1] == key[1]) &&
+            (slot->key[2] == key[2]) && (slot->key[3] == key[3]) )
+            return slot->entry;
+    }
+    return NULL;
+}
+
+static inline void
+dplasma_adtt_cache_store(uint64_t generation, const dplasma_data_collection_t *dc, const intptr_t key[4],
+                         dplasma_datatype_lapack_helper_t *entry)
+{
+    dplasma_adtt_cache_slot_t *slot = &dplasma_adtt_cache[dplasma_adtt_cache_next];
+    dplasma_adtt_cache_next = (dplasma_adtt_cache_next + 1) % DPLASMA_ADTT_CACHE_SIZE;
+    slot->generation = generation;
+    slot->dc = dc;
+    for( int i = 0; i < 4; i++ ) slot->key[i] = key[i];
+    slot->entry = entry;
+}
+#else
+static inline dplasma_datatype_lapack_helper_t *
+dplasma_adtt_cache_find(uint64_t generation, const dplasma_data_collection_t *dc, const intptr_t key[4])
+{
+    (void)generation; (void)dc; (void)key;
+    return NULL;
+}
+
+static inline void
+dplasma_adtt_cache_store(uint64_t generation, const dplasma_data_collection_t *dc, const intptr_t key[4],
+                         dplasma_datatype_lapack_helper_t *entry)
+{
+    (void)generation; (void)dc; (void)key; (void)entry;
+}
+#endif  /* defined(DPLASMA_ADTT_TLS) */
+
+/*************************************************************/
 /* Static helper functions that are not protected.           */
 /*************************************************************/
 
@@ -55,6 +185,8 @@ static void dplasma_datatypes_lapack_helper_release(void *item, void*cb_data)
     (void)cb_data;
     dplasma_datatype_lapack_helper_t * dtt_entry = (dplasma_datatype_lapack_helper_t *)item;
     assert(dplasma_datatypes_lapack_helper != NULL);
+    /* The threads may have cached this entry: start a new generation before freeing it */
+    DPLASMA_ADTT_GENERATION_NEXT();
     parsec_hash_table_nolock_remove(dplasma_datatypes_lapack_helper, dtt_entry->ht_item.key);
     free(((char*)dtt_entry->ht_item.key));
     free(dtt_entry);
@@ -173,24 +305,31 @@ int dplasma_get_info_from_datatype( const dplasma_data_collection_t *dc, parsec_
                                     const parsec_arena_datatype_t **adt)
 {
     dplasma_datatype_lapack_helper_t * dtt_entry = NULL;
-    char static_desc[LAPACK_ADT_KEY_STR_SZ];
-    snprintf( static_desc, LAPACK_ADT_KEY_STR_SZ, "%p|%"PRIxPTR"|-1|-1|-1", dc, (intptr_t)dtt);
-    parsec_key_t k = (uint64_t)static_desc;
-    assert(dplasma_datatypes_lapack_helper!= NULL);
-    parsec_hash_table_lock_bucket(dplasma_datatypes_lapack_helper, k);  /* protect access to the hash table */
-    dtt_entry = (dplasma_datatype_lapack_helper_t *)parsec_hash_table_nolock_find(dplasma_datatypes_lapack_helper, k);
+    const intptr_t cache_key[4] = { (intptr_t)dtt, -1, -1, -1 };
+    uint64_t generation = DPLASMA_ADTT_GENERATION_READ();  /* before the lookup: a removal during it invalidates what it finds */
+
+    dtt_entry = dplasma_adtt_cache_find(generation, dc, cache_key);
     if( NULL == dtt_entry ) {
-        /* Not one of the datatypes this collection registered. Report it rather
-         * than assert: a copy can legitimately carry a datatype built from
-         * another arena, and a caller that can cope needs to be able to ask. */
-        *info = NULL;
-        *adt  = NULL;
+        char static_desc[LAPACK_ADT_KEY_STR_SZ];
+        snprintf( static_desc, LAPACK_ADT_KEY_STR_SZ, "%p|%"PRIxPTR"|-1|-1|-1", dc, (intptr_t)dtt);
+        parsec_key_t k = (uint64_t)static_desc;
+        assert(dplasma_datatypes_lapack_helper!= NULL);
+        parsec_hash_table_lock_bucket(dplasma_datatypes_lapack_helper, k);  /* protect access to the hash table */
+        dtt_entry = (dplasma_datatype_lapack_helper_t *)parsec_hash_table_nolock_find(dplasma_datatypes_lapack_helper, k);
         parsec_hash_table_unlock_bucket(dplasma_datatypes_lapack_helper, k);
-        return -1;
+        if( NULL == dtt_entry ) {
+            /* Not one of the datatypes this collection registered. Report it rather
+             * than assert: a copy can legitimately carry a datatype built from
+             * another arena, and a caller that can cope needs to be able to ask.
+             * There is no entry to cache, so the next such lookup asks the table again. */
+            *info = NULL;
+            *adt  = NULL;
+            return -1;
+        }
+        dplasma_adtt_cache_store(generation, dc, cache_key, dtt_entry);
     }
     *info = &dtt_entry->info;
     *adt  = &dtt_entry->adt;
-    parsec_hash_table_unlock_bucket(dplasma_datatypes_lapack_helper, k);
     return 0;
 }
 
@@ -199,16 +338,23 @@ int dplasma_get_datatype_from_info( const dplasma_data_collection_t *dc,
                                     const parsec_arena_datatype_t **adt)
 {
     dplasma_datatype_lapack_helper_t * dtt_entry = NULL;
-    char static_desc[LAPACK_ADT_KEY_STR_SZ];
-    snprintf( static_desc, LAPACK_ADT_KEY_STR_SZ, "%p|-1|%d|%d|%d", dc, info->loc, info->shape, info->layout);
-    parsec_key_t k = (uint64_t)static_desc;
-    assert(dplasma_datatypes_lapack_helper!= NULL);
-    parsec_hash_table_lock_bucket(dplasma_datatypes_lapack_helper, k);  /* protect access to the hash table */
-    dtt_entry = (dplasma_datatype_lapack_helper_t *)parsec_hash_table_nolock_find(dplasma_datatypes_lapack_helper, k);
-    assert(dtt_entry != NULL);
+    const intptr_t cache_key[4] = { -1, info->loc, info->shape, info->layout };
+    uint64_t generation = DPLASMA_ADTT_GENERATION_READ();  /* before the lookup: a removal during it invalidates what it finds */
+
+    dtt_entry = dplasma_adtt_cache_find(generation, dc, cache_key);
+    if( NULL == dtt_entry ) {
+        char static_desc[LAPACK_ADT_KEY_STR_SZ];
+        snprintf( static_desc, LAPACK_ADT_KEY_STR_SZ, "%p|-1|%d|%d|%d", dc, info->loc, info->shape, info->layout);
+        parsec_key_t k = (uint64_t)static_desc;
+        assert(dplasma_datatypes_lapack_helper!= NULL);
+        parsec_hash_table_lock_bucket(dplasma_datatypes_lapack_helper, k);  /* protect access to the hash table */
+        dtt_entry = (dplasma_datatype_lapack_helper_t *)parsec_hash_table_nolock_find(dplasma_datatypes_lapack_helper, k);
+        parsec_hash_table_unlock_bucket(dplasma_datatypes_lapack_helper, k);
+        assert(dtt_entry != NULL);
+        dplasma_adtt_cache_store(generation, dc, cache_key, dtt_entry);
+    }
     *info = dtt_entry->info;
     *adt = &dtt_entry->adt;
-    parsec_hash_table_unlock_bucket(dplasma_datatypes_lapack_helper, k);
     return 0;
 }
 
