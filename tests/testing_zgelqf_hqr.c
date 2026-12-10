@@ -513,11 +513,11 @@ static void warmup_hqr(parsec_context_t *parsec, int *iparam)
             parsec_context_wait(parsec);
             dplasma_hqr_finalize( &qrtree );
 
-            parsec_taskpool_free(zgelqf_device);
+            dplasma_zgelqf_param_Destruct(zgelqf_device);
         }
     }
 
-    parsec_taskpool_free(zgelqf_param_tp);
+    dplasma_zgelqf_param_Destruct(zgelqf_param_tp);
 
     parsec_data_free(dcA.mat);
     parsec_data_free(dcTS.mat);
