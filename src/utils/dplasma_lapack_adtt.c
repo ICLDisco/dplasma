@@ -314,10 +314,15 @@ static uint32_t rank_of(parsec_data_collection_t *desc, ...)
 {
     uint32_t ret;
     va_list ap;
+    int m, n;
     dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
+    /* A va_list cannot be forwarded to a variadic function: extract the tile
+     * coordinates and pass them explicitly. */
     va_start(ap, desc);
-    ret = ((parsec_data_collection_t*)ddc->dc_original)->rank_of(((parsec_data_collection_t *)ddc->dc_original), ap);
+    m = (int)va_arg(ap, unsigned int);
+    n = (int)va_arg(ap, unsigned int);
     va_end(ap);
+    ret = ((parsec_data_collection_t*)ddc->dc_original)->rank_of(((parsec_data_collection_t *)ddc->dc_original), m, n);
     return ret;
 }
 
@@ -332,10 +337,15 @@ static int32_t vpid_of(parsec_data_collection_t *desc, ...)
 {
     int32_t ret;
     va_list ap;
+    int m, n;
     dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
+    /* A va_list cannot be forwarded to a variadic function: extract the tile
+     * coordinates and pass them explicitly. */
     va_start(ap, desc);
-    ret = ((parsec_data_collection_t*)ddc->dc_original)->vpid_of(((parsec_data_collection_t *)ddc->dc_original), ap);
+    m = (int)va_arg(ap, unsigned int);
+    n = (int)va_arg(ap, unsigned int);
     va_end(ap);
+    ret = ((parsec_data_collection_t*)ddc->dc_original)->vpid_of(((parsec_data_collection_t *)ddc->dc_original), m, n);
     return ret;
 }
 
