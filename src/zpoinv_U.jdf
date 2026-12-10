@@ -13,10 +13,30 @@ extern "C" %{
 #include "dplasmajdf.h"
 #include "potrf_gpu_workspaces.h"
 #include "parsec/data_dist/matrix/matrix.h"
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 uplo      [type = "dplasma_enum_t"]
-descA     [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 INFO      [type = "int*"]
 cuda_handles_infokey     [type = "int" hidden = on default = -1]
 cuda_workspaces_infokey  [type = "int" hidden = on default = -1]
@@ -30,7 +50,9 @@ potrf_zpotrf(k)
   /* Locality */
   : descA(k,k)
 
-  RW    A    <- (k == 0) ? descA(k, k) : B potrf_zherk(k-1, k)
+  RW    A    <- (k == 0) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+             <- !(k == 0) ? B potrf_zherk(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
              -> A potrf_ztrsm(k, (k+1)..(descA->nt-1))
              -> A trtri_ztrsmR(k, 0..(k-1))
              -> A trtri_ztrsmL(k, (k+1)..(descA->nt-1))
@@ -41,7 +63,7 @@ potrf_zpotrf(k)
 BODY [type=CUDA]
 {
     int tempk = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
 
     cusolverStatus_t status;
     dplasma_potrf_gpu_workspaces_t *wp;
@@ -66,7 +88,7 @@ END
 BODY [type=HIP]
 {
     int tempk = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
 
     rocblas_status status;
     rocblas_fill rocblas_uplo;
@@ -93,7 +115,7 @@ END
 BODY
 {
     int tempkm = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
     int iinfo = 0;
 
 
@@ -116,8 +138,10 @@ potrf_ztrsm(k, m)
   /* Locality */
   : descA(k,m)
 
-  READ  A    <- A potrf_zpotrf(k)
-  RW    B    <- (k == 0) ? descA(k, m) : C potrf_zgemm(k-1, m, k)
+  READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    B    <- (k == 0) ? ddescA(k, m)  [ type = %{ return ADTT_MEM_IN(A, k, m); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(A, k, m); %} ]
+             <- !(k == 0) ? C potrf_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
              -> A potrf_zherk(k, m)
              -> A potrf_zgemm(k, (m+1)..(descA->nt-1), m)
              -> B potrf_zgemm(k, m, (k+1)..(m-1))
@@ -133,7 +157,8 @@ BODY [type=CUDA]
     double zone = 1.;
 #endif
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -141,7 +166,7 @@ BODY [type=CUDA]
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
     cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZtrsm_v2( handles->cublas_handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT, descA->nb, tempmm, &zone, A, ldak, B, ldak );
+    status = cublasZtrsm_v2( handles->cublas_handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT, descA->nb, tempmm, &zone, A, ldak, B, ldak_B );
 
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
@@ -155,14 +180,15 @@ BODY [type=HIP]
     double zone = 1.;
 #endif
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
 
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
-    status = hipblasZtrsm( handles->hipblas_handle, HIPBLAS_SIDE_LEFT, HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_C, HIPBLAS_DIAG_NON_UNIT, descA->nb, tempmm, &zone, A, ldak, B, ldak );
+    status = hipblasZtrsm( handles->hipblas_handle, HIPBLAS_SIDE_LEFT, HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_C, HIPBLAS_DIAG_NON_UNIT, descA->nb, tempmm, &zone, A, ldak, B, ldak_B );
 
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
 }
@@ -171,7 +197,8 @@ END
 BODY
 {
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
 
     printlog("CORE_potrf_ztrsm(%d, %d)\n"
@@ -181,7 +208,7 @@ BODY
     CORE_ztrsm(dplasmaLeft, dplasmaUpper, dplasmaConjTrans, dplasmaNonUnit,
                descA->nb, tempmm,
                1., A /* descA(k,k) */, ldak,
-                   B /* descA(k,m) */, ldak );
+                   B /* descA(k,m) */, ldak_B );
 }
 END
 
@@ -193,9 +220,12 @@ potrf_zherk(k, m)
   /* Locality */
   : descA(m,m)
 
-  READ  A    <- B potrf_ztrsm(k, m)
-  RW    B    <- (k == 0) ? descA(m, m) : B potrf_zherk(k-1, m)
-             -> (m == (k+1)) ? A potrf_zpotrf(m) : B potrf_zherk(k+1, m)
+  READ  A    <- B potrf_ztrsm(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+  RW    B    <- (k == 0) ? ddescA(m, m)  [ type = %{ return ADTT_MEM_IN(A, m, m); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(A, m, m); %} ]
+             <- !(k == 0) ? B potrf_zherk(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
+             -> (m == (k+1)) ? A potrf_zpotrf(m)
+             -> !(m == (k+1)) ? B potrf_zherk(k+1, m)
 
   CTL   ctl0 -> ctl0 trtri_ztrsmL(k, m)
 
@@ -211,8 +241,8 @@ BODY [type=CUDA]
     double mzone = -1.;
 #endif
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -236,8 +266,8 @@ BODY [type=HIP]
     double mzone = -1.;
 #endif
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
@@ -253,8 +283,8 @@ END
 BODY
 {
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
 
     printlog("CORE_potrf_zherk(%d, %d)\n"
@@ -276,10 +306,13 @@ potrf_zgemm(k, m, n)
   /* Locality */
   : descA(n,m)
 
-  READ  A    <- B potrf_ztrsm(k, n)
-  READ  B    <- B potrf_ztrsm(k, m)
-  RW    C    <- (k == 0) ? descA(n, m) : C potrf_zgemm(k-1, m, n)
-             -> (n == (k+1)) ? B potrf_ztrsm(n, m) : C potrf_zgemm(k+1, m, n)
+  READ  A    <- B potrf_ztrsm(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  READ  B    <- B potrf_ztrsm(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+  RW    C    <- (k == 0) ? ddescA(n, m)  [ type = %{ return ADTT_MEM_IN(A, n, m); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(A, n, m); %} ]
+             <- !(k == 0) ? C potrf_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, n, m); %} ]
+             -> (n == (k+1)) ? B potrf_ztrsm(n, m)
+             -> !(n == (k+1)) ? C potrf_zgemm(k+1, m, n)
 
   CTL   ctl1 -> ctl1 trtri_ztrsmL(k, m)
   CTL   ctl2 -> ctl2 trtri_ztrsmL(k, n)
@@ -296,8 +329,9 @@ BODY [type=CUDA]
     double mzone = -1.;
 #endif
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldan = BLKLDD( descA, n );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
+    int ldan = LDA(ddescA, C);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -305,7 +339,7 @@ BODY [type=CUDA]
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
     cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_C, CUBLAS_OP_N, descA->mb, tempmm, descA->mb, &mzone, A, ldak, B, ldak, &zone, C, ldan );
+    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_C, CUBLAS_OP_N, descA->mb, tempmm, descA->mb, &mzone, A, ldak, B, ldak_B, &zone, C, ldan );
 
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
@@ -321,15 +355,16 @@ BODY [type=HIP]
     double mzone = -1.;
 #endif
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldan = BLKLDD( descA, n );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
+    int ldan = LDA(ddescA, C);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
 
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
-    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_C, HIPBLAS_OP_N, descA->mb, tempmm, descA->mb, &mzone, A, ldak, B, ldak, &zone, C, ldan );
+    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_C, HIPBLAS_OP_N, descA->mb, tempmm, descA->mb, &mzone, A, ldak, B, ldak_B, &zone, C, ldan );
 
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
 }
@@ -338,8 +373,9 @@ END
 BODY
 {
     int tempmm = (m == (descA->nt-1)) ? (descA->n - m * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldan = BLKLDD( descA, n );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
+    int ldan = LDA(ddescA, C);
 
     printlog("CORE_potrf_zgemm(%d, %d, %d)\n"
              "\t(dplasmaConjTrans, dplasmaNoTrans, descA->mb, tempmm, descA->mb, -1, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldak, 1., A(%d,%d)[%p], descA->mb)\n",
@@ -348,7 +384,7 @@ BODY
     CORE_zgemm(dplasmaConjTrans, dplasmaNoTrans,
                descA->mb, tempmm, descA->mb,
                -1., A /* descA(k,n) */, ldak,
-                    B /* descA(k,m) */, ldak,
+                    B /* descA(k,m) */, ldak_B,
                 1., C /* descA(n,m) */, ldan );
 }
 END
@@ -361,8 +397,8 @@ trtri_ztrsmL(k, n)
   /* Locality */
   : descA(k,n)
 
-  READ  A    <- A potrf_zpotrf(k)
-  RW    B    <- B potrf_ztrsm(k, n)
+  READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    B    <- B potrf_ztrsm(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
              -> (n == (k+1)) ? A trtri_zgemm(n, n-1, (n+1)..(descA->nt-1))
              -> (n == (k+1)) ? B trtri_ztrsmR(n, n-1)
              -> (n >  (k+1)) ? C trtri_zgemm(k+1, k, n)
@@ -384,7 +420,8 @@ BODY [type=CUDA]
 #endif
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -392,7 +429,7 @@ BODY [type=CUDA]
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
     cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZtrsm_v2( handles->cublas_handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, tempkm, tempnn, &zone, A, ldak, B, ldak );
+    status = cublasZtrsm_v2( handles->cublas_handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, tempkm, tempnn, &zone, A, ldak, B, ldak_B );
 
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
@@ -407,14 +444,15 @@ BODY [type=HIP]
 #endif
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
 
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
-    status = hipblasZtrsm( handles->hipblas_handle, HIPBLAS_SIDE_LEFT, HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_N, HIPBLAS_DIAG_NON_UNIT, tempkm, tempnn, &zone, A, ldak, B, ldak );
+    status = hipblasZtrsm( handles->hipblas_handle, HIPBLAS_SIDE_LEFT, HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_N, HIPBLAS_DIAG_NON_UNIT, tempkm, tempnn, &zone, A, ldak, B, ldak_B );
 
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
 }
@@ -424,7 +462,8 @@ BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
 
     printlog("CORE_trtri_ztrsmL(%d, %d)\n"
@@ -434,7 +473,7 @@ BODY
     CORE_ztrsm(dplasmaLeft, dplasmaUpper, dplasmaNoTrans, dplasmaNonUnit,
                tempkm, tempnn,
                -1., A /* descA(k,k) */, ldak,
-                    B /* descA(k,n) */, ldak );
+                    B /* descA(k,n) */, ldak_B );
 }
 END
 
@@ -447,10 +486,13 @@ trtri_zgemm(k, m, n)
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- (k == (m+1)) ? B trtri_ztrsmL(m+1-1, m+1) : C trtri_zgemm(k-1, m, k)
-  READ  B    <- B trtri_ztrsmL(k, n)
-  RW    C    <- (k == (m+1)) ? B trtri_ztrsmL(m, n) : C trtri_zgemm(k-1, m, n)
-             -> (n == (k+1)) ? B trtri_ztrsmR(n, m) : C trtri_zgemm(k+1, m, n)
+  READ  A    <- (k == (m+1)) ? B trtri_ztrsmL(m+1-1, m+1)  [ type_remote = %{ return ADTT_REMOTE(A, m+1-1, m+1); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m+1-1, m+1); %} ]
+  READ  B    <- B trtri_ztrsmL(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  RW    C    <- (k == (m+1)) ? B trtri_ztrsmL(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             -> (n == (k+1)) ? B trtri_ztrsmR(n, m)
+             -> !(n == (k+1)) ? C trtri_zgemm(k+1, m, n)
              -> (n == (k+1)) ? A trtri_zgemm(n, m, (n+1)..(descA->nt-1))
 
   CTL   ctl4 -> ctl4 trtri_ztrsmR(k, m)
@@ -469,8 +511,9 @@ BODY [type=CUDA]
 #endif
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldam = BLKLDD( descA, m );
-    int ldak = BLKLDD( descA, k );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    int ldak = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -478,7 +521,7 @@ BODY [type=CUDA]
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
     cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, CUBLAS_OP_N, descA->mb, tempnn, tempkm, &zone, A, ldam, B, ldak, &zone, C, ldam );
+    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, CUBLAS_OP_N, descA->mb, tempnn, tempkm, &zone, A, ldam, B, ldak, &zone, C, ldam_C );
 
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
@@ -493,15 +536,16 @@ BODY [type=HIP]
 #endif
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldam = BLKLDD( descA, m );
-    int ldak = BLKLDD( descA, k );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    int ldak = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
 
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
-    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_N, HIPBLAS_OP_N, descA->mb, tempnn, tempkm, &zone, A, ldam, B, ldak, &zone, C, ldam );
+    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_N, HIPBLAS_OP_N, descA->mb, tempnn, tempkm, &zone, A, ldam, B, ldak, &zone, C, ldam_C );
 
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
 }
@@ -511,8 +555,9 @@ BODY
 {
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldam = BLKLDD( descA, m );
-    int ldak = BLKLDD( descA, k );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    int ldak = LDA(ddescA, B);
 
     printlog("CORE_trtri_zgemm(%d, %d, %d)\n"
              "\t(dplasmaNoTrans, dplasmaNoTrans, descA->mb, tempnn, tempkm, 1., A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldak, 1., A(%d,%d)[%p], ldam)\n",
@@ -522,7 +567,7 @@ BODY
                descA->mb, tempnn, tempkm,
                1., A /* descA(m,k) */, ldam,
                    B /* descA(k,n) */, ldak,
-               1., C /* descA(m,n) */, ldam );
+               1., C /* descA(m,n) */, ldam_C );
 }
 END
 
@@ -534,8 +579,9 @@ trtri_ztrsmR(k, m)
   /* Locality */
   : descA(m,k)
 
-  READ  A    <- A potrf_zpotrf(k)
-  RW    B    <- (k == (m+1)) ? B trtri_ztrsmL(k-1, k) : C trtri_zgemm(k-1, m, k)
+  READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    B    <- (k == (m+1)) ? B trtri_ztrsmL(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
              -> A lauum_zherk(k, m)
              -> B lauum_ztrmm(k, m)
              -> A lauum_zgemm(k, m, (m+1)..(k-1))
@@ -555,8 +601,8 @@ BODY [type=CUDA]
     double zone = 1.;
 #endif
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -578,8 +624,8 @@ BODY [type=HIP]
     double zone = 1.;
 #endif
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
@@ -595,8 +641,8 @@ END
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
 
     printlog("CORE_trtri_ztrsmR(%d, %d)\n"
@@ -616,7 +662,7 @@ trtri_ztrtri(k)
   /* Locality */
   : descA(k,k)
 
-  RW    A    <- A potrf_zpotrf(k)
+  RW    A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
              -> A lauum_zlauum(k)
              -> A lauum_ztrmm(k, 0..(k-1))
 
@@ -628,7 +674,7 @@ trtri_ztrtri(k)
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
     int info = 0;
 
 
@@ -649,10 +695,12 @@ lauum_zherk(k, m)
   /* Locality */
   : descA(m,m)
 
-  READ  A    <- B trtri_ztrsmR(k, m)
-  RW    B    <- (k == (m+1)) ? A lauum_zlauum(k-1) : B lauum_zherk(k-1, m)
+  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  RW    B    <- (k == (m+1)) ? A lauum_zlauum(k-1)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
+             <- !(k == (m+1)) ? B lauum_zherk(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
              -> (k <  (descA->nt-1)) ? B lauum_zherk(k+1, m)
-             -> (k == (descA->nt-1)) ? descA(m, m)
+             -> (k == (descA->nt-1)) ? ddescA(m, m)  [ type = %{ return ADTT_MEM_OUT(B, A, m, m); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, m); %} ]
 
   CTL   ctl8 -> ctl8 lauum_ztrmm(k, m)
 
@@ -666,7 +714,8 @@ BODY [type=CUDA]
     double zone = 1.;
 #endif
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
+    int ldam_B = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -674,7 +723,7 @@ BODY [type=CUDA]
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
     cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZherk_v2( handles->cublas_handle, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_N, descA->mb, tempkn, &zone, A, ldam, &zone, B, ldam );
+    status = cublasZherk_v2( handles->cublas_handle, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_N, descA->mb, tempkn, &zone, A, ldam, &zone, B, ldam_B );
 
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZherk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
@@ -688,14 +737,15 @@ BODY [type=HIP]
     double zone = 1.;
 #endif
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
+    int ldam_B = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
 
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
-    status = hipblasZherk( handles->hipblas_handle, HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_N, descA->mb, tempkn, &zone, A, ldam, &zone, B, ldam );
+    status = hipblasZherk( handles->hipblas_handle, HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_N, descA->mb, tempkn, &zone, A, ldam, &zone, B, ldam_B );
 
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZherk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
 }
@@ -704,7 +754,8 @@ END
 BODY
 {
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
+    int ldam_B = LDA(ddescA, B);
 
 
     printlog("CORE_lauum_zherk(%d, %d)\n"
@@ -714,7 +765,7 @@ BODY
     CORE_zherk(dplasmaUpper, dplasmaNoTrans,
                descA->mb, tempkn,
                1., A /* descA(m,k) */, ldam,
-               1., B /* descA(m,m) */, ldam );
+               1., B /* descA(m,m) */, ldam_B );
 }
 END
 
@@ -727,10 +778,12 @@ lauum_zgemm(k, m, n)
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- B trtri_ztrsmR(k, m)
-  READ  B    <- B trtri_ztrsmR(k, n)
-  RW    C    <- (k == (n+1)) ? B lauum_ztrmm(k-1, m) : C lauum_zgemm(k-1, m, n)
-             -> (k == (descA->nt-1)) ? descA(m, n)
+  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  READ  B    <- B trtri_ztrsmR(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  RW    C    <- (k == (n+1)) ? B lauum_ztrmm(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             <- !(k == (n+1)) ? C lauum_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(C, A, m, n); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
              -> (k <  (descA->nt-1)) ? C lauum_zgemm(k+1, m, n)
 
   CTL   ctl9  -> ctl9  lauum_ztrmm(k, m)
@@ -746,8 +799,9 @@ BODY [type=CUDA]
     double zone = 1.;
 #endif
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
-    int ldan = BLKLDD( descA, n );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    int ldan = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -755,7 +809,7 @@ BODY [type=CUDA]
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
     cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, CUBLAS_OP_C, descA->mb, descA->nb, tempkn, &zone, A, ldam, B, ldan, &zone, C, ldam );
+    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, CUBLAS_OP_C, descA->mb, descA->nb, tempkn, &zone, A, ldam, B, ldan, &zone, C, ldam_C );
 
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
@@ -769,15 +823,16 @@ BODY [type=HIP]
     double zone = 1.;
 #endif
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
-    int ldan = BLKLDD( descA, n );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    int ldan = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
 
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
-    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_N, HIPBLAS_OP_C, descA->mb, descA->nb, tempkn, &zone, A, ldam, B, ldan, &zone, C, ldam );
+    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_N, HIPBLAS_OP_C, descA->mb, descA->nb, tempkn, &zone, A, ldam, B, ldan, &zone, C, ldam_C );
 
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
 }
@@ -786,8 +841,9 @@ END
 BODY
 {
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
-    int ldan = BLKLDD( descA, n );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    int ldan = LDA(ddescA, B);
 
     printlog("CORE_lauum_zgemm(%d, %d, %d)\n"
              "\t(dplasmaNoTrans, dplasmaConjTrans, descA->mb, descA->nb, tempkn, 1., A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldan, 1., A(%d,%d)[%p], ldam)\n",
@@ -797,7 +853,7 @@ BODY
                descA->mb, descA->nb, tempkn,
                1., A /* descA(m,k) */, ldam,
                    B /* descA(n,k) */, ldan,
-               1., C /* descA(m,n) */, ldam );
+               1., C /* descA(m,n) */, ldam_C );
 }
 END
 
@@ -809,9 +865,10 @@ lauum_ztrmm(k, m)
   /* Locality */
   : descA(m,k)
 
-  READ  A    <- A trtri_ztrtri(k)
-  RW    B    <- B trtri_ztrsmR(k, m)
-             -> (k == (descA->nt-1)) ? descA(m, k)
+  READ  A    <- A trtri_ztrtri(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    B    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT(B, A, m, k); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
              -> (k <  (descA->nt-1)) ? C lauum_zgemm(k+1, m, k)
 
   CTL   ctl8  <- ctl8  lauum_zherk(k, m)
@@ -829,8 +886,8 @@ BODY [type=CUDA]
     double zone = 1.;
 #endif
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -852,8 +909,8 @@ BODY [type=HIP]
     double zone = 1.;
 #endif
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles;
@@ -869,8 +926,8 @@ END
 BODY
 {
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
 
 
     printlog("CORE_lauum_ztrmm(%d, %d)\n"
@@ -891,8 +948,9 @@ lauum_zlauum(k)
   /* Locality */
   : descA(k,k)
 
-  RW    A    <- A trtri_ztrtri(k)
-             -> (k == (descA->nt-1)) ? descA(k, k)
+  RW    A    <- A trtri_ztrtri(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_OUT(A, A, k, k); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
              -> (k <  (descA->nt-1)) ? B lauum_zherk(k+1, k)
 
   CTL   ctl11 <- ctl11 lauum_ztrmm(k, 0..(k-1))
@@ -902,7 +960,7 @@ lauum_zlauum(k)
 BODY
 {
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
 
 
     printlog("CORE_lauum_zlauum(%d)\n"
