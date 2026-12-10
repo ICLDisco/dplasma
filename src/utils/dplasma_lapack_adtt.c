@@ -263,45 +263,19 @@ static parsec_data_t* data_of(parsec_data_collection_t *desc, ...)
 {
     int m, n;
     va_list ap;
-    int rc;
     dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
-    (void)rc;
 
     /* Get coordinates */
     va_start(ap, desc);
     m = (int)va_arg(ap, unsigned int);
     n = (int)va_arg(ap, unsigned int);
     va_end(ap);
-    parsec_data_t* dt = ((parsec_data_collection_t*)ddc->dc_original)->data_of(((parsec_data_collection_t *)ddc->dc_original), m, n);
-    parsec_data_copy_t *cp = dt->device_copies[0];
 
-    /* Correct datatype if not default because of location */
-    int loc = dplasma_tile_location( ddc->dc_original, m, n);
-
-    const lapack_info_t *cp_info;
-    const parsec_arena_datatype_t *adt;
-
-    /* obtain the shape of the original copy (aka device[0]) */
-    rc = dplasma_get_info_from_datatype(ddc, cp->dtt, &cp_info, &adt);
-    assert(rc == 0);
-    if( loc != cp_info->loc ) {  /* if we are looking for a different shape/location */
-        /* obtain appropriate dtt for that location, shape and layout */
-        /* make a copy of the info, don't alter the one currently in the hash table */
-        lapack_info_t info = *cp_info;
-        info.loc = loc;
-        rc = dplasma_get_datatype_from_info(ddc, &info, &adt);
-        assert(rc == 0);
-        if(cp->dtt != adt->opaque_dtt){
-            PARSEC_DEBUG_VERBOSE(27, parsec_debug_output,
-                "data_of CP %p [old type %p] loc %d -> dtt %p target_shape %d layout %d",
-                cp, cp->dtt, loc, adt->opaque_dtt, info.shape, info.layout);
-            dt = parsec_data_create_with_type( dt->dc,
-                                               dt->key, cp->device_private, dt->span,
-                                               adt->opaque_dtt);
-        }
-    }
-
-    return dt;
+    /* The data of a tile is the one of the wrapped collection. The datatype
+     * that a flow needs for a tile (that depends on the location of the tile
+     * and on the view of the matrix) comes from the dependency, it is not
+     * carried by a second parsec_data_t describing the same memory. */
+    return ((parsec_data_collection_t*)ddc->dc_original)->data_of(((parsec_data_collection_t *)ddc->dc_original), m, n);
 }
 
 static parsec_data_t* data_of_key(parsec_data_collection_t *desc, parsec_data_key_t key)
