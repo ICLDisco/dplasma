@@ -217,8 +217,8 @@ dplasma_zgeqrf_Destruct( parsec_taskpool_t *tp)
     dplasma_data_collection_t * ddc_A = parsec_zgeqrf->_g_ddescA;
     dplasma_data_collection_t * ddc_T = parsec_zgeqrf->_g_ddescT;
 
-    parsec_private_memory_fini( parsec_zgeqrf->_g_p_work );
-    parsec_private_memory_fini( parsec_zgeqrf->_g_p_tau  );
+    dplasma_private_memory_fini( parsec_zgeqrf->_g_p_work );
+    dplasma_private_memory_fini( parsec_zgeqrf->_g_p_tau  );
     free( parsec_zgeqrf->_g_p_work );
     free( parsec_zgeqrf->_g_p_tau  );
 

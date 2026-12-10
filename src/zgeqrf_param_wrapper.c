@@ -181,8 +181,8 @@ dplasma_zgeqrf_param_Destruct( parsec_taskpool_t *tp )
     dplasma_clean_adtt_all_loc(ddc_TS, MAX_SHAPES);
     dplasma_clean_adtt_all_loc(ddc_TT, MAX_SHAPES);
 
-    parsec_private_memory_fini( parsec_zgeqrf_param->_g_p_work );
-    parsec_private_memory_fini( parsec_zgeqrf_param->_g_p_tau  );
+    dplasma_private_memory_fini( parsec_zgeqrf_param->_g_p_work );
+    dplasma_private_memory_fini( parsec_zgeqrf_param->_g_p_tau  );
     free( parsec_zgeqrf_param->_g_p_work );
     free( parsec_zgeqrf_param->_g_p_tau  );
 

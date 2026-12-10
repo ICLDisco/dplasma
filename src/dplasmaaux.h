@@ -9,6 +9,29 @@
 #ifndef _DPLASMAAUX_H_INCLUDED
 #define _DPLASMAAUX_H_INCLUDED
 
+#include "parsec/private_mempool.h"
+#include "parsec/class/lifo.h"
+
+/**
+ * Release a private memory pool initialized with parsec_private_memory_init.
+ *
+ * @details
+ *   parsec_private_memory_fini destructs the items still in the pool, but
+ *   these were allocated by parsec_lifo_item_alloc and their storage is not
+ *   released by the destruction. Drain the pool and free the storage of
+ *   its items before finalizing it. Only the items that have been returned
+ *   to the pool are released: all the tasks using the pool must have completed.
+ *   The pool structure itself is owned by the caller.
+ */
+static inline void dplasma_private_memory_fini( parsec_memory_pool_t *pool )
+{
+    parsec_list_item_t *item;
+    while( NULL != (item = parsec_lifo_pop(&(pool->lifo))) ) {
+        parsec_lifo_item_free(item);
+    }
+    (void)parsec_private_memory_fini(pool);
+}
+
 /**
  * Returns the priority limit of a specific function for a specific precision.
  *
