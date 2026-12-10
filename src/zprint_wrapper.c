@@ -10,9 +10,12 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
 #include "zprint.h"
+
+#define MAX_SHAPES 1
 
 /**
  *******************************************************************************
@@ -64,22 +67,27 @@ int dplasma_zprint( parsec_context_t *parsec,
         return -3;
     }
 
-    tp = parsec_zprint_new( uplo, A);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+
+    tp = parsec_zprint_new( uplo, ddc_A);
 
     if (tp != NULL) {
-        /* Default type */
-        dplasma_add2arena_tile( &tp->arenas_datatypes[PARSEC_zprint_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(dplasma_complex64_t),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_double_complex_t, A->mb );
+        int shape = 0;
+        dplasma_setup_adtt_all_loc( ddc_A,
+                                    parsec_datatype_double_complex_t,
+                                    PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                    &shape);
+        assert(shape == MAX_SHAPES);
 
         parsec_context_add_taskpool(parsec, (parsec_taskpool_t*)tp);
         dplasma_wait_until_completion(parsec);
 
-        dplasma_matrix_del2arena( &tp->arenas_datatypes[PARSEC_zprint_DEFAULT_ADT_IDX] );
+        dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
 
         parsec_taskpool_free( &tp->super );
+        dplasma_unwrap_data_collection(ddc_A);
         return 0;
     }
+    dplasma_unwrap_data_collection(ddc_A);
     return -101;
 }

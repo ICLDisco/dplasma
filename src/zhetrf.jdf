@@ -8,6 +8,7 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include "parsec/private_mempool.h"
@@ -39,11 +40,30 @@ extern void CORE_zhetrf_nopiv(dplasma_enum_t uplo, int N, int ib,
 extern int CORE_ztrmdm(dplasma_enum_t uplo, int N, dplasma_complex64_t *A, int LDA);
 
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 uplo       [type = "dplasma_enum_t"]
-desc_A     [type = "parsec_tiled_matrix_t*"]
-data_A     [type = "parsec_data_collection_t *"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 DPLASMA_IB [type = "int"]
 pool_1     [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t))*lwork"]
 pool_0     [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t))*ldwork"]
@@ -52,29 +72,30 @@ INFO       [type = "int*"]
 
 zhetrf2_nopiv(k)
   /* Execution space */
-  k = 0..(desc_A->mt-2)
+  k = 0..(descA->mt-2)
 
-  : data_A(k,k)
+  : descA(k,k)
 
-  /* A == data_A(k,k) */
-  /* C == data_A(k,k) */
-  /* F == data_A(m1,m1) */
-  /* G == data_A(k,k) */
-  /* H == data_A(k,k) */
-  /* O == data_A(k1,k1) */
+  /* A == descA(k,k) */
+  /* C == descA(k,k) */
+  /* F == descA(m1,m1) */
+  /* G == descA(k,k) */
+  /* H == descA(k,k) */
+  /* O == descA(k1,k1) */
 
-  RW    A <- (k>=1) & (desc_A->mt>=(k+2)) ? F zhedrk(k-1, k)
-          <- (0==k) & (desc_A->mt>=2) ? data_A(k,k)
-          -> (desc_A->mt>=(k+2)) ? O ztrmdm(k)
-          -> (desc_A->mt>=(k+2)) ? G zhedrk(k, (k+1)..(desc_A->mt-1))
-          -> (desc_A->mt>=(k+3)) ? H magic(k, (k+2)..(desc_A->mt-1))
-          -> (desc_A->mt>=(k+2)) ? C ztrsm(k, (k+1)..(desc_A->mt-1))
+  RW    A <- (k>=1) & (descA->mt>=(k+2)) ? F zhedrk(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+          <- (0==k) & (descA->mt>=2) ? ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
+                                                      type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+          -> (descA->mt>=(k+2)) ? O ztrmdm(k)
+          -> (descA->mt>=(k+2)) ? G zhedrk(k, (k+1)..(descA->mt-1))
+          -> (descA->mt>=(k+3)) ? H magic(k, (k+2)..(descA->mt-1))
+          -> (descA->mt>=(k+2)) ? C ztrsm(k, (k+1)..(descA->mt-1))
 
 BODY
 
-  int tempkn = ((k)==((desc_A->nt)-1)) ? ((desc_A->n)-(k*(desc_A->nb))) : (desc_A->nb);
+  int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
   int ib = DPLASMA_IB;
-  int ldak = desc_A->mb;
+  int ldak = LDA(ddescA, A);
   int ldwork = (tempkn+1)*ib;
 
   printlog("CORE_zhetrf2_nopiv(%d)\n"
@@ -84,7 +105,7 @@ BODY
     int info = 0;
     void *p_elem_A = parsec_private_memory_pop( pool_0 );
     CORE_zhetrf2_nopiv(dplasmaLower, tempkn, ib,
-        A /* data_A(k,k) */, ldak, p_elem_A,
+        A /* descA(k,k) */, ldak, p_elem_A,
         ldwork, &info );
     if( 0 != (info) ){
         fprintf(stderr,">>>>>>>>>>>>\nzhetrf2_nopiv(%d): info=%d\n",k,info);
@@ -99,22 +120,24 @@ END
 
 zhetrf_nopiv(k)
   /* Execution space */
-  k = (desc_A->mt-1)..(desc_A->mt-1)
+  k = (descA->mt-1)..(descA->mt-1)
 
-  : data_A(k,k)
+  : descA(k,k)
 
-  /* B == data_A(k,k) */
-  /* F == data_A(m1,m1) */
+  /* B == descA(k,k) */
+  /* F == descA(m1,m1) */
 
-  RW    B <- (k>=1) && (k == desc_A->mt-1) ? F zhedrk(desc_A->mt-2, desc_A->mt-1)
-          <- (k==0) & (1==desc_A->mt) ? data_A(k,k)
-          -> (k == desc_A->mt-1) ? data_A(k,k)
+  RW    B <- (k>=1) && (k == descA->mt-1) ? F zhedrk(descA->mt-2, descA->mt-1)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+          <- (k==0) & (1==descA->mt) ? ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
+                                                      type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+          -> (k == descA->mt-1) ? ddescA(k,k)  [ type = %{ return ADTT_MEM_OUT(B, A, k, k); %}
+                                                 type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
 
 BODY
 
-  int tempkn = ((k)==((desc_A->nt)-1)) ? ((desc_A->n)-(k*(desc_A->nb))) : (desc_A->nb);
+  int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
   int ib = DPLASMA_IB;
-  int ldak = desc_A->mb;
+  int ldak = LDA(ddescA, B);
   int ldwork = (tempkn+1)*ib;
 
   printlog("CORE_zhetrf_nopiv(%d)\n"
@@ -125,7 +148,7 @@ BODY
     void *p_elem_A = parsec_private_memory_pop( pool_0 );
 
     CORE_zhetrf_nopiv(dplasmaLower, tempkn, ib,
-        B /* data_A(k,k) */, ldak, p_elem_A,
+        B /* descA(k,k) */, ldak, p_elem_A,
         ldwork, &info );
     if( 0 != info ){
         fprintf(stderr,">>>>>>>>>>>>\nzhetrf_nopiv(%d): info=%d\n",k,info);
@@ -140,35 +163,37 @@ END
 
 ztrsm(k,m)
   /* Execution space */
-  k = 0..(desc_A->mt-2)
-  m = (k+1)..(desc_A->mt-1)
+  k = 0..(descA->mt-2)
+  m = (k+1)..(descA->mt-1)
 
-  : data_A(m,k)
+  : descA(m,k)
 
-  /* A == data_A(k,k) */
-  /* C == data_A(k,k) */
-  /* D == data_A(m,k) */
-  /* E == data_A(m1,k) */
-  /* K == data_A(m1,k) */
-  /* L == data_A(n,k) */
-  /* M == data_A(m1,n) */
+  /* A == descA(k,k) */
+  /* C == descA(k,k) */
+  /* D == descA(m,k) */
+  /* E == descA(m1,k) */
+  /* K == descA(m1,k) */
+  /* L == descA(n,k) */
+  /* M == descA(m1,n) */
 
-  READ  C <- A zhetrf2_nopiv(k)
-  RW    D <- (k>=1) ? M zgemdm(k-1, m, k)
-          <- (0==k) ? data_A(m,k)
-          -> data_A(m,k)
-/*          -> (desc_A->mt>=(2+m)) ? L zgemdm(k, %{ return dplasma_imax((m+1),(k+1)); %}..(desc_A->mt-1), m) */
-          -> (desc_A->mt>=(2+m)) ? L zgemdm(k, (m+1)..(desc_A->mt-1), m)
+  READ  C <- A zhetrf2_nopiv(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    D <- (k>=1) ? M zgemdm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+          <- (0==k) ? ddescA(m,k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                                     type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+          -> ddescA(m,k)  [ type = %{ return ADTT_MEM_OUT(D, A, m, k); %}
+                            type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+/*          -> (descA->mt>=(2+m)) ? L zgemdm(k, %{ return dplasma_imax((m+1),(k+1)); %}..(descA->mt-1), m) */
+          -> (descA->mt>=(2+m)) ? L zgemdm(k, (m+1)..(descA->mt-1), m)
           -> (m>=(2+k)) ? K zgemdm(k, m, (k+1)..(m-1))
           -> E zhedrk(k, m)
 
 BODY
 
-  int tempmm = ((m)==((desc_A->mt)-1)) ? ((desc_A->m)-(m*(desc_A->mb))) : (desc_A->mb);
-  int tempkn = ((k)==((desc_A->nt)-1)) ? ((desc_A->n)-(k*(desc_A->nb))) : (desc_A->nb);
+  int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
+  int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
   dplasma_complex64_t zone = (dplasma_complex64_t)1.000000;
-  int ldak = desc_A->mb;
-  int ldam = desc_A->mb;
+  int ldak = LDA(ddescA, C);
+  int ldam = LDA(ddescA, D);
 
   printlog("CORE_ztrsm(%d, %d)\n"
            "\t(dplasmaRight, dplasmaLower, dplasmaConjTrans, dplasmaNonUnit, tempmm, tempkn, zone, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldam)\n",
@@ -177,43 +202,45 @@ BODY
 
     CORE_ztrsm(dplasmaRight, dplasmaLower, dplasmaConjTrans,
         dplasmaNonUnit, tempmm, tempkn,
-        zone, C /* data_A(k,k) */, ldak,
-        D /* data_A(m,k) */, ldam );
+        zone, C /* descA(k,k) */, ldak,
+        D /* descA(m,k) */, ldam );
 
 END
 
 
 zhedrk(k,m1)
   /* Execution space */
-  k = 0..(desc_A->mt-2)
-  m1 = (k+1)..(desc_A->mt-1)
+  k = 0..(descA->mt-2)
+  m1 = (k+1)..(descA->mt-1)
 
-  : data_A(m1,m1)
+  : descA(m1,m1)
 
-  /* A == data_A(k,k) */
-  /* B == data_A(k,k) */
-  /* D == data_A(m,k) */
-  /* E == data_A(m1,k) */
-  /* F == data_A(m1,m1) */
-  /* G == data_A(k,k) */
+  /* A == descA(k,k) */
+  /* B == descA(k,k) */
+  /* D == descA(m,k) */
+  /* E == descA(m1,k) */
+  /* F == descA(m1,m1) */
+  /* G == descA(k,k) */
 
-  READ  E <- D ztrsm(k, m1)
-  RW    F <- (k>=1) ? F zhedrk(k-1, m1)
-          <- (0==k) ? data_A(m1,m1)
-          -> ((k+1)==m1) & (desc_A->mt>=(k+3)) ? A zhetrf2_nopiv(m1)
-          -> ((k+1)==m1) & ((k+2)==desc_A->mt) ? B zhetrf_nopiv(m1)
+  READ  E <- D ztrsm(k, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, k); %} ]
+  RW    F <- (k>=1) ? F zhedrk(k-1, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, m1); %} ]
+          <- (0==k) ? ddescA(m1,m1)  [ type = %{ return ADTT_MEM_IN(A, m1, m1); %}
+                                       type_data = %{ return ADTT_MEM_IN_DATA(A, m1, m1); %} ]
+          -> ((k+1)==m1) & (descA->mt>=(k+3)) ? A zhetrf2_nopiv(m1)
+          -> ((k+1)==m1) & ((k+2)==descA->mt) ? B zhetrf_nopiv(m1)
           -> (m1>=(k+2)) ? F zhedrk(k+1, m1)
-  READ  G <- A zhetrf2_nopiv(k)
+  READ  G <- A zhetrf2_nopiv(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
   CTL ctl -> ctl2 GOK(k, m1, k+1)
 
 BODY
 
-  int tempmm = ((m1)==((desc_A->mt)-1)) ? ((desc_A->m)-(m1*(desc_A->mb))) : (desc_A->mb);
-  int tempkn = ((k)==((desc_A->nt)-1)) ? ((desc_A->n)-(k*(desc_A->nb))) : (desc_A->nb);
+  int tempmm = ((m1)==((descA->mt)-1)) ? ((descA->m)-(m1*(descA->mb))) : (descA->mb);
+  int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
   int ib = 64;
-  int ldam = desc_A->mb;
+  int ldam = LDA(ddescA, E);
+  int ldaF = LDA(ddescA, F);
   int lwork = ((tempmm+1)*tempkn)+(ib*ib);
-  int ldak = desc_A->mb;
+  int ldak = LDA(ddescA, G);
 
   printlog("CORE_zhedrk(%d, %d)\n"
            "\t(dplasmaLower, dplasmaNoTrans, tempmm, tempkn, ib, -1.000000, A(%d,%d)[%p], ldam, 1.000000, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldak+1, p_elem_A, lwork)\n",
@@ -223,8 +250,8 @@ BODY
 
     CORE_zhedrk(dplasmaLower, dplasmaNoTrans, tempmm,
         tempkn, ib, -1.000000,
-        E /* data_A(m1,k) */, ldam, 1.000000,
-        F /* data_A(m1,m1) */, ldam, G /* data_A(k,k) */,
+        E /* descA(m1,k) */, ldam, 1.000000,
+        F /* descA(m1,m1) */, ldaF, G /* descA(k,k) */,
         ldak+1, p_elem_A, lwork );
 
     parsec_private_memory_push( pool_1, p_elem_A );
@@ -234,14 +261,14 @@ END
 
 magic(k,m1)
   /* Execution space */
-  k = 0..(desc_A->mt-2)
-  m1 = (k+2)..(desc_A->mt-1)
+  k = 0..(descA->mt-2)
+  m1 = (k+2)..(descA->mt-1)
 
-  : data_A(k,k)
+  : descA(k,k)
 
-  /* H == data_A(k,k) */
+  /* H == descA(k,k) */
 
-  RW  H <- A zhetrf2_nopiv(k)
+  RW  H <- A zhetrf2_nopiv(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
         -> (m1>=(2+k)) ? N zgemdm(k, m1, (k+1)..(m1-1))
 
 BODY
@@ -254,48 +281,51 @@ END
 
 zgemdm(k,m1,n)
   /* Execution space */
-  k = 0..(desc_A->mt-2)
-  m1 = (k+2)..(desc_A->mt-1)
+  k = 0..(descA->mt-2)
+  m1 = (k+2)..(descA->mt-1)
   n = (k+1)..(m1-1)
 
-  : data_A(m1,n)
+  : descA(m1,n)
 
-  /* D == data_A(m,k) */
-  /* K == data_A(m1,k) */
-  /* L == data_A(n,k) */
-  /* M == data_A(m1,n) */
+  /* D == descA(m,k) */
+  /* K == descA(m1,k) */
+  /* L == descA(n,k) */
+  /* M == descA(m1,n) */
 
-  READ  K <- D ztrsm(k, m1)
-  READ  L <- D ztrsm(k, n)
-  RW    M <- (k>=1) ? M zgemdm(k-1, m1, n)
-          <- (0==k) ? data_A(m1,n)
+  READ  K <- D ztrsm(k, m1)  [ type_remote = %{ return ADTT_REMOTE(A, m1, k); %} ]
+  READ  L <- D ztrsm(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
+  RW    M <- (k>=1) ? M zgemdm(k-1, m1, n)  [ type_remote = %{ return ADTT_REMOTE(A, m1, n); %} ]
+          <- (0==k) ? ddescA(m1,n)  [ type = %{ return ADTT_MEM_IN(A, m1, n); %}
+                                      type_data = %{ return ADTT_MEM_IN_DATA(A, m1, n); %} ]
           -> ((k+1)==n) ? D ztrsm(n, m1)
           -> (n>=(k+2)) ? M zgemdm(k+1, m1, n)
-  READ  N <- H magic(k, m1)
+  READ  N <- H magic(k, m1)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
   CTL   ctl -> ctl1 GOK(k,m1,n)
 
 BODY
 
-  int tempmm = ((m1)==((desc_A->mt)-1)) ? ((desc_A->m)-(m1*(desc_A->mb))) : (desc_A->mb);
-  int tempnn = ((n)==((desc_A->nt)-1)) ? ((desc_A->n)-(n*(desc_A->nb))) : (desc_A->nb);
-  int tempkn = ((k)==((desc_A->nt)-1)) ? ((desc_A->n)-(k*(desc_A->nb))) : (desc_A->nb);
+  int tempmm = ((m1)==((descA->mt)-1)) ? ((descA->m)-(m1*(descA->mb))) : (descA->mb);
+  int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
+  int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
   dplasma_complex64_t mzone = (dplasma_complex64_t)-1.000000;
-  int ldam = desc_A->mb;
+  int ldam = LDA(ddescA, K);
+  int ldaL = LDA(ddescA, L);
+  int ldaM = LDA(ddescA, M);
   dplasma_complex64_t zone = (dplasma_complex64_t)1.000000;
   int lwork = ((dplasmaNoTrans)==(dplasmaNoTrans)) ? ((tempmm+1)*tempkn) : ((tempnn+1)*tempkn);
-  int ldak = desc_A->mb;
+  int ldak = LDA(ddescA, N);
 
   printlog("CORE_zgemdm(%d, %d, %d)\n"
-           "\t(dplasmaNoTrans, dplasmaConjTrans, tempmm, tempnn, tempkn, mzone, A(%d,%d)[%p], ldam, A(%d,%d)[%p], desc_A->mb, zone, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldak+1, p_elem_A, lwork)\n",
+           "\t(dplasmaNoTrans, dplasmaConjTrans, tempmm, tempnn, tempkn, mzone, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldaL, zone, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldak+1, p_elem_A, lwork)\n",
            k, m1, n, m1, k, K, n, k, L, m1, n, M, k, k, N);
 
     void *p_elem_A = parsec_private_memory_pop( pool_1 );
 
     CORE_zgemdm(dplasmaNoTrans, dplasmaConjTrans, tempmm,
         tempnn, tempkn, mzone,
-        K /* data_A(m1,k) */, ldam, L /* data_A(n,k) */,
-        desc_A->mb, zone, M /* data_A(m1,n) */,
-        ldam, N, ldak+1, p_elem_A, lwork );
+        K /* descA(m1,k) */, ldam, L /* descA(n,k) */,
+        ldaL, zone, M /* descA(m1,n) */,
+        ldaM, N, ldak+1, p_elem_A, lwork );
 
     parsec_private_memory_push( pool_1, p_elem_A );
 
@@ -304,27 +334,28 @@ END
 
 ztrmdm(k1)
   /* Execution space */
-  k1 = 0..(desc_A->mt-2)
+  k1 = 0..(descA->mt-2)
 
-  : data_A(k1,k1)
+  : descA(k1,k1)
 
-  /* A == data_A(k,k) */
-  /* O == data_A(k1,k1) */
+  /* A == descA(k,k) */
+  /* O == descA(k1,k1) */
 
-  RW    O <- A zhetrf2_nopiv(k1)
-          -> data_A(k1,k1)
-  CTL   ctl <- ctl GOK(k1, desc_A->mt-1, desc_A->mt-2)
+  RW    O <- A zhetrf2_nopiv(k1)  [ type_remote = %{ return ADTT_REMOTE(A, k1, k1); %} ]
+          -> ddescA(k1,k1)  [ type = %{ return ADTT_MEM_OUT(O, A, k1, k1); %}
+                              type_data = %{ return ADTT_MEM_OUT_DATA(A, k1, k1); %} ]
+  CTL   ctl <- ctl GOK(k1, descA->mt-1, descA->mt-2)
 
 BODY
 
-  int tempkn = ((k1)==((desc_A->nt)-1)) ? ((desc_A->n)-(k1*(desc_A->nb))) : (desc_A->nb);
-  int ldak = desc_A->mb;
+  int tempkn = ((k1)==((descA->nt)-1)) ? ((descA->n)-(k1*(descA->nb))) : (descA->nb);
+  int ldak = LDA(ddescA, O);
 
   printlog("CORE_ztrmdm(%d)\n"
            "\t(dplasmaLower, tempkn, A(%d,%d)[%p], ldak)\n",
            k1, k1, k1, O);
 
-  CORE_ztrmdm(dplasmaLower, tempkn, O /* data_A(k1,k1) */, ldak );
+  CORE_ztrmdm(dplasmaLower, tempkn, O /* descA(k1,k1) */, ldak );
 
 END
 
@@ -334,17 +365,17 @@ END
  **************************************************/
 GOK(k,m,n)  [profile = off]
   /* Execution space */
-  k = 0..(desc_A->mt-2)
-  m = (k+1)..(desc_A->mt-1)
+  k = 0..(descA->mt-2)
+  m = (k+1)..(descA->mt-1)
   n = (k+1)..m /* this is "m" and not "m-1" on purpose */
 
-  : data_A(m,m)
+  : descA(m,m)
 
   CTL  ctl <- (n>k+1) ? ctl GOK(k, m, n-1)
-           <- (n==k+1) && (m>k+1) ? ctl GOK(k, m-1, desc_A->mt-1)
+           <- (n==k+1) && (m>k+1) ? ctl GOK(k, m-1, descA->mt-1)
            -> (n<m) ? ctl GOK(k, m, n+1)
-           -> (n==m) && (m<desc_A->mt-1) ? ctl GOK(k, m+1, k+1)
-           -> (n==m) && (m==desc_A->mt-1) ? ctl ztrmdm(k)
+           -> (n==m) && (m<descA->mt-1) ? ctl GOK(k, m+1, k+1)
+           -> (n==m) && (m==descA->mt-1) ? ctl ztrmdm(k)
 
   CTL ctl1 <- (n<m) ? ctl zgemdm(k,m,n)
   CTL ctl2 <- (n==k+1) ? ctl zhedrk(k,m)

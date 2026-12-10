@@ -23,11 +23,31 @@ extern "C" %{
  *
  */
 #include <math.h>
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include "cores/sumsq_update.h"
 
 #define my_rank_of(m, n) (((parsec_data_collection_t*)(descA))->rank_of((parsec_data_collection_t*)descA, m, n))
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 /* Globals
@@ -38,7 +58,8 @@ PQ           [type = "int" hidden=on default="P*Q"]
 ntype        [type = "dplasma_enum_t"]
 uplo         [type = "dplasma_enum_t"]
 trans        [type = "dplasma_enum_t"]
-descA        [type = "const parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 Tdist        [type = "parsec_data_collection_t *"]
 norm         [type = "double *"]
 
@@ -108,7 +129,8 @@ STEP1(m,n)
     :descA(m1, n1)
 
     // Parameters
-    READ A <-  descA(m1, n1)
+    READ A <-  ddescA(m1, n1)  [ type = %{ return ADTT_MEM_IN(A, m1, n1); %}
+                                 type_data = %{ return ADTT_MEM_IN_DATA(A, m1, n1); %} ]
     RW   W <-  ( prevn+1 >  0         ) ? W STEP1( m, prevn )                    [type_remote = COL]
            <-  ( prevn+1 <= 0         ) ? NEW                                    [type = COL]
            ->  ( nextn   <  descA->nt ) ? W STEP1( m, nextn ) : W STEP2( m, lr ) [type_remote = COL]
@@ -117,7 +139,7 @@ BODY
 {
     int tempmm = ( m1 == (descA->mt-1) ) ? descA->m - m1 * descA->mb : descA->mb;
     int tempnn = ( n1 == (descA->nt-1) ) ? descA->n - n1 * descA->nb : descA->nb;
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
 
     printlog("zlange STEP1(%d, %d)\n"
              "\t( tempmm=%d, tempnn=%d, A(%d, %d)[%p], lda=%d, W(%d,%d)[%p])\n",

@@ -24,6 +24,7 @@
 #include "parsec/parsec_internal.h"
 #include "parsec/utils/debug.h"
 #include "dplasma.h"
+#include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include "dplasma/types.h"
 
 #include "cores/core_blas.h"
@@ -183,6 +184,27 @@ void cleanup_parsec(parsec_context_t* parsec, int *iparam);
 static inline int max(int a, int b) { return a > b ? a : b; }
 static inline int min(int a, int b) { return a < b ? a : b; }
 
+
+/**
+ * A LAPACK-layout matrix handed to a DPLASMA routine that is built on the
+ * data-collection datatypes (dplasma_setup_adtt_all_loc) must advertise the
+ * LAPACK tile datatype as its default datatype, which is what
+ * parsec_matrix_block_cyclic_lapack_init() does and the plain
+ * parsec_matrix_block_cyclic_init() does not. Use this type, through
+ * PASTE_CODE_ALLOCATE_MATRIX, for such a matrix. It describes a matrix that is
+ * entirely local (lm x ln elements stored locally), as is the case for the
+ * LAPACK reference matrices of the tests.
+ */
+typedef parsec_matrix_block_cyclic_t parsec_matrix_block_cyclic_lap_t;
+static inline void
+parsec_matrix_block_cyclic_lap_init(parsec_matrix_block_cyclic_t *dc,
+                                    parsec_matrix_type_t mtype, parsec_matrix_storage_t storage,
+                                    int myrank, int mb, int nb, int lm, int ln, int i, int j,
+                                    int m, int n, int P, int Q, int kp, int kq, int ip, int jq)
+{
+    parsec_matrix_block_cyclic_lapack_init(dc, mtype, storage, myrank, mb, nb, lm, ln, i, j,
+                                           m, n, P, Q, kp, kq, ip, jq, lm, ln);
+}
 
 /* Paste code to allocate a matrix in desc if cond_init is true */
 #define PASTE_CODE_ALLOCATE_MATRIX(DC, COND, TYPE, INIT_PARAMS)      \
