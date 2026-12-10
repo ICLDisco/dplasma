@@ -109,6 +109,36 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
     return adt;
 }
 
+/* Shorthands for the type attributes of a flow, so that the JDF does not have
+ * to carry a loc_<FLOW> variable per flow.
+ *
+ * They all take the matrix NAME M (as in descM / ddescM / M_SHAPE) and the
+ * coordinates (i, j) of the tile in M where the data originates. These are
+ * the coordinates of the memory reference for a flow that touches the data
+ * collection, and the coordinates of the tile the producer read for a flow
+ * that comes from another task, which is not necessarily the tile the task
+ * is bound to.
+ *
+ *   ADTT_REMOTE(M, i, j)            type_remote of an input dep from a task
+ *   ADTT_MEM_IN(M, i, j)            type of a memory input dep
+ *   ADTT_MEM_IN_DATA(M, i, j)       type_data of a memory input dep
+ *   ADTT_MEM_OUT(F, M, i, j)        type of a memory output dep of flow F
+ *   ADTT_MEM_OUT_DATA(M, i, j)      type_data of a memory output dep
+ *
+ * The JDF must define M_SHAPE for each matrix and ADTT_READ (which decides
+ * whether the memory input is converted to the tiled layout on read).
+ */
+#define ADTT_REMOTE(M, i, j) \
+    ADTT_DC(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, TILED)
+#define ADTT_MEM_IN(M, i, j) \
+    ADTT_READ(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, TILED)
+#define ADTT_MEM_IN_DATA(M, i, j) \
+    ADTT_READ(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, LAPACK)
+#define ADTT_MEM_OUT(F, M, i, j) \
+    ADTT_CP(_f_##F, ddesc##M, LOC(desc##M, i, j), M##_SHAPE)
+#define ADTT_MEM_OUT_DATA(M, i, j) \
+    ADTT_DC(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, LAPACK)
+
 /* Obtain number of rows give datacopy and datacollection */
 static inline
 void ADTT_INFO_internal(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int *lda, int *rows, int *cols)

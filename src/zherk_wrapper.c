@@ -9,6 +9,7 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "cores/core_blas.h"
 
@@ -16,6 +17,8 @@
 #include "zherk_LC.h"
 #include "zherk_UN.h"
 #include "zherk_UC.h"
+
+#define MAX_SHAPES 2
 
 /**
  *******************************************************************************
@@ -87,39 +90,50 @@ dplasma_zherk_New( dplasma_enum_t uplo,
 {
     parsec_taskpool_t* tp;
 
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
+
     if ( uplo == dplasmaLower ) {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)
                 parsec_zherk_LN_new(uplo, trans,
-                                   alpha, A,
-                                   beta,  C);
+                                   alpha, ddc_A,
+                                   beta,  ddc_C);
         }
         else {
             tp = (parsec_taskpool_t*)
                 parsec_zherk_LC_new(uplo, trans,
-                                   alpha, A,
-                                   beta,  C);
+                                   alpha, ddc_A,
+                                   beta,  ddc_C);
         }
     }
     else {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)
                 parsec_zherk_UN_new(uplo, trans,
-                                   alpha, A,
-                                   beta,  C);
+                                   alpha, ddc_A,
+                                   beta,  ddc_C);
         }
         else {
             tp = (parsec_taskpool_t*)
                 parsec_zherk_UC_new(uplo, trans,
-                                   alpha, A,
-                                   beta,  C);
+                                   alpha, ddc_A,
+                                   beta,  ddc_C);
         }
     }
 
-    dplasma_add2arena_tile( &((parsec_zherk_LN_taskpool_t*)tp)->arenas_datatypes[PARSEC_zherk_LN_DEFAULT_ADT_IDX],
-                            C->mb*C->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, C->mb );
+    int shape = 0;
+    dplasma_setup_adtt_all_loc(ddc_A,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    dplasma_setup_adtt_all_loc(ddc_C,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    assert(shape == MAX_SHAPES);
 
     return tp;
 }
@@ -148,8 +162,16 @@ void
 dplasma_zherk_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zherk_LN_taskpool_t *zherk_tp = (parsec_zherk_LN_taskpool_t*)tp;
-    dplasma_matrix_del2arena( &zherk_tp->arenas_datatypes[PARSEC_zherk_LN_DEFAULT_ADT_IDX] );
+    dplasma_data_collection_t *ddc_A = zherk_tp->_g_ddescA;
+    dplasma_data_collection_t *ddc_C = zherk_tp->_g_ddescC;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_C, MAX_SHAPES);
+
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
+    dplasma_unwrap_data_collection(ddc_C);
 }
 
 /**

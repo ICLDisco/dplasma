@@ -7,17 +7,46 @@ extern "C" %{
  * @precisions normal z -> z c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define C_SHAPE 1
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+//#define FULL_CONVERSION
+#ifdef FULL_CONVERSION
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
+#else
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
+#endif
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
 uplo      [type = "dplasma_enum_t"]
 trans     [type = "dplasma_enum_t"]
 alpha     [type = "double"]
-descA     [type = "const parsec_tiled_matrix_t*"]
+ddescA    [type = "dplasma_data_collection_t*"]
+descA     [type = "const parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original" aligned=ddescA]
 beta      [type = "double"]
-descC     [type = "parsec_tiled_matrix_t*"]
+ddescC    [type = "dplasma_data_collection_t*"]
+descC     [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescC)->dc_original" aligned=ddescC]
 
 
 zherk(n, k) [flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
@@ -28,19 +57,21 @@ zherk(n, k) [flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descC, n), CLEAN_NB
   /* Locality */
   : descC(n,n)
 
-  READ  A    <- A zherk_in_data_A0(n, k)
-  RW    C    <- ((k>=1)) ? C zherk(n, k-1)
-             <- ((0==k)) ? descC(n,n)
+  READ  A    <- A zherk_in_data_A0(n, k)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
+  RW    C    <- ((k>=1)) ? C zherk(n, k-1)  [ type_remote = %{ return ADTT_REMOTE(C, n, n); %} ]
+             <- ((0==k)) ? ddescC(n,n)  [ type        = %{ return ADTT_MEM_IN(C, n, n); %}
+                                          type_data   = %{ return ADTT_MEM_IN_DATA(C, n, n); %} ]
              -> ((descA->nt>=(k+2))) ? C zherk(n, k+1)
-             -> ((descA->nt==(k+1))) ? descC(n,n)
+             -> ((descA->nt==(k+1))) ? ddescC(n,n)  [ type        = %{ return ADTT_MEM_OUT(C, C, n, n); %}
+                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(C, n, n); %} ]
 
 BODY
 {
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n-(k*descA->nb)) : descA->nb;
-    int ldan = BLKLDD( descA, n );
+    int ldan = LDA(ddescA, A);
     double dbeta = (k==0) ? beta : ((double)1.);
-    int ldcn = BLKLDD( descC, n );
+    int ldcn = LDA(ddescC, C);
 
     printlog("CORE_zherk(%d, %d)\n"
              "\t(uplo, trans, tempnn, tempkn, alpha, A(%d,%d)[%p], ldan, dbeta, C(%d,%d)[%p], ldcn)\n",
@@ -60,7 +91,8 @@ zherk_in_data_A0(n, k) [profile = off]
   /* Locality */
   : descA(n,k)
 
-  READ  A    <- descA(n,k)
+  READ  A    <- ddescA(n,k)  [ type        = %{ return ADTT_MEM_IN(A, n, k); %}
+                               type_data   = %{ return ADTT_MEM_IN_DATA(A, n, k); %} ]
              -> A zherk(n, k)
 
 BODY
@@ -78,11 +110,13 @@ zgemm(n, m, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_
   /* Locality */
   : descC(m,n)
 
-  READ  A    <- A zgemm_in_data_A0(m, k)
-  READ  B    <- B zgemm_in_data_A1(n, k)
-  RW    C    <- ((0==k)) ? descC(m,n)
-             <- ((k>=1)) ? C zgemm(n, m, k-1)
-             -> ((descA->nt==(k+1))) ? descC(m,n)
+  READ  A    <- A zgemm_in_data_A0(m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  B    <- B zgemm_in_data_A1(n, k)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
+  RW    C    <- ((0==k)) ? ddescC(m,n)  [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
+                                          type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
+             <- ((k>=1)) ? C zgemm(n, m, k-1)  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
+             -> ((descA->nt==(k+1))) ? ddescC(m,n)  [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
+                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
              -> ((descA->nt>=(k+2))) ? C zgemm(n, m, k+1)
 
 BODY
@@ -91,10 +125,10 @@ BODY
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n-(k*descA->nb)) : descA->nb;
     dplasma_complex64_t zalpha = (dplasma_complex64_t)alpha;
-    int ldam = BLKLDD( descA, m );
-    int ldan = BLKLDD( descA, n );
+    int ldam = LDA(ddescA, A);
+    int ldan = LDA(ddescA, B);
     dplasma_complex64_t zbeta = (k==0) ? ((dplasma_complex64_t)beta) : ((double)1.);
-    int ldcm = BLKLDD( descC, m );
+    int ldcm = LDA(ddescC, C);
 
     printlog("CORE_zgemm(%d, %d, %d)\n"
              "\t(trans, dplasmaConjTrans, tempmm, tempnn, tempkn, zalpha, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldan, zbeta, C(%d,%d)[%p], ldcm)\n",
@@ -115,7 +149,8 @@ zgemm_in_data_A1(n, k) [profile = off]
   /* Locality */
   : descA(n,k)
 
-  READ  B    <- descA(n,k)
+  READ  B    <- ddescA(n,k)  [ type        = %{ return ADTT_MEM_IN(A, n, k); %}
+                               type_data   = %{ return ADTT_MEM_IN_DATA(A, n, k); %} ]
              -> B zgemm(n, (n+1)..(descC->mt-1), k)
 
 BODY
@@ -132,7 +167,8 @@ zgemm_in_data_A0(m, k) [profile = off]
   /* Locality */
   : descA(m,k)
 
-  READ  A    <- descA(m,k)
+  READ  A    <- ddescA(m,k)  [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
+                               type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
              -> A zgemm(0..(descC->mt-2), m, k)
 
 BODY
