@@ -61,7 +61,7 @@ zsyrk(n, k) [ flops = inline_c %{ return FLOPS_ZSYRK(CLEAN_NB(descC, n), CLEAN_M
              -> ((descA->mt>=(2+k))) ? C zsyrk(n, k+1)
              -> ((descA->mt==(1+k))) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
 
-  CTL ctlx -> (k < (descA->nt-lookX)) ? ctlx zsyrk_in_data_A0(n, k+lookX)
+  CTL ctlx -> (k < (descA->mt-lookX)) ? ctlx zsyrk_in_data_A0(n, k+lookX)
 
 BODY
 {
@@ -115,8 +115,8 @@ zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEA
              -> ((descA->mt==(k+1))) ? ddescC(m,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
              -> ((descA->mt>=(2+k))) ? C zgemm(n, m, k+1)
 
-  CTL ctla -> (k < (descA->nt-lookX)) ? ctla zgemm_in_data_A0(m, k+lookX)
-  CTL ctlb -> (k < (descA->nt-lookX)) ? ctlb zgemm_in_data_A1(n, k+lookX)
+  CTL ctla -> (k < (descA->mt-lookX)) ? ctla zgemm_in_data_A0(m, k+lookX)
+  CTL ctlb -> (k < (descA->mt-lookX)) ? ctlb zgemm_in_data_A1(n, k+lookX)
 
 BODY
 {
