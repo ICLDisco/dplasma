@@ -117,7 +117,6 @@ zunmqr(k, i, n)
 
 BODY
 {
-    int ld_T = LDA(ddescTS, T);
     int tempAmm  = ( m == descA->mt-1 ) ? descA->m - m * descA->mb : descA->mb;
     int tempAkn  = ( k == descA->nt-1 ) ? descA->n - k * descA->nb : descA->nb;
     int tempmm   = ( m == descQ->mt-1 ) ? descQ->m - m * descQ->mb : descQ->mb;
@@ -135,7 +134,7 @@ BODY
     CORE_zunmqr(dplasmaLeft, dplasmaNoTrans,
                 tempmm, tempnn, tempkmin, ib,
                 A /* descA(m, k) */, ldam,
-                T /* descT(m, k) */, ld_T,
+                T /* descT(m, k) */, descTT->mb,
                 C /* descQ(m, n) */, ldqm,
                 p_elem_A, descTT->nb );
 

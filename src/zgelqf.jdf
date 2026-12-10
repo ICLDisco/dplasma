@@ -177,10 +177,10 @@ ztslqt(k,n)
 
   : descA(k, n)
 
-  RW   A1 <- ( n == (k+1)       ) ? A zgelqt(n-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, n-1, n-1); %} ]
-          <- !( n == (k+1)       ) ? A1 ztslqt(k, n-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, n-1, n-1); %} ]
-          -> ( n == (descA->nt-1)) ? A1 ztslqt_out_A0(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, n-1, n-1); %} ]
-          -> !( n == (descA->nt-1)) ? A1 ztslqt(k, n+1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, n-1, n-1); %} ]
+  RW   A1 <- ( n == (k+1)       ) ? A zgelqt(n-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
+          <- !( n == (k+1)       ) ? A1 ztslqt(k, n-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
+          -> ( n == (descA->nt-1)) ? A1 ztslqt_out_A0(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k); %} ]
+          -> !( n == (descA->nt-1)) ? A1 ztslqt(k, n+1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k); %} ]
 
   RW   A2 <- (k == 0) ? ddescA(k, n)  [ type = %{ return ADTT_MEM_IN(A, k, n); %}
                                         type_data = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]

@@ -82,7 +82,6 @@ zunmqr(k, i, n)
 
 BODY
 {
-    int ld_T = LDA(ddescTS, T);
     int temppm  = (p == (descB->mt-1)) ? (descB->m - p * descB->mb) : descB->mb;
     int tempnn  = (n == (descB->nt-1)) ? (descB->n - n * descB->nb) : descB->nb;
     int tempAkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
@@ -96,13 +95,13 @@ BODY
              "\t(side=%s, trans=%s, M=%d, N=%d, K=%d, ib=%d,\n"
              "\t A(%d,%d)[%p], lda=%d, T(%d,%d)[%p], ldt=%d, B(%d,%d)[%p], ldb=%d, W=%p, LDW=%d)\n",
              k, i, n, p, nextp, &dplasma_lapack_const( side ), &dplasma_lapack_const( trans ), temppm, tempnn, tempmin, ib,
-             p, k, A, ldap, p, k, T, ld_T, p, n, C, ldbp, W, descTT->nb );
+             p, k, A, ldap, p, k, T, descTT->mb, p, n, C, ldbp, W, descTT->nb );
 
     CORE_zunmqr(
         side, trans,
         temppm, tempnn, tempmin, ib,
         A /* A(p, k) */, ldap,
-        T /* T(p, k) */, ld_T,
+        T /* T(p, k) */, descTT->mb,
         C /* B(p, n) */, ldbp,
         W, descTT->nb );
 

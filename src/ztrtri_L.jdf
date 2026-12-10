@@ -103,11 +103,11 @@ trtri_zgemm(k, m, n)  [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m)
 
   READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
-  READ  B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k-1); %} ]
-             <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, k-1); %} ]
+  READ  B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+             <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
 
-  RW    C    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k-1); %} ]
-             <- (k >  (n+1)) ? C trtri_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, k-1); %} ]
+  RW    C    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             <- (k >  (n+1)) ? C trtri_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
              -> (m == (k+1)) ? B trtri_ztrsmL(k+1, n)
              -> (m >  (k+1)) ? C trtri_zgemm(k+1, m, n)

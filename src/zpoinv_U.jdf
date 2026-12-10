@@ -486,8 +486,8 @@ trtri_zgemm(k, m, n)
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- (k == (m+1)) ? B trtri_ztrsmL(m+1-1, m+1)  [ type_remote = %{ return ADTT_REMOTE(A, m+1-1, m+1); %} ]
-             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m+1-1, m+1); %} ]
+  READ  A    <- (k == (m+1)) ? B trtri_ztrsmL(m+1-1, m+1)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
   READ  B    <- B trtri_ztrsmL(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
   RW    C    <- (k == (m+1)) ? B trtri_ztrsmL(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
              <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
@@ -580,8 +580,8 @@ trtri_ztrsmR(k, m)
   : descA(m,k)
 
   READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  RW    B    <- (k == (m+1)) ? B trtri_ztrsmL(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
-             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  RW    B    <- (k == (m+1)) ? B trtri_ztrsmL(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
              -> A lauum_zherk(k, m)
              -> B lauum_ztrmm(k, m)
              -> A lauum_zgemm(k, m, (m+1)..(k-1))
@@ -695,7 +695,7 @@ lauum_zherk(k, m)
   /* Locality */
   : descA(m,m)
 
-  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
   RW    B    <- (k == (m+1)) ? A lauum_zlauum(k-1)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
              <- !(k == (m+1)) ? B lauum_zherk(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
              -> (k <  (descA->nt-1)) ? B lauum_zherk(k+1, m)
@@ -778,8 +778,8 @@ lauum_zgemm(k, m, n)
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
-  READ  B    <- B trtri_ztrsmR(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  B    <- B trtri_ztrsmR(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
   RW    C    <- (k == (n+1)) ? B lauum_ztrmm(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
              <- !(k == (n+1)) ? C lauum_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
              -> (k == (descA->nt-1)) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(C, A, m, n); %}

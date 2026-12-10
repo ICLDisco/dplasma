@@ -95,7 +95,6 @@ zgelqt(k, i)
 
 BODY
 {
-    int ld_T = LDA(ddescTS, T);
     int tempkm = (k==(descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int tempnn = (n==(descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
     int ldak = LDA(ddescA, A);
@@ -109,7 +108,7 @@ BODY
 
     CORE_zgelqt(tempkm, tempnn, ib,
                 A /* descA( k, n) */, ldak,
-                T /* descTS(k, n) */, ld_T,
+                T /* descTS(k, n) */, descTT->mb,
                 p_elem_A, p_elem_B );
 
     parsec_private_memory_push( p_tau, p_elem_A );
@@ -173,7 +172,6 @@ zunmlq(k, i, m)
 
 BODY
 {
-    int ld_T = LDA(ddescTS, T);
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
     int ldak = LDA(ddescA, A);
@@ -190,7 +188,7 @@ BODY
         dplasmaRight, dplasmaConjTrans,
         tempmm, tempnn, tempnn, ib,
         A /* descA( k, n) */, ldak,
-        T /* descTS(k, n) */, ld_T,
+        T /* descTS(k, n) */, descTT->mb,
         C /* descA( m, n) */, ldam,
         p_elem_A, descTT->nb );
 

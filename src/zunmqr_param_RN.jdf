@@ -192,7 +192,7 @@ BODY
              "\t A1(%d,%d)[%p], lda1=%d, A2(%d,%d)[%p], lda2=%d, V(%d,%d)[%p], ldv=%d, T(%d,%d)[%p], ldt=%d, W=%p, LDW=%d)\n",
              k, m, n, &dplasma_lapack_const( side ), &dplasma_lapack_const( trans ),
              tempmm, descB->nb, tempmm, tempnn, tempkn, ib,
-             m, p, A1, ldbm, m, n, A2, ldbm_A2, n, k, V, ldan, n, k, T, ld_T, W, ldwork );
+             m, p, A1, ldbm, m, n, A2, ldbm_A2, n, k, V, ldan, n, k, T, descTS->mb, W, ldwork );
 
     if ( type == DPLASMA_QR_KILLED_BY_TS ) {
         CORE_ztsmqr(

@@ -102,13 +102,13 @@ zgemm(k, m, n) [ flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, CLEAN_NB(descA
     /* Wait until C is not used as A anymore */
   CTL   ctlC <- (m == (k-1)) ? ctlA zgemm(k-1, 0 .. (m-1), n)
 
-  READ  A    <- (k == (m+1)) ? B ztrsmL(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
-             <- (k >  (m+1)) ? C zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, k); %} ]
+  READ  A    <- (k == (m+1)) ? B ztrsmL(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+             <- (k >  (m+1)) ? C zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
   READ  B    <- B ztrsmL(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
 
-  RW    C    <- (k == (m+1)) ? B ztrsmL(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ]
-             <- (k >  (m+1)) ? C zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ]
+  RW    C    <- (k == (m+1)) ? B ztrsmL(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             <- (k >  (m+1)) ? C zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
              -> (n == (k+1)) ? B ztrsmR(k+1, m)
              -> (n >  (k+1)) ? C zgemm(k+1, m, n)
