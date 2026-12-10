@@ -6,12 +6,15 @@
  */
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
 
 #include "butterfly_map.h"
 #include "parsec/data_internal.h"
+#include "parsec/utils/debug.h"
+#include "dplasma/types.h"
 
 seg_info_t parsec_rbt_calculate_constants(const parsec_tiled_matrix_t *A, int L, int ib, int jb){
     int am, an, bm, bn, cm, cn, dm, dn, em, en, fm, fn;
@@ -380,8 +383,8 @@ int segment_to_type_index(const seg_info_t *seg, int m, int n){
     if( n >= seg->tot_seg_cnt_n/2 ){
         n -= seg->tot_seg_cnt_n/2;
     }
-    if( m >= seg->tot_seg_cnt_n/2 ){
-        m -= seg->tot_seg_cnt_n/2;
+    if( m >= seg->tot_seg_cnt_m/2 ){
+        m -= seg->tot_seg_cnt_m/2;
     }
 
     /* Horizontal */
@@ -425,3 +428,188 @@ int segment_to_type_index(const seg_info_t *seg, int m, int n){
     return type_index;
 }
 
+
+/*
+ * The data collection of the segments.
+ *
+ * A segment (m, n) is a rectangular piece of a tile of A: the datatype, and
+ * the data, refer to the first element of the segment. The data is described
+ * with the leading dimension of the tile, so that the same buffer can be
+ * used by the tasks that work in place on the tile and by the ones that
+ * received the segment from another process.
+ */
+static parsec_data_key_t seg_data_key(const parsec_seg_dc_t *seg_dc, int m, int n)
+{
+    return (parsec_data_key_t)m + (parsec_data_key_t)n * seg_dc->seg_info.tot_seg_cnt_m;
+}
+
+static void seg_key_to_coord(const parsec_seg_dc_t *seg_dc, parsec_data_key_t key, int *m, int *n)
+{
+    *m = (int)(key % seg_dc->seg_info.tot_seg_cnt_m);
+    *n = (int)(key / seg_dc->seg_info.tot_seg_cnt_m);
+}
+
+static uint32_t seg_rank_of(parsec_data_collection_t *desc, ...)
+{
+    int m_seg, n_seg, m_tile, n_tile;
+    uintptr_t offset;
+    va_list ap;
+    parsec_seg_dc_t *seg_dc = (parsec_seg_dc_t *)desc;
+    parsec_data_collection_t *A = &seg_dc->A_org->super;
+
+    va_start(ap, desc);
+    m_seg = va_arg(ap, int);
+    n_seg = va_arg(ap, int);
+    va_end(ap);
+
+    segment_to_tile(seg_dc, m_seg, n_seg, &m_tile, &n_tile, &offset);
+    return A->rank_of(A, m_tile, n_tile);
+}
+
+static parsec_data_t *seg_data_of_coord(parsec_seg_dc_t *seg_dc, int m_seg, int n_seg)
+{
+    int m_tile, n_tile, type;
+    unsigned int rows, cols;
+    uintptr_t offset;
+    parsec_data_collection_t *A = &seg_dc->A_org->super;
+    parsec_data_key_t key = seg_data_key(seg_dc, m_seg, n_seg);
+    parsec_data_t *data = seg_dc->seg_data[key], *tile;
+    char *ptr;
+
+    if( NULL != data ) return data;
+
+    segment_to_tile(seg_dc, m_seg, n_seg, &m_tile, &n_tile, &offset);
+    type = segment_to_type_index(&seg_dc->seg_info, m_seg, n_seg);
+    if( !type_index_to_sizes(&seg_dc->seg_info, type, &rows, &cols) ) {
+        return NULL;
+    }
+    tile = A->data_of(A, m_tile, n_tile);
+    ptr  = (char*)parsec_data_get_ptr(tile, 0) + offset * seg_dc->elem_size;
+
+    /* The segment spans from its first to its last element, in the tile */
+    data = parsec_data_create_with_type(&seg_dc->super.super, key, ptr,
+                                        ((size_t)(cols - 1) * seg_dc->A_org->mb + rows) * seg_dc->elem_size,
+                                        seg_dc->seg_adt[type].opaque_dtt);
+    if( !parsec_atomic_cas_ptr(&seg_dc->seg_data[key], NULL, data) ) {
+        /* somebody else created it first */
+        parsec_data_destroy(data);
+        data = seg_dc->seg_data[key];
+    }
+    return data;
+}
+
+static parsec_data_t *seg_data_of(parsec_data_collection_t *desc, ...)
+{
+    int m_seg, n_seg;
+    va_list ap;
+
+    va_start(ap, desc);
+    m_seg = va_arg(ap, int);
+    n_seg = va_arg(ap, int);
+    va_end(ap);
+
+    return seg_data_of_coord((parsec_seg_dc_t *)desc, m_seg, n_seg);
+}
+
+static int32_t seg_vpid_of(parsec_data_collection_t *desc, ...)
+{
+    (void)desc;
+    return 0;
+}
+
+static parsec_data_t *seg_data_of_key(parsec_data_collection_t *desc, parsec_data_key_t key)
+{
+    int m, n;
+    seg_key_to_coord((parsec_seg_dc_t *)desc, key, &m, &n);
+    return seg_data_of_coord((parsec_seg_dc_t *)desc, m, n);
+}
+
+static uint32_t seg_rank_of_key(parsec_data_collection_t *desc, parsec_data_key_t key)
+{
+    int m, n;
+    seg_key_to_coord((parsec_seg_dc_t *)desc, key, &m, &n);
+    return seg_rank_of(desc, m, n);
+}
+
+static int32_t seg_vpid_of_key(parsec_data_collection_t *desc, parsec_data_key_t key)
+{
+    (void)desc; (void)key;
+    return 0;
+}
+
+static int seg_key_to_string(parsec_data_collection_t *desc, parsec_data_key_t key, char *buffer, uint32_t buffer_size)
+{
+    int m, n;
+    seg_key_to_coord((parsec_seg_dc_t *)desc, key, &m, &n);
+    return snprintf(buffer, buffer_size, "seg(%d, %d)", m, n);
+}
+
+parsec_seg_dc_t *parsec_seg_dc_new(parsec_tiled_matrix_t *A, int L, int ib, int jb,
+                                   parsec_datatype_t dtype, size_t elem_size)
+{
+    parsec_seg_dc_t *seg_dc;
+    parsec_data_collection_t *dc;
+    int i;
+
+    if( PARSEC_MATRIX_TILE != A->storage ) {
+        parsec_warning("The butterfly transformation requires a matrix stored by tiles");
+        return NULL;
+    }
+
+    seg_dc = (parsec_seg_dc_t *)calloc(1, sizeof(parsec_seg_dc_t));
+
+    /* copy the parsec_tiled_matrix_t part of A into seg_dc, and make it a
+     * different data collection */
+    memcpy(&seg_dc->super, A, sizeof(parsec_tiled_matrix_t));
+    dc = &seg_dc->super.super;
+    parsec_data_collection_init(dc, A->super.nodes, A->super.myrank);
+    dc->rank_of      = seg_rank_of;
+    dc->data_of      = seg_data_of;
+    dc->vpid_of      = seg_vpid_of;
+    dc->rank_of_key  = seg_rank_of_key;
+    dc->data_of_key  = seg_data_of_key;
+    dc->vpid_of_key  = seg_vpid_of_key;
+    dc->key_to_string = seg_key_to_string;
+
+    seg_dc->A_org     = A;
+    seg_dc->level     = L;
+    seg_dc->elem_size = elem_size;
+    seg_dc->seg_info  = parsec_rbt_calculate_constants(A, L, ib, jb);
+    seg_dc->seg_data  = (parsec_data_t **)calloc((size_t)seg_dc->seg_info.tot_seg_cnt_m *
+                                                 seg_dc->seg_info.tot_seg_cnt_n,
+                                                 sizeof(parsec_data_t *));
+
+    /* One datatype for each existing shape of segment: the rows x cols
+     * elements of the segment, with the leading dimension of the tile. */
+    for( i = 0; i < BUTTERFLY_SEG_TYPES; i++ ) {
+        unsigned int rows, cols;
+
+        if( !type_index_to_sizes(&seg_dc->seg_info, i, &rows, &cols) ) continue;
+        if( 0 != dplasma_get_or_construct_adt(&seg_dc->seg_adt[i], dtype, PARSEC_ARENA_ALIGNMENT_SSE,
+                                              PARSEC_MATRIX_FULL, 1, rows, cols, A->mb, -1) ) {
+            parsec_seg_dc_free(seg_dc);
+            return NULL;
+        }
+        seg_dc->seg_adt_valid[i] = 1;
+    }
+    return seg_dc;
+}
+
+void parsec_seg_dc_free(parsec_seg_dc_t *seg_dc)
+{
+    int i;
+
+    if( NULL == seg_dc ) return;
+
+    if( NULL != seg_dc->seg_data ) {
+        size_t count = (size_t)seg_dc->seg_info.tot_seg_cnt_m * seg_dc->seg_info.tot_seg_cnt_n;
+        for( size_t k = 0; k < count; k++ ) {
+            if( NULL != seg_dc->seg_data[k] ) parsec_data_destroy(seg_dc->seg_data[k]);
+        }
+        free(seg_dc->seg_data);
+    }
+    for( i = 0; i < BUTTERFLY_SEG_TYPES; i++ ) {
+        if( seg_dc->seg_adt_valid[i] ) dplasma_matrix_del2arena(&seg_dc->seg_adt[i]);
+    }
+    free(seg_dc);
+}
