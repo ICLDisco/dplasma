@@ -166,6 +166,13 @@ void dplasma_setup_adtt_all_loc(dplasma_data_collection_t * ddc, parsec_datatype
         dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, full_rows, right,     full_rows, DRIGHT,  (*shape), TILED, NULL, -1, -1);
     }
 
+    if( NULL != adt_default ) {
+        /* Drop the reference obtained for the default arena above, every
+         * datatype that reuses it holds its own.
+         */
+        PARSEC_OBJ_RELEASE(adt_default->arena);
+    }
+
     PARSEC_DEBUG_VERBOSE(22, parsec_debug_output,
     "dplasma_setup_adtt_all_loc top %d bottom %d left %d right %d ld %d full %d x %d",
     top, bottom, left, right, ld, full_rows, full_cols);
@@ -198,8 +205,14 @@ void dplasma_clean_adtt_all_loc(const dplasma_data_collection_t * ddc, int max_s
                      * removed. We can track this using the refcount on the
                      * arena itself.
                      */
-                    if( NULL == adt.arena )
-                        dplasma_matrix_del2arena(&adt);
+                    if( NULL == adt.arena ) {
+                        /* The datatype of the data collection itself is shared
+                         * with the full tiles (see dplasma_setup_adtt_all_loc):
+                         * it belongs to the matrix, that will release it.
+                         */
+                        if( adt.opaque_dtt != ((parsec_data_collection_t *)ddc->dc_original)->default_dtt )
+                            dplasma_matrix_del2arena(&adt);
+                    }
                 }
             }
         }
