@@ -43,18 +43,16 @@ ztrsm(k,n) [ flops = inline_c %{ return FLOPS_ZTRSM(side, CLEAN_MB(descB, k), CL
   k = 0 .. (descB->mt-1)
   n = 0 .. (descB->nt-1)
 
-loc_A = %{ return LOC(descA, (descB->mt-1)-k,(descB->mt-1)-k); %}
-loc_B = %{ return LOC(descB, (descB->mt-1)-k,n); %}
 
   : descB((descB->mt-1)-k,n)
 
-  READ  A <- A ztrsm_in_A0(k)                         [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
+  READ  A <- A ztrsm_in_A0(k)                         [ type_remote = %{ return ADTT_REMOTE(A, (descB->mt-1)-k, (descB->mt-1)-k); %} ]
 
-  RW    B <- (0==k) ? ddescB((descB->mt-1)-k,n)                         [ type        = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, TILED); %}
-                                                                     type_data   = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
-          <- (k>=1) ? E zgemm(k-1, k, n)                         [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
-          -> ddescB((descB->mt-1)-k,n)                         [ type        = %{ return ADTT_CP(_f_B, ddescB, loc_B, B_SHAPE); %}
-                                                                     type_data   = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+  RW    B <- (0==k) ? ddescB((descB->mt-1)-k,n)                         [ type        = %{ return ADTT_MEM_IN(B, (descB->mt-1)-k, n); %}
+                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(B, (descB->mt-1)-k, n); %} ]
+          <- (k>=1) ? E zgemm(k-1, k, n)                         [ type_remote = %{ return ADTT_REMOTE(B, (descB->mt-1)-k, n); %} ]
+          -> ddescB((descB->mt-1)-k,n)                         [ type        = %{ return ADTT_MEM_OUT(B, B, (descB->mt-1)-k, n); %}
+                                                                     type_data   = %{ return ADTT_MEM_OUT_DATA(B, (descB->mt-1)-k, n); %} ]
           -> (descB->mt>=(2+k)) ? D zgemm(k, (k+1)..(descB->mt-1), n)
 
 BODY [type=CUDA]
@@ -136,13 +134,12 @@ END
 ztrsm_in_A0(k) [profile = off]
   k = 0 .. (descB->mt-1)
 
-loc_A = %{ return LOC(descA, (descB->mt-1)-k,(descB->mt-1)-k); %}
 
 
   : descA((descB->mt-1)-k,(descB->mt-1)-k)
 
-  READ A <- ddescA((descB->mt-1)-k,(descB->mt-1)-k)                         [ type        = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, TILED); %}
-                                                          type_data   = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, LAPACK); %} ]
+  READ A <- ddescA((descB->mt-1)-k,(descB->mt-1)-k)                         [ type        = %{ return ADTT_MEM_IN(A, (descB->mt-1)-k, (descB->mt-1)-k); %}
+                                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, (descB->mt-1)-k, (descB->mt-1)-k); %} ]
        -> A ztrsm(k,0..(descB->nt-1))
 BODY
 {
@@ -158,19 +155,16 @@ zgemm(k,m,n) [ flops = inline_c%{ return FLOPS_ZGEMM(descB->mb, CLEAN_NB(descB, 
   m = (k+1) .. (descB->mt-1)
   n = 0     .. (descB->nt-1)
 
-loc_C = %{ return LOC(descA, (descB->mt-1)-(k),(descB->mt-1)-(m)); %}
-loc_D = %{ return LOC(descB, (descB->mt-1)-(k),(n)); %}
-loc_E = %{ return LOC(descB, (descB->mt-1)-m,n); %}
 
 
   : descB((descB->mt-1)-m,n)
 
-  READ  C <- C zgemm_in_A0(k,m)                         [ type_remote = %{ return ADTT_DC(ddescA, loc_C, A_SHAPE, TILED); %} ]
+  READ  C <- C zgemm_in_A0(k,m)                         [ type_remote = %{ return ADTT_REMOTE(A, (descB->mt-1)-(k), (descB->mt-1)-(m)); %} ]
 
-  READ  D <- B ztrsm(k, n)                         [ type_remote = %{ return ADTT_DC(ddescB, loc_D, B_SHAPE, TILED); %} ]
+  READ  D <- B ztrsm(k, n)                         [ type_remote = %{ return ADTT_REMOTE(B, (descB->mt-1)-(k), (n)); %} ]
   RW    E <- (k>=1) ? E zgemm(k-1, m, n)
-          <- (0==k) ? ddescB((descB->mt-1)-m,n)                         [ type        = %{ return ADTT_READ(ddescB, loc_E, B_SHAPE, TILED); %}
-                                                                     type_data   = %{ return ADTT_READ(ddescB, loc_E, B_SHAPE, LAPACK); %} ]
+          <- (0==k) ? ddescB((descB->mt-1)-m,n)                         [ type        = %{ return ADTT_MEM_IN(B, (descB->mt-1)-m, n); %}
+                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(B, (descB->mt-1)-m, n); %} ]
           -> ((1+k)==m) ? B ztrsm(m, n)
           -> (m>=(k+2)) ? E zgemm(k+1, m, n)
 
@@ -265,13 +259,12 @@ zgemm_in_A0(k,m) [profile = off]
   k = 0     .. (descB->mt-2)
   m = (k+1) .. (descB->mt-1)
 
-loc_C = %{ return LOC(descA, (descB->mt-1)-k,(descB->mt-1)-m); %}
 
 
   : descA((descB->mt-1)-k,(descB->mt-1)-m)
 
-  READ C <- ddescA((descB->mt-1)-k,(descB->mt-1)-m)                         [ type        = %{ return ADTT_READ(ddescA, loc_C, A_SHAPE, TILED); %}
-                                                          type_data   = %{ return ADTT_READ(ddescA, loc_C, A_SHAPE, LAPACK); %} ]
+  READ C <- ddescA((descB->mt-1)-k,(descB->mt-1)-m)                         [ type        = %{ return ADTT_MEM_IN(A, (descB->mt-1)-k, (descB->mt-1)-m); %}
+                                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, (descB->mt-1)-k, (descB->mt-1)-m); %} ]
        -> C zgemm(k,m,0..(descB->nt-1))
 BODY
 {

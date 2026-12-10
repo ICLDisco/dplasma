@@ -137,18 +137,32 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
  *   ADTT_MEM_OUT(F, M, i, j)        type of a memory output dep of flow F
  *   ADTT_MEM_OUT_DATA(M, i, j)      type_data of a memory output dep
  *
- * The JDF must define M_SHAPE for each matrix.
+ * The JDF must define M_SHAPE for each matrix. A matrix that is used with
+ * several shapes in the same JDF (e.g. the LOWER and UPPER parts of A in
+ * GEQRF) uses the _S flavors, that take the shape explicitly:
+ *
+ *   ADTT_REMOTE_S(M, S, i, j)
+ *   ADTT_MEM_IN_S(M, S, i, j)
+ *   ADTT_MEM_IN_DATA_S(M, S, i, j)
+ *   ADTT_MEM_OUT_S(F, M, S, i, j)
+ *   ADTT_MEM_OUT_DATA_S(M, S, i, j)
  */
-#define ADTT_REMOTE(M, i, j) \
-    ADTT_DC(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, TILED)
-#define ADTT_MEM_IN(M, i, j) \
-    ADTT_READ(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, TILED)
-#define ADTT_MEM_IN_DATA(M, i, j) \
-    ADTT_READ(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, LAPACK)
-#define ADTT_MEM_OUT(F, M, i, j) \
-    ADTT_CP(_f_##F, ddesc##M, LOC(desc##M, i, j), M##_SHAPE)
-#define ADTT_MEM_OUT_DATA(M, i, j) \
-    ADTT_DC(ddesc##M, LOC(desc##M, i, j), M##_SHAPE, LAPACK)
+#define ADTT_REMOTE_S(M, S, i, j) \
+    ADTT_DC(ddesc##M, LOC(desc##M, i, j), S, TILED)
+#define ADTT_MEM_IN_S(M, S, i, j) \
+    ADTT_READ(ddesc##M, LOC(desc##M, i, j), S, TILED)
+#define ADTT_MEM_IN_DATA_S(M, S, i, j) \
+    ADTT_READ(ddesc##M, LOC(desc##M, i, j), S, LAPACK)
+#define ADTT_MEM_OUT_S(F, M, S, i, j) \
+    ADTT_CP(_f_##F, ddesc##M, LOC(desc##M, i, j), S)
+#define ADTT_MEM_OUT_DATA_S(M, S, i, j) \
+    ADTT_DC(ddesc##M, LOC(desc##M, i, j), S, LAPACK)
+
+#define ADTT_REMOTE(M, i, j)         ADTT_REMOTE_S(M, M##_SHAPE, i, j)
+#define ADTT_MEM_IN(M, i, j)         ADTT_MEM_IN_S(M, M##_SHAPE, i, j)
+#define ADTT_MEM_IN_DATA(M, i, j)    ADTT_MEM_IN_DATA_S(M, M##_SHAPE, i, j)
+#define ADTT_MEM_OUT(F, M, i, j)     ADTT_MEM_OUT_S(F, M, M##_SHAPE, i, j)
+#define ADTT_MEM_OUT_DATA(M, i, j)   ADTT_MEM_OUT_DATA_S(M, M##_SHAPE, i, j)
 
 /* Obtain number of rows give datacopy and datacollection */
 static inline

@@ -87,12 +87,11 @@ READ_A(m, k)  [profile = off]
 m = 0 .. descA->mt-1
 k = 0 .. descA->nt-1
 
-loc_A = %{ return LOC(descA, m, k); %}
 
 : descA(m, k)
 
-READ A <- ddescA(m, k)                   [ type        = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, TILED); %}
-                                           type_data   = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, LAPACK); %} ]
+READ A <- ddescA(m, k)                   [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
+                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
        -> A GEMM(m, 0 .. descC->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla <- (k >= lookQ) ? ctla GEMM(m, 0 .. descC->nt-1, k-lookQ)
@@ -111,12 +110,11 @@ READ_B(k, n) [profile = off]
 k = 0 .. descB->mt-1
 n = 0 .. descB->nt-1
 
-loc_B = %{ return LOC(descB, k, n); %}
 
 : descB(k, n)
 
-READ B <- ddescB(k, n)                   [ type        = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, TILED); %}
-                                           type_data   = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+READ B <- ddescB(k, n)                   [ type        = %{ return ADTT_MEM_IN(B, k, n); %}
+                                           type_data   = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
        -> B GEMM(0 .. descC->mt-1, n, k) /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctlb <- (k >= lookP) ? ctlb GEMM(0 .. descC->mt-1, n, k-lookP)
@@ -137,21 +135,18 @@ m = 0 .. descC->mt-1
 n = 0 .. descC->nt-1
 k = 0 .. descA->nt-1
 
-loc_A = %{ return LOC(descA, m, k); %}
-loc_B = %{ return LOC(descB, k, n); %}
-loc_C = %{ return LOC(descC, m, n); %}
 
 // Parallel partitioning
 : descC(m, n)
 
 // Parameters
-READ A <- A READ_A(m, k)                              [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
-READ B <- B READ_B(k, n)                              [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
-RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_READ(ddescC, loc_C, C_SHAPE, TILED); %}
-                                                        type_data   = %{ return ADTT_READ(ddescC, loc_C, C_SHAPE, LAPACK); %} ]
-       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_DC(ddescC, loc_C, C_SHAPE, TILED); %} ]
-       -> (k == (descA->nt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_CP(_f_C, ddescC, loc_C, C_SHAPE); %}
-                                                        type_data   = %{ return ADTT_DC(ddescC, loc_C, C_SHAPE, LAPACK); %} ]
+READ A <- A READ_A(m, k)                              [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+READ B <- B READ_B(k, n)                              [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
+                                                        type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
+       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
+       -> (k == (descA->nt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
+                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
        -> (k != (descA->nt-1)) ? C GEMM( m, n, k+1 )  /* dep OUT: rely on datacopy dtt for sending */
 
 

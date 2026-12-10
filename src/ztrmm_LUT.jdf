@@ -58,13 +58,11 @@ read_A(m, k) [profile = off]
   m = 0..(descB->mt-1)
   k = 0..(descB->mt-m-1)
 
-loc_A = %{ return LOC(descA, k,(descB->mt-1)-m); %}
-
   /* Locality */
   : descA(k,(descB->mt-1)-m)
 
-  READ  A    <- ddescA(k,(descB->mt-1)-m)                                [ type        = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, TILED); %}
-                                                                           type_data   = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, LAPACK); %} ]
+  READ  A    <- ddescA(k,(descB->mt-1)-m)                                [ type        = %{ return ADTT_MEM_IN(A, k, (descB->mt-1)-m); %}
+                                                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, k, (descB->mt-1)-m); %} ]
              -> (k == (descB->mt-1-m)) ? A ztrmm(m, 0..(descB->nt-1))    /* dep OUT: rely on datacopy dtt for sending */
              -> (k != (descB->mt-1-m)) ? A zgemm(m, 0..(descB->nt-1), k) /* dep OUT: rely on datacopy dtt for sending */
 
@@ -79,8 +77,6 @@ read_B(n, k) [profile = off]
   n = 0..(descB->nt-1)
   k = 0..(descB->mt-1)
 
-loc_B = %{ return LOC(descB, k, n); %}
-
   /* Locality */
   : descB(k,n)
 
@@ -89,8 +85,8 @@ loc_B = %{ return LOC(descB, k, n); %}
    * ddescB a second time: a tile with two entry points is not something the
    * runtime can relate, and the two views then race.
    * Row mt-1 feeds no zgemm, so that output is conditional. */
-  READ  B    <- ddescB(k,n)                       [ type        = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, TILED); %}
-                                                    type_data   = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+  READ  B    <- ddescB(k,n)                       [ type        = %{ return ADTT_MEM_IN(B, k, n); %}
+                                                    type_data   = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
              -> (k <= (descB->mt-2)) ? B zgemm(0..(descB->mt-k-2), n, k) /* dep OUT: rely on datacopy dtt for sending */
              -> B ztrmm((descB->mt-1)-k, n)       /* dep OUT: rely on datacopy dtt for sending */
 
@@ -105,20 +101,17 @@ ztrmm(m, n) [ flops = inline_c %{ return FLOPS_ZTRMM(side, CLEAN_MB(descB, m), C
   m = 0..(descB->mt-1)
   n = 0..(descB->nt-1)
 
-loc_A = %{ return LOC(descA, (descB->mt-1)-m, (descB->mt-1)-m); %}
-loc_B = %{ return LOC(descB, (descB->mt-1)-m, n); %}
-
   /* Locality */
   : descB((descB->mt-1)-m,n)
 
   CTL   ctl0 <- ctl0 zgemm(0..(m-1), n, descB->mt-m-1)
-  READ  A    <- A read_A(m, descB->mt-1-m)                       [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
+  READ  A    <- A read_A(m, descB->mt-1-m)                       [ type_remote = %{ return ADTT_REMOTE(A, (descB->mt-1)-m, (descB->mt-1)-m); %} ]
   /* B enters the DAG only through read_B, exactly as A enters only
    * through read_A. */
-  RW    B    <- B read_B(n,(descB->mt-1)-m)                      [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
+  RW    B    <- B read_B(n,(descB->mt-1)-m)                      [ type_remote = %{ return ADTT_REMOTE(B, (descB->mt-1)-m, n); %} ]
              -> (m <  (descB->mt-1)) ? C zgemm(m, n, 0)          /* dep OUT: rely on datacopy dtt for sending */
-             -> (m == (descB->mt-1)) ? ddescB((descB->mt-1)-m,n) [ type        = %{ return ADTT_CP(_f_B, ddescB, loc_B, B_SHAPE); %}
-                                                                   type_data   = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+             -> (m == (descB->mt-1)) ? ddescB((descB->mt-1)-m,n) [ type        = %{ return ADTT_MEM_OUT(B, B, (descB->mt-1)-m, n); %}
+                                                                   type_data   = %{ return ADTT_MEM_OUT_DATA(B, (descB->mt-1)-m, n); %} ]
 
 BODY
 {
@@ -143,20 +136,16 @@ zgemm(m, n, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEA
   n = 0..(descB->nt-1)
   k = 0..(descB->mt-m-2)
 
-loc_A = %{ return LOC(descA, k, (descB->mt-1)-m); %}
-loc_B = %{ return LOC(descB, k, n); %}
-loc_C = %{ return LOC(descB, (descB->mt-1)-m, n); %}
-
   /* Locality */
   : descB((descB->mt-1)-m,n)
 
   CTL   ctl0 -> ctl0 ztrmm(descB->mt-k-1, n)
-  READ  A    <- A read_A(m, k)                                       [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
-  READ  B    <- B read_B(n, k)                                       [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
-  RW    C    <- (k == 0) ? B ztrmm(m, n)                             [ type_remote = %{ return ADTT_DC(ddescB, loc_C, B_SHAPE, TILED); %} ]
-             <- (k >  0) ? C zgemm(m, n, k-1)                        [ type_remote = %{ return ADTT_DC(ddescB, loc_C, B_SHAPE, TILED); %} ]
-             -> ((k+m) == (descB->mt-2)) ? ddescB((descB->mt-1)-m,n) [ type        = %{ return ADTT_CP(_f_C, ddescB, loc_C, B_SHAPE); %}
-                                                                       type_data   = %{ return ADTT_DC(ddescB, loc_C, B_SHAPE, LAPACK); %} ]
+  READ  A    <- A read_A(m, k)                                       [ type_remote = %{ return ADTT_REMOTE(A, k, (descB->mt-1)-m); %} ]
+  READ  B    <- B read_B(n, k)                                       [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+  RW    C    <- (k == 0) ? B ztrmm(m, n)                             [ type_remote = %{ return ADTT_REMOTE(B, (descB->mt-1)-m, n); %} ]
+             <- (k >  0) ? C zgemm(m, n, k-1)                        [ type_remote = %{ return ADTT_REMOTE(B, (descB->mt-1)-m, n); %} ]
+             -> ((k+m) == (descB->mt-2)) ? ddescB((descB->mt-1)-m,n) [ type        = %{ return ADTT_MEM_OUT(C, B, (descB->mt-1)-m, n); %}
+                                                                       type_data   = %{ return ADTT_MEM_OUT_DATA(B, (descB->mt-1)-m, n); %} ]
              -> ((k+m) <  (descB->mt-2)) ? C zgemm(m, n, k+1)        /* dep OUT: rely on datacopy dtt for sending */
 
 BODY [type=CUDA]
