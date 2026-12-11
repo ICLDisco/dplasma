@@ -99,6 +99,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # check the norms that are used in all other testings
     dplasma_add_test(lange              print   shm -M 287 -N 283 -K 97 -t 56 ${OPTIONS})
     dplasma_add_test(lanm2              print   shm -M 287 -N 283 -K 97 -t 56 ${OPTIONS})
+    # a view that ends in the middle of a tile, of a matrix that goes on after it
+    dplasma_add_test(geadd_sub          lange   shm -M 106 -N 283 -t 56 ${OPTIONS})
     # Need to add testings on zlacpy, zlaset, zgeadd, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory

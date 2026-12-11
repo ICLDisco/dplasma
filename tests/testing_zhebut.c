@@ -29,7 +29,7 @@ int main(int argc, char ** argv)
     parsec_context_t* parsec;
     int iparam[IPARAM_SIZEOF];
     int ret = 0;
-    dplasma_complex64_t *U_but_vec;
+    dplasma_complex64_t *U_but_vec = NULL;
     DagDouble_t time_butterfly, time_facto, time_total;
 
     /* Set defaults for non argv iparams */
@@ -185,6 +185,7 @@ int main(int argc, char ** argv)
 
     parsec_data_free(dcA.mat);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+    free(U_but_vec);
 
     cleanup_parsec(parsec, iparam);
 

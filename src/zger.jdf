@@ -7,8 +7,28 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
@@ -19,7 +39,8 @@ trans [type = int]
 alpha [type = dplasma_complex64_t]
 descX [type = "const parsec_tiled_matrix_t*"]
 descY [type = "const parsec_tiled_matrix_t*"]
-descA [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 
 /**************************************************
  *                       READ_X                   *
@@ -30,7 +51,7 @@ m = 0 .. descX->mt-1
 
 : descX(m)
 
-READ X <- descX(m)                 /*[type = VECTOR type_data = VECTOR]*/
+READ X <- descX(m)                   [type = VECTOR type_data = VECTOR]
        -> X GER(m, 0..descA->nt-1)   [type_remote = VECTOR]
 BODY
 {
@@ -47,7 +68,7 @@ m = 0 .. descY->mt-1
 
 : descY(m)
 
-READ Y <- descY(m)                  /*[type = VECTOR type_data = VECTOR]*/
+READ Y <- descY(m)                   [type = VECTOR type_data = VECTOR]
        -> Y GER(0..descA->mt-1, m)   [type_remote = VECTOR]
 BODY
 {
@@ -65,18 +86,21 @@ m = 0 .. descA->mt-1
 n = 0 .. descA->nt-1
 
 // Parallel partitioning
-: descA(m, n)
+// the tile of A is bound to ddescA
+: ddescA(m, n)
 
 // Parameters
 READ X <- X READ_X(m)  [type_remote = VECTOR]
 READ Y <- Y READ_Y(n)  [type_remote = VECTOR]
-RW   A <- descA(m, n)
-       -> descA(m, n)
+RW   A <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                          type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+       -> ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(A, A, m, n); %}
+                          type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
 BODY
 {
     int tempmm = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb;
     int tempnn = (n == descA->nt-1) ? descA->n - n * descA->nb : descA->nb;
-    int ldam = BLKLDD(descA, m);
+    int ldam = LDA(ddescA, A);
 
     if ( trans == dplasmaConjTrans ){
         cblas_zgerc( CblasColMajor, tempmm, tempnn, CBLAS_SADDR(alpha),

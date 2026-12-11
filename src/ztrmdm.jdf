@@ -8,34 +8,57 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
 extern int CORE_ztrmdm(dplasma_enum_t uplo, int N, dplasma_complex64_t *A, int LDA);
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
-desc_A  [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 
 ztrmdm(k)
   /* Execution space */
-  k = 0..(desc_A->mt-2)
+  k = 0..(descA->mt-2)
 
-  : desc_A(k,k)
+  : descA(k,k)
 
-  /* A == desc_A(k,k) */
+  /* A == descA(k,k) */
 
-  RW  A <- desc_A(k,k)
-        -> desc_A(k,k)
+  RW  A <- ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
+                          type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+        -> ddescA(k,k)  [ type = %{ return ADTT_MEM_OUT(A, A, k, k); %}
+                          type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
 
 BODY
 
-  int tempkn = ((k)==((desc_A->nt)-1)) ? ((desc_A->n)-(k*(desc_A->nb))) : (desc_A->nb);
-  int ldak = desc_A->mb;
+  int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
+  int ldak = descA->mb;
 
   printlog("CORE_ztrmdm(%d)\n"
            "\t(dplasmaLower, tempkn, A(%d,%d)[%p], ldak)\n",
            k, k, k, A);
-    CORE_ztrmdm(dplasmaLower, tempkn, A /* desc_A(k,k) */, ldak );
+    CORE_ztrmdm(dplasmaLower, tempkn, A /* descA(k,k) */, ldak );
 
 END

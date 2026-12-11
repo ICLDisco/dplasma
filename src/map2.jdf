@@ -9,6 +9,29 @@ extern "C" %{
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define B_SHAPE 1
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* The operators are written against the leading dimension of the descriptor,
+ * while the tiles they receive may have been converted to another layout. Give
+ * them a view of the descriptor that matches the tile they are handed.
+ */
+static inline parsec_tiled_matrix_t
+map2_tile_view(const parsec_tiled_matrix_t *desc, int ld)
+{
+    parsec_tiled_matrix_t view = *desc;
+    view.storage = PARSEC_MATRIX_LAPACK;
+    view.llm = ld;
+    return view;
+}
+
 %}
 
 /*
@@ -16,8 +39,10 @@ extern "C" %{
  */
 uplo     [type = dplasma_enum_t]
 trans    [type = dplasma_enum_t]
-descA    [type="const parsec_tiled_matrix_t*"]
-descB    [type="parsec_tiled_matrix_t*"]
+ddescA   [type = "dplasma_data_collection_t*"]
+descA    [type = "const parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescB   [type = "dplasma_data_collection_t*"]
+descB    [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescB)->dc_original"]
 operator [type = "parsec_tiled_matrix_binary_op_t" ]
 op_args  [type = "void *" ]
 
@@ -34,9 +59,10 @@ map_l_in_Amn(m, n)   [profile = off]
 
   : descA(m, n)
 
-  RW A <- descA(m, n)
-       -> (trans == plasma_notrans) ? A MAP_L(m, n)
-       -> (trans != plasma_notrans) ? A MAP_U(n, m)
+  READ A <- ddescA(m, n)  [ type      = %{ return ADTT_MEM_IN(A, m, n); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+         -> (trans == plasma_notrans) ? A MAP_L(m, n)
+         -> (trans != plasma_notrans) ? A MAP_U(n, m)
 
 BODY
 {
@@ -53,14 +79,18 @@ MAP_L(m, n)  [profile = off]
   : descB(m, n)
 
   // Parameters
-  READ  A <- (trans == plasma_notrans) ? A map_l_in_Amn(m, n)
-          <- (trans != plasma_notrans) ? A map_u_in_Amn(n, m)
-  RW    B <- descB(m, n)
-          -> descB(m, n)
+  READ  A <- (trans == plasma_notrans) ? A map_l_in_Amn(m, n) [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (trans != plasma_notrans) ? A map_u_in_Amn(n, m) [ type_remote = %{ return ADTT_REMOTE(A, n, m); %} ]
+  RW    B <- ddescB(m, n)  [ type      = %{ return ADTT_MEM_IN(B, m, n); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+          -> ddescB(m, n)  [ type      = %{ return ADTT_MEM_OUT(B, B, m, n); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
 
 BODY
 {
-    operator( es, descA, descB,
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    operator( es, &viewA, &viewB,
               A, B, dplasmaUpperLower, m, n, op_args );
 
     printlog("map_l( %d, %d )\n", m, n );
@@ -73,9 +103,10 @@ map_u_in_Amn(m, n)  [profile = off]
 
   : descA(m, n)
 
-  RW A <- descA(m, n)
-       -> (trans == plasma_notrans) ? A MAP_U(m, n)
-       -> (trans != plasma_notrans) ? A MAP_L(n, m)
+  READ A <- ddescA(m, n)  [ type      = %{ return ADTT_MEM_IN(A, m, n); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+         -> (trans == plasma_notrans) ? A MAP_U(m, n)
+         -> (trans != plasma_notrans) ? A MAP_L(n, m)
 
 BODY
 {
@@ -92,14 +123,18 @@ MAP_U(m, n)  [profile = off]
   : descB(m, n)
 
   // Parameters
-  READ  A <- (trans == plasma_notrans) ? A map_u_in_Amn(m, n)
-          <- (trans != plasma_notrans) ? A map_l_in_Amn(n, m)
-  RW    B <- descB(m, n)
-          -> descB(m, n)
+  READ  A <- (trans == plasma_notrans) ? A map_u_in_Amn(m, n) [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (trans != plasma_notrans) ? A map_l_in_Amn(n, m) [ type_remote = %{ return ADTT_REMOTE(A, n, m); %} ]
+  RW    B <- ddescB(m, n)  [ type      = %{ return ADTT_MEM_IN(B, m, n); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+          -> ddescB(m, n)  [ type      = %{ return ADTT_MEM_OUT(B, B, m, n); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
 
 BODY
 {
-    operator( es, descA, descB,
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    operator( es, &viewA, &viewB,
               A, B, dplasmaUpperLower, m, n, op_args );
 
     printlog("map_u( %d, %d )\n", m, n );
@@ -111,8 +146,9 @@ map_diag_in_Akk(k)  [profile = off]
 
   : descA(k, k)
 
-  RW A <- descA(k, k)
-       -> A MAP_DIAG(k)
+  READ A <- ddescA(k, k)  [ type      = %{ return ADTT_MEM_IN(A, k, k); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+         -> A MAP_DIAG(k)
 
 BODY
 {
@@ -128,13 +164,17 @@ MAP_DIAG(k) [profile = off]
   : descB(k, k)
 
   // Parameters
-  READ  A <- A map_diag_in_Akk(k)
-  RW    B <- descB(k, k)
-          -> descB(k, k)
+  READ  A <- A map_diag_in_Akk(k) [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    B <- ddescB(k, k)  [ type      = %{ return ADTT_MEM_IN(B, k, k); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(B, k, k); %} ]
+          -> ddescB(k, k)  [ type      = %{ return ADTT_MEM_OUT(B, B, k, k); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(B, k, k); %} ]
 
 BODY
 {
-    operator( es, descA, descB,
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    operator( es, &viewA, &viewB,
               A, B, uplo, k, k, op_args );
 
     printlog("map_diag( %d, %d )\n", k, k );

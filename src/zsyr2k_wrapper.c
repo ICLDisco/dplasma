@@ -10,12 +10,15 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
 #include "zsyr2k_LN.h"
 #include "zsyr2k_LT.h"
 #include "zsyr2k_UN.h"
 #include "zsyr2k_UT.h"
+
+#define MAX_SHAPES 3
 
 /**
  ******************************************************************************
@@ -117,43 +120,60 @@ dplasma_zsyr2k_New( dplasma_enum_t uplo,
         return NULL;
     }
 
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
+
     if ( uplo == dplasmaLower ) {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)
                 parsec_zsyr2k_LN_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
         else {
             tp = (parsec_taskpool_t*)
                 parsec_zsyr2k_LT_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
     }
     else {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)
                 parsec_zsyr2k_UN_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
         else {
             tp = (parsec_taskpool_t*)
                 parsec_zsyr2k_UT_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
     }
 
-    dplasma_add2arena_tile( &((parsec_zsyr2k_LN_taskpool_t*)tp)->arenas_datatypes[PARSEC_zsyr2k_LN_DEFAULT_ADT_IDX],
-                            C->mb*C->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, C->mb );
+    int shape = 0;
+    dplasma_setup_adtt_all_loc(ddc_A,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    dplasma_setup_adtt_all_loc(ddc_B,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    dplasma_setup_adtt_all_loc(ddc_C,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    assert(shape == MAX_SHAPES);
 
     return tp;
 }
@@ -180,8 +200,19 @@ void
 dplasma_zsyr2k_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zsyr2k_LN_taskpool_t *zsyr2k_tp = (parsec_zsyr2k_LN_taskpool_t*)tp;
-    dplasma_matrix_del2arena( &zsyr2k_tp->arenas_datatypes[PARSEC_zsyr2k_LN_DEFAULT_ADT_IDX] );
+    dplasma_data_collection_t *ddc_A = zsyr2k_tp->_g_ddescA;
+    dplasma_data_collection_t *ddc_B = zsyr2k_tp->_g_ddescB;
+    dplasma_data_collection_t *ddc_C = zsyr2k_tp->_g_ddescC;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_B, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_C, MAX_SHAPES);
+
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
+    dplasma_unwrap_data_collection(ddc_B);
+    dplasma_unwrap_data_collection(ddc_C);
 }
 
 /**

@@ -24,19 +24,13 @@ static void ztrsm_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_cal
 #endif /* PARSEC_HAVE_DEV_RECURSIVE_SUPPORT */
 
 /* Define the different shapes this JDF is using */
-#define DEFAULT 0
+#define A_SHAPE 0
 
 /* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
 #define JDF2C_TYPE_ADT_NOT_INDEX
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
-//#define FULL_CONVERSION
-#ifdef FULL_CONVERSION
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
-#else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
-#endif
 
 /* Note: with this approach to support LAPACK format and minimize
  * the number of tile conversions performed, it is critical to
@@ -98,18 +92,17 @@ k = 0 .. descA->nt-1
 
 // Locals
 info = 0  /* For the info in the case of recursive calls */
-loc_T = %{ return LOC(descA, k, k); %}
 
 // Parallel partitioning
 :descA(k, k)
 
 // Parameters
-RW T <- (k == 0) ? ddescA(k, k)            [ type        = %{ return ADTT_READ(ddescA, loc_T, DEFAULT, TILED); %}
-                                             type_data   = %{ return ADTT_READ(ddescA, loc_T, DEFAULT, LAPACK); %} ]
-     <- (k != 0) ? T potrf_zherk(k-1, k)   [ type_remote = %{ return ADTT_DC(ddescA, loc_T, DEFAULT, TILED); %} ]
+RW T <- (k == 0) ? ddescA(k, k)            [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
+                                             type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+     <- (k != 0) ? T potrf_zherk(k-1, k)   [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
      -> T potrf_ztrsm(k, k+1..descA->nt-1) /* dep OUT: rely on datacopy dtt for sending */
-     -> ddescA(k, k)                       [ type        = %{ return ADTT_CP(_f_T, ddescA, loc_T, DEFAULT); %}
-                                             type_data   = %{ return ADTT_DC(ddescA, loc_T, DEFAULT, LAPACK); %} ]
+     -> ddescA(k, k)                       [ type        = %{ return ADTT_MEM_OUT(T, A, k, k); %}
+                                             type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
 
 ; (k >= (descA->nt - PRI_CHANGE)) ? (descA->nt - k) * (descA->nt - k) * (descA->nt - k) : PRI_MAX
 
@@ -224,22 +217,20 @@ potrf_ztrsm(k, n) [high_priority = on
 k = 0   .. descA->nt-2
 n = k+1 .. descA->nt-1
 
-loc_T = %{ return LOC(descA, k, k); %}
-loc_C = %{ return LOC(descA, k, n); %}
 
 // Parallel partitioning
 : descA(k, n)
 
 // Parameters
-READ  T <- T potrf_zpotrf(k)                     [ type_remote = %{ return ADTT_DC(ddescA, loc_T, DEFAULT, TILED); %} ]
-RW    C <- (k == 0) ? ddescA(k, n)               [ type        = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, TILED); %}
-                                                   type_data   = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, LAPACK); %} ]
-        <- (k != 0) ? C potrf_zgemm(k, n, k-1)   [ type_remote = %{ return ADTT_DC(ddescA, loc_C, DEFAULT, TILED); %} ]
+READ  T <- T potrf_zpotrf(k)                     [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+RW    C <- (k == 0) ? ddescA(k, n)               [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
+                                                   type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+        <- (k != 0) ? C potrf_zgemm(k, n, k-1)   [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
         -> A potrf_zherk(k, n)                   /* dep OUT: rely on datacopy dtt for sending */
         -> A potrf_zgemm(n, n+1..descA->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
         -> B potrf_zgemm(k+1..n-1, n, k)         /* dep OUT: rely on datacopy dtt for sending */
-        -> ddescA(k, n)                         [ type        = %{ return ADTT_CP(_f_C, ddescA, loc_C, DEFAULT); %}
-                                                  type_data   = %{ return ADTT_DC(ddescA, loc_C, DEFAULT, LAPACK); %} ]
+        -> ddescA(k, n)                         [ type        = %{ return ADTT_MEM_OUT(C, A, k, n); %}
+                                                  type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
 
 ; (n >= (descA->nt - PRI_CHANGE)) ? (descA->nt - n) * (descA->nt - n) * (descA->nt - n) + 3 * ((2 * descA->nt) - k - n - 1) * (n - k) : PRI_MAX
 
@@ -361,18 +352,16 @@ potrf_zherk(k, n) [high_priority = on
 k = 0   .. descA->nt-2
 n = k+1 .. descA->nt-1
 
-loc_A = %{ return LOC(descA, k, n); %}
-loc_T = %{ return LOC(descA, n, n); %}
 
 // Parallel partitioning
 : descA(n, n)
 
 //Parameters
 
-READ  A <- C potrf_ztrsm(k, n)                [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
-RW    T <- (k == 0)   ? ddescA(n, n)          [ type        = %{ return ADTT_READ(ddescA, loc_T, DEFAULT, TILED); %}
-                                                type_data   = %{ return ADTT_READ(ddescA, loc_T, DEFAULT, LAPACK); %} ]
-        <- (k != 0)   ? T potrf_zherk(k-1, n) [ type_remote = %{ return ADTT_DC(ddescA, loc_T, DEFAULT, TILED); %} ]
+READ  A <- C potrf_ztrsm(k, n)                [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+RW    T <- (k == 0)   ? ddescA(n, n)          [ type        = %{ return ADTT_MEM_IN(A, n, n); %}
+                                                type_data   = %{ return ADTT_MEM_IN_DATA(A, n, n); %} ]
+        <- (k != 0)   ? T potrf_zherk(k-1, n) [ type_remote = %{ return ADTT_REMOTE(A, n, n); %} ]
         -> (n == k+1) ? T potrf_zpotrf(n) : T potrf_zherk(k+1, n) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (n >= (descA->nt - PRI_CHANGE)) ? (descA->nt - n) * (descA->nt - n) * (descA->nt - n) + 3 * (n - k) : PRI_MAX
@@ -484,19 +473,16 @@ k = 0   .. descA->mt-3
 m = k+1 .. descA->mt-1
 n = m+1 .. descA->nt-1
 
-loc_A = %{ return LOC(descA, k, m); %}
-loc_B = %{ return LOC(descA, k, n); %}
-loc_C = %{ return LOC(descA, m, n); %}
 
 // Parallel partitioning
 : descA(m, n)
 
 // Parameters
-READ  A <- C potrf_ztrsm(k, m)                   [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
-READ  B <- C potrf_ztrsm(k, n)                   [ type_remote = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, TILED); %} ]
-RW    C <- (k == 0)   ? ddescA(m, n)             [ type        = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, TILED); %}
-                                                   type_data   = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, LAPACK); %} ]
-        <- (k != 0)   ? C potrf_zgemm(m, n, k-1) [ type_remote = %{ return ADTT_DC(ddescA, loc_C, DEFAULT, TILED); %} ]
+READ  A <- C potrf_ztrsm(k, m)                   [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+READ  B <- C potrf_ztrsm(k, n)                   [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+RW    C <- (k == 0)   ? ddescA(m, n)             [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
+                                                   type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+        <- (k != 0)   ? C potrf_zgemm(m, n, k-1) [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
         -> (m == k+1) ? C potrf_ztrsm(m, n) : C potrf_zgemm(m, n, k+1) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (n >= (descA->nt - PRI_CHANGE)) ? (descA->nt - n) * (descA->nt - n) * (descA->nt - n) + 3 * ((2 * descA->nt) - m - n - 3) * (n - m) + 6 * (n - k) : PRI_MAX

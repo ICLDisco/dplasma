@@ -10,6 +10,7 @@ extern "C" %{
  *
  */
 #include <math.h>
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
@@ -112,12 +113,34 @@ static inline int get_priority(int k, int n) {
     return - (k * (k+1) + 1 + n - ( ((n-k)%2) * k ));
 }
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define IPIV_SHAPE 1
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 /* Globals
  */
-descA        [type = "const parsec_tiled_matrix_t*"]
-descIPIV     [type = "const parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescIPIV [type = "dplasma_data_collection_t*"]
+descIPIV  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescIPIV)->dc_original"]
 IB           [type = "int"]
 P            [type = "int"]
 Q            [type = "int"]
@@ -139,8 +162,9 @@ r = inline_c %{ return (k+m) % P; %}
 :descIPIV(r, k)
 
 // Parameters
-READ  IP <- descIPIV( r, k )                               /*[type = PIVOT type_data = PIVOT]*/
-         -> IP GETRF_MAX(k, (k+m) .. (descA->mt-1) .. P, 0)  [type_remote = PIVOT]
+READ  IP <- ddescIPIV( r, k )  [ type = %{ return ADTT_MEM_IN(IPIV, r, k); %}
+                                 type_data = %{ return ADTT_MEM_IN_DATA(IPIV, r, k); %} ]
+         -> IP GETRF_MAX(k, (k+m) .. (descA->mt-1) .. P, 0)
 
 ; inline_c %{ return get_priority(k, k); %}
 
@@ -164,8 +188,9 @@ r = inline_c %{ return (k+m) % P; %}
 :descIPIV(r, k)
 
 // Parameters
-READ  IP <- IP GETRF_FNL(k, k+m)                          [type_remote = PIVOT]
-         -> descIPIV(r, k)                                [type = PIVOT type_data = PIVOT]
+READ  IP <- IP GETRF_FNL(k, k+m)  [ type_remote = %{ return ADTT_REMOTE(IPIV, r, k); %} ]
+         -> ddescIPIV(r, k)  [ type = %{ return ADTT_MEM_OUT(IP, IPIV, r, k); %}
+                               type_data = %{ return ADTT_MEM_OUT_DATA(IPIV, r, k); %} ]
 
 ;inline_c %{ return get_priority(k, k); %}
 
@@ -233,9 +258,10 @@ dmax = inline_c %{
 :descA(m, k)
 
  /* Tile A(m, k) we are working on */
-RW  T <- ((h == 0) && (k == 0)) ? descA(m, k)
-      <- ((h == 0) && (k != 0)) ? C GEMM(k-1, m, k )
-      <-  (h != 0)              ? T GETRF_MAX(k, m, h-1 )
+RW  T <- ((h == 0) && (k == 0)) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                                                  type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+      <- ((h == 0) && (k != 0)) ? C GEMM(k-1, m, k )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+      <-  (h != 0) ? T GETRF_MAX(k, m, h-1 )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
       ->  (h != hmax) ? T GETRF_MAX(k, m, h+1 )
       ->  (h == hmax) ? T GETRF_FNL(k, m )
@@ -248,10 +274,10 @@ READ V <- (h != 0) ? T GETRF_SND(k, h-1, dmax, lr ) : NULL                      
 /****************************************************************/
 
  /* Buffer keeping the diagonal row and the maximum of step h-1 */
-RW  IP <- ( h == 0 ) ? IP IP_in( k, lr )                                                    [type_remote = PIVOT]
-       <- ( h != 0 ) ? IP GETRF_MAX( k, m, h-1 )                                            [type_remote = PIVOT]
-       -> ( h <  hmax ) ? IP GETRF_MAX(k, m, h+1)                                           [type_remote = PIVOT]
-       -> ( h == hmax ) ? IP GETRF_FNL(k, m)                                                [type_remote = PIVOT]
+RW  IP <- ( h == 0 ) ? IP IP_in( k, lr )  [ type_remote = %{ return ADTT_REMOTE(IPIV, (k+lr)%P, k); %} ]
+       <- ( h != 0 ) ? IP GETRF_MAX( k, m, h-1 )  [ type_remote = %{ return ADTT_REMOTE(IPIV, (k+lr)%P, k); %} ]
+       -> ( h <  hmax ) ? IP GETRF_MAX(k, m, h+1)
+       -> ( h == hmax ) ? IP GETRF_FNL(k, m)
 
  /* Stores locally the factorized diagonal tile U */
 RW  U <-  (h == 0)                 ? U U_in(k, lr)                                          [type_remote = UMES]
@@ -288,7 +314,7 @@ BODY
     int nt = ( tempkn - 1 ) / IB ;
     int jt = h / IB ;
     int temphn = ((jt == nt) && (tempkn%IB != 0)) ? tempkn%IB : IB;
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, T);
     int index;
 
     A = lT + ldam * h + p;
@@ -476,7 +502,7 @@ size = inline_c %{ int ret = (descA->mt-k) / P;
 // Parallel partitioning
 :descA(k+r, k)
 
-READ  A <- T GETRF_MAX(k, k+r, h)
+READ  A <- T GETRF_MAX(k, k+r, h)  [ type_remote = %{ return ADTT_REMOTE(A, k+r, k); %} ]
 
 READ  M <- (size == 1) ? M  GETRF_MAX(k, k+r, h)       [type_remote = MAXL]
         <- (size != 1) ? Mm GETRF_RDC(k, h, r, 0)      [type_remote = MAXL]
@@ -499,7 +525,7 @@ BODY
     /* Saving the default swap line */
     if ( r == 0 ) {
         dplasma_complex64_t *lA = (dplasma_complex64_t*)A;
-        int ldam = BLKLDD( descA, m );
+        int ldam = LDA(ddescA, A);
 
         cblas_zcopy(tempkn, lA + h,        ldam,
                     get_diag( V1 ), 1);
@@ -671,14 +697,16 @@ imax = inline_c %{ return ((minmn%IB) == 0)? (minmn/IB-1) : minmn/IB; %}
 // Parallel partitioning
 :descA(m, k)
 
-RW    T <- T GETRF_MAX(k, m, minmn-1)
-        -> (m == k) ? T TRSM_U(k, (k+1) .. (descA->nt-1)) : A GEMM(k, m, (k+1) .. (descA->nt-1))
-        -> descA(m, k)
+RW    T <- T GETRF_MAX(k, m, minmn-1)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+        -> (m == k) ? T TRSM_U(k, (k+1) .. (descA->nt-1))
+        -> !(m == k) ? A GEMM(k, m, (k+1) .. (descA->nt-1))
+        -> ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT(T, A, m, k); %}
+                           type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
 
 READ  V <- V GETRF_MDL(k,(m-k)%P,imax)                                                         [type_remote = SWAP]
 
-RW   IP <- IP GETRF_MAX( k, m, minmn-1 )                                                       [type_remote = PIVOT]
-        -> ((m-k) < P) ? IP IP_out(k,(m-k))                                                    [type_remote = PIVOT]
+RW   IP <- IP GETRF_MAX( k, m, minmn-1 )  [ type_remote = %{ return ADTT_REMOTE(IPIV, (k+((m-k)%P))%P, k); %} ]
+        -> ((m-k) < P) ? IP IP_out(k,(m-k))
 
 WRITE PERM -> ((m-k) < P) ? PERM SWAP_COLLECT(k, m .. (descA->mt-1) .. P, (k+1) .. (descA->nt-1))   [type = PERMUT type_remote = PERMUT]
 
@@ -688,7 +716,7 @@ WRITE PERM -> ((m-k) < P) ? PERM SWAP_COLLECT(k, m .. (descA->mt-1) .. P, (k+1) 
 BODY
 {
     int tempmm = (m == (descA->mt-1)) ? descA->m - m * descA->mb : descA->mb;
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, T);
     int p = (m == k) ? minmn : 0;
     int owner_last_index, last_index;
     dplasma_complex64_t alpha, *lT;
@@ -740,7 +768,9 @@ n = k+1 .. descA->nt-1
 :descA(k, n)
 
 // Parameters
-READ     A <-  (k == 0) ? descA(k, n) : C GEMM(k-1, k, n)
+READ     A <-  (k == 0) ? ddescA(k, n)  [ type = %{ return ADTT_MEM_IN(A, k, n); %}
+                                          type_data = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+           <-  !(k == 0) ? C GEMM(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
            ->  C TRSM_U(k, n)
 
 WRITE    ACOPY ->  U SWAP_RECV(k, k+1 .. descA->mt-1, n)
@@ -752,7 +782,7 @@ BODY
 {
     int tempkm = (k == (descA->mt-1)) ? descA->m - k * descA->mb : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
 
     printlog("SWAP_COPY(k=%d,n=%d)\n", k, n);
 
@@ -783,7 +813,7 @@ READ      U <- ACOPY SWAP_COPY(k, n)
 
 READ   PERM <-  PERM SWAP_COLLECT(k, m, n)      [type_remote = PERMUT]
 
-RW        T <-  T    SWAP_COLLECT(k, m, n)
+RW        T <-  T    SWAP_COLLECT(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
             ->  (m > k) ? C GEMM(k, m, n)
 
 ;inline_c %{ return get_priority(k, n); %}
@@ -794,7 +824,7 @@ BODY
     int tempkn = (k == (descA->nt-1)) ? descA->n - k * descA->nb : descA->nb;
     int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
     int minmn = dplasma_imin( tempkm, tempkn );
-    int ldam = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, T);
     int *invperm = (int*)PERM + descA->nb;
     int owner_index;
     int index;
@@ -844,8 +874,9 @@ RW    BUF   <-  ((m-k) <  P ) ? NULL
             ->  ((m-k) >= P) && ((descA->mt-m-1) <  P) && (i%2 == 1) ? Rbottom SWAP_SND(k, 1, i/2, n )
 
 READ  T     <-  (k == m) ? ACOPY SWAP_COPY(k, n)
-            <-  (k != m) && (k == 0) ? descA(m, n)
-            <-  (k != m) && (k != 0) ? C GEMM(k-1, m, n)
+            <-  (k != m) && (k == 0) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                                                       type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+            <-  (k != m) && (k != 0) ? C GEMM(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
             ->  (m > k) ? T SWAP_RECV(k,m,n)
 
 READ  PERM  <-  PERM GETRF_FNL(k, k + i )                                              [type_remote = PERMUT]
@@ -856,8 +887,8 @@ WRITE BUFIN ->  ((m-k) < P) && ((descA->mt-m-1) >= P) ? BUF SWAP_COLLECT(k, m+P 
             ->  ((m-k) < P) && ((descA->mt-m-1) <  P) && (i%2 == 0) ? Rtop    SWAP_SND(k, 1, i/2, n )
             ->  ((m-k) < P) && ((descA->mt-m-1) <  P) && (i%2 == 1) ? Rbottom SWAP_SND(k, 1, i/2, n )
 
-CTL   ctl   ->   ((descA->mt-m-1) >=  P)? ctl SWAP_COLLECT(k, lastM, n)
-            <-  (((descA->mt-m-1) <  P) && ((descA->mt-k+i-1) >=  P))? ctl SWAP_COLLECT(k, k+i .. m-P .. P, n)
+CTL   ctl   ->   ((descA->mt-m-1) >=  P) ? ctl SWAP_COLLECT(k, lastM, n)
+            <-  (((descA->mt-m-1) <  P) && ((descA->mt-k+i-1) >=  P)) ? ctl SWAP_COLLECT(k, k+i .. m-P .. P, n)
 
 ;inline_c %{ return get_priority(k, n); %}
 
@@ -867,7 +898,8 @@ BODY
     int tempkn = (k == (descA->nt-1)) ? descA->n - k * descA->nb : descA->nb;
     int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
     int minmn = dplasma_imin( tempkm, tempkn );
-    int ldam = BLKLDD( descA, m );
+    /* The tile read at the diagonal is the packed copy, with a leading dimension of mb */
+    int ldam = (k == m) ? descA->mb : LDA(ddescA, T);
     int *perm = (int*)PERM;
     int owner_index;
     int index;
@@ -995,10 +1027,11 @@ depth = inline_c %{ int height = dplasma_imax(dplasma_imin( descA->mt-k, P ),2);
 : descA(k, n)
 
 // Parameters
-READ    T <- T GETRF_FNL(k, k)
-RW      C <- A SWAP_COPY(k, n)
+READ    T <- T GETRF_FNL(k, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+RW      C <- A SWAP_COPY(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
           -> B GEMM(k, k+1..descA->mt-1, n)
-          -> descA(k, n)
+          -> ddescA(k, n)  [ type = %{ return ADTT_MEM_OUT(C, A, k, n); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
 
 READ    B <- Rtop SWAP_SND(k, depth, 0, n)
 
@@ -1008,7 +1041,8 @@ BODY
 {
     int tempkm = (k == (descA->mt-1)) ? descA->m - k * descA->mb : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, T);
+    int ldak_C = LDA(ddescA, C);
 
     printlog("TRSM_U(k=%d, n=%d)\n"
              "\t(M=%d, N=%d, LDA=LDC=%d)\n", k, n, tempkm, tempnn, ldak );
@@ -1017,7 +1051,7 @@ BODY
     CORE_zlatro(PlasmaUpperLower, PlasmaTrans,
                 tempnn, tempkm,
                 B /* Buf(k,n)*/, descA->mb,
-                C /* A(k, n) */, ldak );
+                C /* A(k, n) */, ldak_C );
     /* LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, 'A', */
     /*                     tempkm, tempnn, */
     /*                     B /\* Buf(k,n)*\/, descA->mb, */
@@ -1027,7 +1061,7 @@ BODY
         PlasmaLeft, PlasmaLower, PlasmaNoTrans, PlasmaUnit,
         tempkm, tempnn,
         1., T /*A(k, k)*/, ldak,
-        C /*A(k, n)*/, ldak );
+        C /*A(k, n)*/, ldak_C );
 }
 END
 
@@ -1045,12 +1079,12 @@ n = k+1 .. descA->nt-1
 : descA(m, n)
 
 // Parameters
-READ  A <- T GETRF_FNL(k, m)
-READ  B <- C TRSM_U(k, n)
-RW    C <- T SWAP_RECV(k, m, n)
-        ->  (n == k+1) ? T GETRF_MAX(k+1,m,0)  /* Panel */
-        -> ((n >  k+1) && (m == k+1)) ? A SWAP_COPY(k+1,n)  /* Swap */
-        -> ((n >  k+1) && (m >  k+1)) ? T SWAP_COLLECT(k+1,m,n)  /* Everything else */
+READ  A <- T GETRF_FNL(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+READ  B <- C TRSM_U(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+RW    C <- T SWAP_RECV(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+        ->  (n == k+1) ? T GETRF_MAX(k+1,m,0) /* Panel */
+        -> ((n >  k+1) && (m == k+1)) ? A SWAP_COPY(k+1,n) /* Swap */
+        -> ((n >  k+1) && (m >  k+1)) ? T SWAP_COLLECT(k+1,m,n) /* Everything else */
 
 ;inline_c %{ return get_priority(k, n); %}
 
@@ -1058,8 +1092,9 @@ BODY
 {
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : (descA->mb);
     int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : (descA->nb);
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, B);
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
 
     printlog("GEMM(k=%d, m=%d, n=%d)"
              "\tCORE_gemm(M=%d,N=%d,K=%d,A(%d,%d),lda=%d,B(%d,%d),ldb=%d,C(%d,%d),ldc=%d)\n",
@@ -1071,6 +1106,6 @@ BODY
         tempmm, tempnn, descA->mb,
         (dplasma_complex64_t)-1.0, A /*A(m, k)*/, ldam,
                                   B /*A(k, n)*/, ldak,
-        (dplasma_complex64_t) 1.0, C /*A(m, n)*/, ldam );
+        (dplasma_complex64_t) 1.0, C /*A(m, n)*/, ldam_C );
 }
 END

@@ -15,19 +15,13 @@ extern "C" %{
 #include "parsec/data_dist/matrix/matrix.h"
 
 /* Define the different shapes this JDF is using */
-#define DEFAULT 0
+#define A_SHAPE 0
 
 /* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
 #define JDF2C_TYPE_ADT_NOT_INDEX
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
-//#define FULL_CONVERSION
-#ifdef FULL_CONVERSION
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
-#else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
-#endif
 
 #include "zgetrf_nopiv.h"
 
@@ -48,16 +42,15 @@ zgetrf_nopiv(k) [flops = inline_c%{ return FLOPS_ZGETRF(CLEAN_MB(descA, k), CLEA
   k = 0 .. KT
 
 /* Track the origin of the datacopy */
-loc_A = %{ return LOC(descA, k, k); %}
 
   /* Locality */
   : descA(k,k)
 
-  RW  A <- (k == 0) ? ddescA(k,k)                                   [ type        = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, TILED); %}
-                                                                      type_data   = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, LAPACK); %} ]
-        <- (k >  0) ? C zgemm(k-1, k, k)                            [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
-        -> ddescA(k,k)                                              [ type        = %{ return ADTT_CP(_f_A, ddescA, loc_A, DEFAULT); %}
-                                                                      type_data   = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, LAPACK); %} ]
+  RW  A <- (k == 0) ? ddescA(k,k)                                   [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
+                                                                      type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+        <- (k >  0) ? C zgemm(k-1, k, k)                            [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+        -> ddescA(k,k)                                              [ type        = %{ return ADTT_MEM_OUT(A, A, k, k); %}
+                                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
         -> (k < (descA->mt-1)) ? A ztrsm_l(k, (k+1)..(descA->mt-1)) /* dep OUT: rely on datacopy dtt for sending */
         -> (k < (descA->nt-1)) ? A ztrsm_u(k, (k+1)..(descA->nt-1)) /* dep OUT: rely on datacopy dtt for sending */
 
@@ -89,21 +82,19 @@ ztrsm_l(k, m) [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_MB(descA
   m = (k+1) .. (descA->mt-1)
 
 /* Track the origin of the datacopy */
-loc_A = %{ return LOC(descA, k, k); %}
 /* Track the origin of the datacopy */
-loc_B = %{ return LOC(descA, m, k); %}
 
   /* Locality */
   : descA(m, k)
 
-  READ  A   <- A zgetrf_nopiv(k)                                         [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
+  READ  A   <- A zgetrf_nopiv(k)                                         [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
 
-  RW    B   <- (k == 0) ? ddescA(m, k)                                   [ type        = %{ return ADTT_READ(ddescA, loc_B, DEFAULT, TILED); %}
-                                                                           type_data   = %{ return ADTT_READ(ddescA, loc_B, DEFAULT, LAPACK); %} ]
-            <- (k >  0) ? C zgemm(k-1, m, k)                             [ type_remote = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, TILED); %} ]
+  RW    B   <- (k == 0) ? ddescA(m, k)                                   [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
+                                                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+            <- (k >  0) ? C zgemm(k-1, m, k)                             [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
             -> (k < (descA->nt-1)) ? A zgemm(k, m, (k+1)..(descA->nt-1)) /* dep OUT: rely on datacopy dtt for sending */
-            -> ddescA(m,k)                                               [ type        = %{ return ADTT_CP(_f_B, ddescA, loc_B, DEFAULT); %}
-                                                                           type_data   = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, LAPACK); %} ]
+            -> ddescA(m,k)                                               [ type        = %{ return ADTT_MEM_OUT(B, A, m, k); %}
+                                                                           type_data   = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
 
 BODY
 {
@@ -131,21 +122,19 @@ ztrsm_u(k, n) [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(descA,
   n = (k+1) .. (descA->nt-1)
 
 /* Track the origin of the datacopy */
-loc_A = %{ return LOC(descA, k, k); %}
 /* Track the origin of the datacopy */
-loc_B = %{ return LOC(descA, k, n); %}
 
   /* Locality */
   : descA(k,n)
 
-  READ  A   <- A zgetrf_nopiv(k)                                         [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
+  READ  A   <- A zgetrf_nopiv(k)                                         [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
 
-  RW    B   <- (k == 0) ? ddescA(k, n)                                   [ type        = %{ return ADTT_READ(ddescA, loc_B, DEFAULT, TILED); %}
-                                                                           type_data   = %{ return ADTT_READ(ddescA, loc_B, DEFAULT, LAPACK); %} ]
-            <- (k >  0) ? C zgemm(k-1, k, n)                             [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
+  RW    B   <- (k == 0) ? ddescA(k, n)                                   [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
+                                                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+            <- (k >  0) ? C zgemm(k-1, k, n)                             [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
             -> (k < (descA->mt-1)) ? B zgemm(k, (k+1)..(descA->mt-1), n) /* dep OUT: rely on datacopy dtt for sending */
-            -> ddescA(k, n)                                              [ type        = %{ return ADTT_CP(_f_B, ddescA, loc_B, DEFAULT); %}
-                                                                           type_data   = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, LAPACK); %} ]
+            -> ddescA(k, n)                                              [ type        = %{ return ADTT_MEM_OUT(B, A, k, n); %}
+                                                                           type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
 
 BODY
 {
@@ -173,23 +162,20 @@ zgemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_
   n = (k+1) .. (descA->nt-1)
 
 /* Track the origin of the datacopy */
-loc_A = %{ return LOC(descA, m, k); %}
 /* Track the origin of the datacopy */
-loc_B = %{ return LOC(descA, k, n); %}
 /* Track the origin of the datacopy */
-loc_C = %{ return LOC(descA, m, n); %}
 
   /* Locality */
   : descA(m, n)
 
 
-  READ  A   <- B ztrsm_l(k, m)                                      [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
+  READ  A   <- B ztrsm_l(k, m)                                      [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
-  READ  B   <- B ztrsm_u(k, n)                                      [ type_remote = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, TILED); %} ]
+  READ  B   <- B ztrsm_u(k, n)                                      [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
 
-  RW    C   <- (k == 0) ? ddescA(m, n)                              [ type        = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, TILED); %}
-                                                                      type_data   = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, LAPACK); %} ]
-            <- (k >  0) ? C zgemm(k-1, m, n)                        [ type_remote = %{ return ADTT_DC(ddescA, loc_C, DEFAULT, TILED); %} ]
+  RW    C   <- (k == 0) ? ddescA(m, n)                              [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
+                                                                      type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+            <- (k >  0) ? C zgemm(k-1, m, n)                        [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
             -> ((m == (k+1)) && (n == (k+1))) ? A zgetrf_nopiv(k+1) /* dep OUT: rely on datacopy dtt for sending */
             -> ((m >  (k+1)) && (n == (k+1))) ? B ztrsm_l(k+1, m)   /* dep OUT: rely on datacopy dtt for sending */
             -> ((m == (k+1)) && (n >  (k+1))) ? B ztrsm_u(k+1, n)   /* dep OUT: rely on datacopy dtt for sending */

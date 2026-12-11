@@ -17,6 +17,8 @@
 #include "zpoinv_U.h"
 #include "zpoinv_L.h"
 
+#define MAX_SHAPES 1
+
 #if defined(DPLASMA_HAVE_CUDA)
 #include <cusolverDn.h>
 
@@ -167,22 +169,11 @@ dplasma_zpoinv_New( dplasma_enum_t uplo,
     }
 
     *info = 0;
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
     if ( uplo == dplasmaUpper ) {
-        tp = (parsec_taskpool_t*)parsec_zpoinv_U_new( uplo, A, info );
-
-        /* Upper part of A with diagonal part */
-        /* dplasma_add2arena_upper( &((parsec_zpoinv_U_taskpool_t*)parsec_poinv)->arenas_datatypes[PARSEC_zpoinv_U_UPPER_TILE_ADT_IDX], */
-        /*                          A->mb*A->nb*sizeof(dplasma_complex64_t), */
-        /*                          PARSEC_ARENA_ALIGNMENT_SSE, */
-        /*                          parsec_datatype_double_complex_t, A->mb, 1 ); */
+        tp = (parsec_taskpool_t*)parsec_zpoinv_U_new( uplo, ddc_A, info );
     } else {
-        tp = (parsec_taskpool_t*)parsec_zpoinv_L_new( uplo, A, info );
-
-        /* Lower part of A with diagonal part */
-        /* dplasma_add2arena_lower( &((parsec_zpoinv_L_taskpool_t*)parsec_poinv)->arenas_datatypes[PARSEC_zpoinv_L_LOWER_TILE_ADT_IDX], */
-        /*                          A->mb*A->nb*sizeof(dplasma_complex64_t), */
-        /*                          PARSEC_ARENA_ALIGNMENT_SSE, */
-        /*                          parsec_datatype_double_complex_t, A->mb, 1 ); */
+        tp = (parsec_taskpool_t*)parsec_zpoinv_L_new( uplo, ddc_A, info );
     }
 
     parsec_zpoinv = (parsec_zpoinv_L_taskpool_t*)tp;
@@ -214,11 +205,12 @@ dplasma_zpoinv_New( dplasma_enum_t uplo,
     parsec_zpoinv->_g_hip_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 
-    dplasma_add2arena_tile( &parsec_zpoinv->arenas_datatypes[PARSEC_zpoinv_L_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
-
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
+                                &shape);
+    assert(shape == MAX_SHAPES);
 
     return tp;
 }
@@ -248,8 +240,9 @@ dplasma_zpoinv_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zpoinv_L_taskpool_t *parsec_zpoinv = (parsec_zpoinv_L_taskpool_t *)tp;
 
-    dplasma_matrix_del2arena( &parsec_zpoinv->arenas_datatypes[PARSEC_zpoinv_L_DEFAULT_ADT_IDX   ] );
-    /* dplasma_matrix_del2arena( parsec_zpoinv->arenas_datatypes[PARSEC_zpoinv_L_LOWER_TILE_ADT_IDX] ); */
+    dplasma_data_collection_t *ddc_A = parsec_zpoinv->_g_ddescA;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
 #if defined(DPLASMA_HAVE_CUDA)
     parsec_info_unregister(&parsec_per_device_infos, parsec_zpoinv->_g_cuda_workspaces_infokey, NULL);
 #endif
@@ -257,6 +250,7 @@ dplasma_zpoinv_Destruct( parsec_taskpool_t *tp )
     parsec_info_unregister(&parsec_per_device_infos, parsec_zpoinv->_g_hip_workspaces_infokey, NULL);
 #endif
     parsec_taskpool_free(tp);
+    dplasma_unwrap_data_collection(ddc_A);
 }
 
 /**

@@ -9,6 +9,9 @@
 #ifndef _DPLASMAAUX_H_INCLUDED
 #define _DPLASMAAUX_H_INCLUDED
 
+#include "parsec/private_mempool.h"
+#include "parsec/class/lifo.h"
+
 /**
  * Returns the priority limit of a specific function for a specific precision.
  *

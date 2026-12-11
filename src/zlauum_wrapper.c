@@ -9,10 +9,13 @@
  */
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
 #include "zlauum_L.h"
 #include "zlauum_U.h"
+
+#define MAX_SHAPES 2
 
 /**
  *******************************************************************************
@@ -70,32 +73,39 @@ dplasma_zlauum_New( dplasma_enum_t uplo,
                     parsec_tiled_matrix_t *A )
 {
     parsec_taskpool_t *parsec_lauum = NULL;
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
+    int shape = 0;
 
     if ( uplo == dplasmaLower ) {
         parsec_lauum = (parsec_taskpool_t*)parsec_zlauum_L_new(
-            uplo, A );
+            uplo, ddc_A );
 
-        /* Lower part of A with diagonal part */
-        dplasma_add2arena_lower( &((parsec_zlauum_L_taskpool_t*)parsec_lauum)->arenas_datatypes[PARSEC_zlauum_L_LOWER_TILE_ADT_IDX],
-                                 A->mb*A->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, A->mb, 1 );
+        /* Full tile, and lower part of A with diagonal part */
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
+                                &shape);
+
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_LOWER/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
+                                &shape);
     } else {
         parsec_lauum = (parsec_taskpool_t*)parsec_zlauum_U_new(
-            uplo, A );
+            uplo, ddc_A );
 
-        /* Upper part of A with diagonal part */
-        dplasma_add2arena_upper( &((parsec_zlauum_U_taskpool_t*)parsec_lauum)->arenas_datatypes[PARSEC_zlauum_U_UPPER_TILE_ADT_IDX],
-                                 A->mb*A->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, A->mb, 1 );
+        /* Full tile, and upper part of A with diagonal part */
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
+                                &shape);
+
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_UPPER/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
+                                &shape);
     }
-
-    dplasma_add2arena_tile( &((parsec_zlauum_L_taskpool_t*)parsec_lauum)->arenas_datatypes[PARSEC_zlauum_L_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
-
+    assert(shape == MAX_SHAPES);
 
     return parsec_lauum;
 }
@@ -125,9 +135,11 @@ dplasma_zlauum_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zlauum_L_taskpool_t *olauum = (parsec_zlauum_L_taskpool_t *)tp;
 
-    dplasma_matrix_del2arena( &olauum->arenas_datatypes[PARSEC_zlauum_L_DEFAULT_ADT_IDX   ] );
-    dplasma_matrix_del2arena( &olauum->arenas_datatypes[PARSEC_zlauum_L_LOWER_TILE_ADT_IDX] ); // lower and upper have the same index
+    dplasma_data_collection_t *ddc_A = olauum->_g_ddescA;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
     parsec_taskpool_free(tp);
+    dplasma_unwrap_data_collection(ddc_A);
 }
 
 /**

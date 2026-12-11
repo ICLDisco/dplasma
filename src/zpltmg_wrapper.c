@@ -10,6 +10,7 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/vector_two_dim_cyclic.h"
@@ -22,6 +23,10 @@
 
 #include <string.h>
 #include <lapacke.h>
+
+/* Number of shapes registered in dplasma_zpltmg_genvect(); must match the
+ * *_SHAPE defines of the zpltmg_*.jdf */
+#define MAX_SHAPES 1
 
 /**
  *******************************************************************************
@@ -177,44 +182,48 @@ dplasma_zpltmg_genvect( parsec_context_t *parsec,
 {
     size_t vectorsize = 0;
     parsec_taskpool_t* tp;
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
 
     switch( mtxtype ) {
     case dplasmaMatrixChebvand:
         tp = (parsec_taskpool_t*)parsec_zpltmg_chebvand_new( seed,
-                                                            A );
+                                                            ddc_A );
         vectorsize = 2 * A->nb * sizeof(dplasma_complex64_t);
         break;
 
     case dplasmaMatrixFiedler:
         tp = (parsec_taskpool_t*)parsec_zpltmg_fiedler_new( seed,
-                                                            A );
+                                                            ddc_A );
         vectorsize = A->mb * sizeof(dplasma_complex64_t);
         break;
 
     case dplasmaMatrixHankel:
         tp = (parsec_taskpool_t*)parsec_zpltmg_hankel_new( seed,
-                                                           A );
+                                                           ddc_A );
         vectorsize = A->mb * sizeof(dplasma_complex64_t);
         break;
 
     case dplasmaMatrixToeppd:
         tp = (parsec_taskpool_t*)parsec_zpltmg_toeppd_new( seed,
-                                                           A );
+                                                           ddc_A );
         vectorsize = 2 * A->mb * sizeof(dplasma_complex64_t);
         break;
 
     default:
+        dplasma_unwrap_data_collection(ddc_A);
         return -2;
     }
 
     if (tp != NULL) {
         parsec_zpltmg_hankel_taskpool_t *zpltmg_tp = (parsec_zpltmg_hankel_taskpool_t*)tp;
 
-        /* Default type */
-        dplasma_add2arena_tile( &zpltmg_tp->arenas_datatypes[PARSEC_zpltmg_hankel_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(dplasma_complex64_t),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_double_complex_t, A->mb );
+        /* Default type: tile shape, bound to the data collection of A */
+        int shape = 0;
+        dplasma_setup_adtt_all_loc( ddc_A,
+                                    parsec_datatype_double_complex_t,
+                                    PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                    &shape);
+        assert(shape == MAX_SHAPES);
 
         /* Vector type */
         dplasma_add2arena_tile( &zpltmg_tp->arenas_datatypes[PARSEC_zpltmg_hankel_VECTOR_ADT_IDX],
@@ -226,11 +235,13 @@ dplasma_zpltmg_genvect( parsec_context_t *parsec,
         parsec_context_add_taskpool(parsec, tp);
         dplasma_wait_until_completion(parsec);
 
-        dplasma_matrix_del2arena( &zpltmg_tp->arenas_datatypes[PARSEC_zpltmg_hankel_DEFAULT_ADT_IDX] );
+        dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
         dplasma_matrix_del2arena( &zpltmg_tp->arenas_datatypes[PARSEC_zpltmg_hankel_VECTOR_ADT_IDX ] );
         parsec_taskpool_free(tp);
+        dplasma_unwrap_data_collection(ddc_A);
         return 0;
     }
+    dplasma_unwrap_data_collection(ddc_A);
     return -101;
 }
 

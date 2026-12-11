@@ -8,8 +8,28 @@ extern "C" %{
  * @precisions normal z -> c d s
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
@@ -17,7 +37,8 @@ extern "C" %{
  * Globals
  */
 seed   [type = "unsigned long long int" ]
-descA  [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 
 /**************************************************
  *                       READ_X                   *
@@ -53,14 +74,16 @@ n = 0 .. descA->nt-1
 READ R1 <- R GEN_RANDOM(m)                 [type_remote = VECTOR]
 READ R2 <- R GEN_RANDOM(n)                 [type_remote = VECTOR]
 
-RW   A <- descA(m, n)
-       -> descA(m, n)
+RW   A <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                          type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+       -> ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(A, A, m, n); %}
+                          type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
 
 BODY
 {
     int tempmm = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb;
     int tempnn = (n == descA->nt-1) ? descA->n - n * descA->nb : descA->nb;
-    int ldam = BLKLDD(descA, m);
+    int ldam = LDA(ddescA, A);
 
     CORE_zpltmg_fiedler( tempmm, tempnn,
                          R1, 1, R2, 1, A, ldam );

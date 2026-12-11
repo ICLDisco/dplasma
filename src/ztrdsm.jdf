@@ -8,6 +8,7 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
@@ -60,34 +61,58 @@ int CORE_ztrdsm(int M, int N,
 
 }
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define B_SHAPE 1
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 
-desc_A [type = "const parsec_tiled_matrix_t*"]
-desc_B [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescB [type = "dplasma_data_collection_t*"]
+descB  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescB)->dc_original"]
 
 
 ztrdsm(k,n)
   /* Execution space */
-  k = 0..(desc_B->mt-1)
-  n = 0..(desc_B->nt-1)
+  k = 0..(descB->mt-1)
+  n = 0..(descB->nt-1)
 
-  : desc_B(k,n)
+  : descB(k,n)
 
-  /* A == desc_A(k,k) */
-  /* B == desc_B(k,n) */
+  /* A == descA(k,k) */
+  /* B == descB(k,n) */
 
-  READ  A <- A ztrdsm_in_data_A0(k,n)
+  READ  A <- A ztrdsm_in_data_A0(k,n)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
 
-  RW    B <- desc_B(k,n)
-          -> desc_B(k,n)
+  RW    B <- ddescB(k,n)  [ type = %{ return ADTT_MEM_IN(B, k, n); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
+          -> ddescB(k,n)  [ type = %{ return ADTT_MEM_OUT(B, B, k, n); %}
+                            type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
 
 BODY
 
-  int tempkm = ((k)==((desc_B->mt)-1)) ? ((desc_B->m)-(k*(desc_B->mb))) : (desc_B->mb);
-  int tempkn = ((n)==((desc_B->nt)-1)) ? ((desc_B->n)-(n*(desc_B->nb))) : (desc_B->nb);
-  int lda = BLKLDD( desc_A, k );
-  int ldb = BLKLDD( desc_B, k );
+  int tempkm = ((k)==((descB->mt)-1)) ? ((descB->m)-(k*(descB->mb))) : (descB->mb);
+  int tempkn = ((n)==((descB->nt)-1)) ? ((descB->n)-(n*(descB->nb))) : (descB->nb);
+  int lda = LDA(ddescA, A);
+  int ldb = LDA(ddescB, B);
 
     CORE_ztrdsm(tempkm, tempkn, A, lda, B, ldb );
 
@@ -101,12 +126,13 @@ END
  * Pseudo-task
  */
 ztrdsm_in_data_A0(k,n)
-  k = 0..(desc_B->mt-1)
-  n = 0..(desc_B->nt-1)
+  k = 0..(descB->mt-1)
+  n = 0..(descB->nt-1)
 
-  : desc_A(k,k)
+  : descA(k,k)
 
-  RW A <- desc_A(k,k)
+  RW A <- ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
+                         type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
        -> A ztrdsm(k,n)
 BODY
 /* nothing */

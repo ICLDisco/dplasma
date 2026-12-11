@@ -17,6 +17,24 @@
 #include "parsec/data_dist/matrix/diag_band_to_rect.h"
 #include "zhbrdt.h"
 
+#include <pthread.h>
+
+/* The taskpool returned by dplasma_zheev_New() is a compound of three
+ * taskpools, and the compound does not own its components. Record what has to
+ * be released when the compound is destroyed, indexed by the compound itself.
+ */
+typedef struct zheev_ctx_s {
+    struct zheev_ctx_s                *next;
+    parsec_taskpool_t                 *compound;
+    parsec_taskpool_t                 *zherbt;
+    parsec_diag_band_to_rect_taskpool_t *band2rect;
+    parsec_taskpool_t                 *zhbrdt;
+    parsec_matrix_block_cyclic_t      *T;
+} zheev_ctx_t;
+
+static zheev_ctx_t *zheev_ctx_list = NULL;
+static pthread_mutex_t zheev_ctx_lock = PTHREAD_MUTEX_INITIALIZER;
+
 /**
  *******************************************************************************
  *
@@ -105,6 +123,17 @@ dplasma_zheev_New(dplasma_enum_t jobz, dplasma_enum_t uplo,
                                 PARSEC_ARENA_ALIGNMENT_SSE,
                                 parsec_datatype_double_complex_t, A->mb );
 
+        zheev_ctx_t* ctx = (zheev_ctx_t*)malloc(sizeof(zheev_ctx_t));
+        ctx->compound  = zheev_compound;
+        ctx->zherbt    = zherbt_obj;
+        ctx->band2rect = band2rect_obj;
+        ctx->zhbrdt    = zhbrdt_obj;
+        ctx->T         = T;
+        pthread_mutex_lock(&zheev_ctx_lock);
+        ctx->next = zheev_ctx_list;
+        zheev_ctx_list = ctx;
+        pthread_mutex_unlock(&zheev_ctx_lock);
+
         return zheev_compound;
     }
     dplasma_error("dplasma_zheev_New", "dplasmaUpper not implemented (yet)");
@@ -135,14 +164,37 @@ dplasma_zheev_New(dplasma_enum_t jobz, dplasma_enum_t uplo,
 void
 dplasma_zheev_Destruct( parsec_taskpool_t *tp )
 {
-#if 0
-    parsec_matrix_block_cyclic_t* T = ???
-    parsec_data_free(T->mat);
-    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)T); free(T);
+    zheev_ctx_t *ctx, **prev;
 
-    dplasma_matrix_del2arena( &((parsec_diag_band_to_rect_taskpool_t *)tp)->arenas_datatypes[PARSEC_diag_band_to_rect_DEFAULT_ADT_IDX] );
-#endif
+    pthread_mutex_lock(&zheev_ctx_lock);
+    for( prev = &zheev_ctx_list; NULL != (ctx = *prev); prev = &ctx->next ) {
+        if( ctx->compound == tp ) {
+            *prev = ctx->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&zheev_ctx_lock);
+
+    /* Not created by dplasma_zheev_New(): nothing else to release */
+    if( NULL == ctx ) {
+        parsec_taskpool_free(tp);
+        return;
+    }
+
+    /* The compound references the other taskpools, release it first */
     parsec_taskpool_free(tp);
+
+    /* These unwrap the data collections they wrapped */
+    dplasma_zherbt_Destruct(ctx->zherbt);
+    dplasma_zhbrdt_Destruct(ctx->zhbrdt);
+
+    dplasma_matrix_del2arena( &ctx->band2rect->arenas_datatypes[PARSEC_diag_band_to_rect_DEFAULT_ADT_IDX] );
+    parsec_taskpool_free( &ctx->band2rect->super );
+
+    parsec_data_free(ctx->T->mat);
+    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)ctx->T);
+    free(ctx->T);
+    free(ctx);
 }
 
 /**

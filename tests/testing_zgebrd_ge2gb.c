@@ -159,7 +159,7 @@ int RunOneTest( parsec_context_t *parsec, int nodes, int cores, int rank, int lo
                                rank, IB, NB, MT*IB, N, 0, 0,
                                MT*IB, N, P, nodes/P, 1, 1, 0, 0));
     PASTE_CODE_ALLOCATE_MATRIX(dcBand, 1,
-        parsec_matrix_block_cyclic, (&dcBand, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+        parsec_matrix_block_cyclic_lap, (&dcBand, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                rank, MB+1, NB, MB+1, minMN, 0, 0,
                                MB+1, minMN, 1, 1, 1, 1, 0, 0));
     if(rank > 0 && nodes == 1 && loud == -1) {

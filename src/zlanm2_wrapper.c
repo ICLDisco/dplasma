@@ -10,10 +10,15 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
 #include "zlanm2.h"
+
+/* Number of shapes registered below; must match the *_SHAPE defines of
+ * zlanm2.jdf */
+#define MAX_SHAPES 1
 
 /**
  *******************************************************************************
@@ -104,14 +109,19 @@ dplasma_zlanm2_New( const parsec_tiled_matrix_t *A,
     if (NULL != info) {
         *info = -1;
     }
-    parsec_zlanm2 = (parsec_taskpool_t*)parsec_zlanm2_new(
-        P, Q, (parsec_data_collection_t*)Tdist, A, result, info);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
 
-    /* Set the datatypes */
-    dplasma_add2arena_tile( &((parsec_zlanm2_taskpool_t*)parsec_zlanm2)->arenas_datatypes[PARSEC_zlanm2_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
+    parsec_zlanm2 = (parsec_taskpool_t*)parsec_zlanm2_new(
+        P, Q, (parsec_data_collection_t*)Tdist, ddc_A, result, info);
+
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    assert(shape == MAX_SHAPES);
+
+    /* Scratch types not bound to a tile of a matrix keep using arenas */
     dplasma_add2arena_rectangle( &((parsec_zlanm2_taskpool_t*)parsec_zlanm2)->arenas_datatypes[PARSEC_zlanm2_ZCOL_ADT_IDX],
                                  mb * sizeof(dplasma_complex64_t), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_complex_t, mb, 1, -1 );
@@ -124,8 +134,6 @@ dplasma_zlanm2_New( const parsec_tiled_matrix_t *A,
     dplasma_add2arena_rectangle( &((parsec_zlanm2_taskpool_t*)parsec_zlanm2)->arenas_datatypes[PARSEC_zlanm2_ELT_ADT_IDX],
                                  elt * sizeof(double), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_t, elt, 1, -1 );
-
-
    return (parsec_taskpool_t*)parsec_zlanm2;
 }
 
@@ -157,13 +165,18 @@ dplasma_zlanm2_Destruct( parsec_taskpool_t *tp )
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)(parsec_zlanm2->_g_Tdist) );
     free( parsec_zlanm2->_g_Tdist );
 
-    dplasma_matrix_del2arena( &parsec_zlanm2->arenas_datatypes[PARSEC_zlanm2_DEFAULT_ADT_IDX] );
+    dplasma_data_collection_t * ddc_A = parsec_zlanm2->_g_ddescA;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+
     dplasma_matrix_del2arena( &parsec_zlanm2->arenas_datatypes[PARSEC_zlanm2_ZCOL_ADT_IDX] );
     dplasma_matrix_del2arena( &parsec_zlanm2->arenas_datatypes[PARSEC_zlanm2_ZROW_ADT_IDX] );
     dplasma_matrix_del2arena( &parsec_zlanm2->arenas_datatypes[PARSEC_zlanm2_DROW_ADT_IDX] );
     dplasma_matrix_del2arena( &parsec_zlanm2->arenas_datatypes[PARSEC_zlanm2_ELT_ADT_IDX] );
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
 }
 
 /**

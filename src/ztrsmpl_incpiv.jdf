@@ -8,6 +8,7 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
@@ -16,12 +17,38 @@ extern "C" %{
         CORE_zssssm(M1,     M2, N2, IB, K, A1, LDA1, A2, LDA2, L1, LDL1, L2, LDL2, IPIV)
 #endif
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define L_SHAPE 1
+#define IP_SHAPE 2
+#define B_SHAPE 3
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
-descA     [type = "const parsec_tiled_matrix_t*"]
-descL     [type = "const parsec_tiled_matrix_t*"  aligned=descA]
-dataIP    [type = "const parsec_tiled_matrix_t*" aligned=descA]
-descB     [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescL [type = "dplasma_data_collection_t*" aligned=ddescA]
+descL  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescL)->dc_original" aligned=ddescA]
+ddescIP [type = "dplasma_data_collection_t*" aligned=ddescA]
+descIP  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescIP)->dc_original" aligned=ddescA]
+ddescB [type = "dplasma_data_collection_t*"]
+descB  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescB)->dc_original"]
 
 ib        [type = "int" hidden=on default="descL->mb" ]
 KT        [type = "int" hidden=on default="dplasma_imin( descA->mt, descA->nt)-1" ]
@@ -35,10 +62,12 @@ zgessm_inAIPIV(k) [profile = off]
 
   :descA(k, k)
 
-  READ A  <- descA(k, k)
+  READ A  <- ddescA(k, k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
           -> L  zgessm(k, 0..descB->nt-1)
-  READ IP <- dataIP(k, k)                            /*[type = PIVOT type_data = PIVOT]*/
-          -> IP zgessm(k, 0..descB->nt-1)              [type_remote = PIVOT]
+  READ IP <- ddescIP(k, k)  [ type = %{ return ADTT_MEM_IN(IP, k, k); %}
+                              type_data = %{ return ADTT_MEM_IN_DATA(IP, k, k); %} ]
+          -> IP zgessm(k, 0..descB->nt-1)
 
 BODY
 {
@@ -54,23 +83,26 @@ zgessm(k, n)
 
   :descB(k, n)
 
-  READ  L  <- A  zgessm_inAIPIV(k)
-  READ  IP <- IP zgessm_inAIPIV(k)                     [type_remote = PIVOT]
+  READ  L  <- A  zgessm_inAIPIV(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  READ  IP <- IP zgessm_inAIPIV(k)  [ type_remote = %{ return ADTT_REMOTE(IP, k, k); %} ]
 
-  RW    B  <- (k == 0) ? descB(k, n) : C zssssm(k-1, k, n)
-           -> (k == (descA->mt-1)) ? descB(k, n)
+  RW    B  <- (k == 0) ? ddescB(k, n)  [ type = %{ return ADTT_MEM_IN(B, k, n); %}
+                                         type_data = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
+           <- !(k == 0) ? C zssssm(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+           -> (k == (descA->mt-1)) ? ddescB(k, n)  [ type = %{ return ADTT_MEM_OUT(B, B, k, n); %}
+                                                     type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
            -> (k <  (descA->mt-1)) ? B zssssm(k, k+1, n)
 
 BODY
 {
     int tempnn = ((n)==(descB->nt-1)) ? (descB->n-(n*descB->nb)) : (descB->nb);
     int tempkm = ((k)==(descA->mt-1)) ? (descA->m-(k*descA->mb)) : (descA->mb);
-    int ldak   = BLKLDD( descA, k );
-    int ldbk   = BLKLDD( descB, k );
+    int ldak = LDA(ddescA, L);
+    int ldbk = LDA(ddescB, B);
     int tempkmin;
 
     printlog("CORE_zgessm(%d, %d)\n"
-             "\t(tempkm, tempnn, tempkm, ib, dataIP(%d,%d)[%p], \n"
+             "\t(tempkm, tempnn, tempkm, ib, descIP(%d,%d)[%p], \n"
              "\tdescA(%d,%d)[%p], ldak, descA(%d,%d)[%p], ldak)\n",
              k, n, k, k, IP, k, k, L, k, n, B);
 
@@ -96,12 +128,15 @@ zssssm_inALIPIV(k, m) [profile = off]
 
   :descA(m, k)
 
-  READ A  <- descA(m, k)
+  READ A  <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
           -> A  zssssm(k, m, 0..descB->nt-1)
-  READ L  <- descL(m, k)                    /*[type = SMALL_L type_data = SMALL_L]*/
-          -> L  zssssm(k, m, 0..descB->nt-1)  [type_remote = SMALL_L]
-  READ IP <- dataIP(m, k)                   /*[type = PIVOT type_data = PIVOT]*/
-          -> IP zssssm(k, m, 0..descB->nt-1)  [type_remote = PIVOT]
+  READ L  <- ddescL(m, k)  [ type = %{ return ADTT_MEM_IN(L, m, k); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(L, m, k); %} ]
+          -> L  zssssm(k, m, 0..descB->nt-1)
+  READ IP <- ddescIP(m, k)  [ type = %{ return ADTT_MEM_IN(IP, m, k); %}
+                              type_data = %{ return ADTT_MEM_IN_DATA(IP, m, k); %} ]
+          -> IP zssssm(k, m, 0..descB->nt-1)
 
 BODY
 {
@@ -116,8 +151,9 @@ zssssm_out(k, n) [profile = off]
 
   :descB(k, n)
 
-  READ B <- B zssssm(k, descA->mt-1, n)
-         -> descB(k, n)
+  READ B <- B zssssm(k, descA->mt-1, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+         -> ddescB(k, n)  [ type = %{ return ADTT_MEM_OUT(B, B, k, n); %}
+                            type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
 BODY
 {
     /* Nothing */
@@ -133,40 +169,46 @@ zssssm(k,m,n)
 
   :descB(m, n)
 
-  READ  A <- A zssssm_inALIPIV(k, m)
+  READ  A <- A zssssm_inALIPIV(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
-  RW    B <- (m == (k+1))        ? B zgessm(m-1, n)  : B zssssm(k, m-1, n)
-          -> (m == (descA->mt-1)) ? B zssssm_out(k,n) : B zssssm(k, m+1, n)
+  RW    B <- (m == (k+1)) ? B zgessm(m-1, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+          <- !(m == (k+1)) ? B zssssm(k, m-1, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+          -> (m == (descA->mt-1)) ? B zssssm_out(k,n)
+          -> !(m == (descA->mt-1)) ? B zssssm(k, m+1, n)
 
-  RW    C <- (k == 0) ? descB(m,n) : C zssssm(k-1, m, n)
-          ->  (k == (descA->nt-1)) ? descB(m, n)
-          -> ((k <  (descA->nt-1)) & (m == (k+1))) ? B zgessm(k+1, n)    /* Next Row */
+  RW    C <- (k == 0) ? ddescB(m,n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
+                                       type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+          <- !(k == 0) ? C zssssm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+          ->  (k == (descA->nt-1)) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_OUT(C, B, m, n); %}
+                                                     type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
+          -> ((k <  (descA->nt-1)) & (m == (k+1))) ? B zgessm(k+1, n) /* Next Row */
           -> ((k <  (descA->nt-1)) & (m >  (k+1))) ? C zssssm(k+1, m, n) /* Trailing submatrix */
 
-  READ  L  <- L  zssssm_inALIPIV(k, m)      [type_remote = SMALL_L]
-  READ  IP <- IP zssssm_inALIPIV(k, m)      [type_remote = PIVOT]
+  READ  L  <- L  zssssm_inALIPIV(k, m)  [ type_remote = %{ return ADTT_REMOTE(L, m, k); %} ]
+  READ  IP <- IP zssssm_inALIPIV(k, m)  [ type_remote = %{ return ADTT_REMOTE(IP, m, k); %} ]
 
 BODY
 {
+    int ld_L = LDA(ddescL, L);
     int tempmm = (m == (descB->mt-1)) ? (descB->m - m * descB->mb) : descB->mb;
     int tempnn = (n == (descB->nt-1)) ? (descB->n - n * descB->nb) : descB->nb;
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldbk   = BLKLDD(descB, k);
-    int ldbm   = BLKLDD(descB, m);
-    int ldam   = BLKLDD(descA, m);
+    int ldbk = LDA(ddescB, B);
+    int ldbm = LDA(ddescB, C);
+    int ldam = LDA(ddescA, A);
 
     printlog("CORE_zssssm(%d, %d, %d)\n"
              "\t(%d, %d, %d, %d, %d, %d, descA(%d,%d)[%p], %d, descA(%d,%d)[%p], %d, \n"
-             "\t descL(%d,%d)[%p], %d, descA(%d,%d)[%p], %d, dataIP(%d,%d)[%p])\n",
+             "\t descL(%d,%d)[%p], %d, descA(%d,%d)[%p], %d, descIP(%d,%d)[%p])\n",
              k, m, n,
              descB->mb, tempnn, tempmm, tempnn, tempkn, ib,
-             k, n, B, ldbk, m, n, C, ldbm, m, k, L, descL->mb, m, k, A, ldam, m, k, IP );
+             k, n, B, ldbk, m, n, C, ldbm, m, k, L, ld_L, m, k, A, ldam, m, k, IP );
 
     CORE_zssssm(descB->mb, tempnn, tempmm, tempnn, tempkn, ib,
                 B  /* descB(k,n) */, ldbk,
                 C  /* descB(m,n) */, ldbm,
-                L  /* descL(m,k) */, descL->mb,
+                L  /* descL(m,k) */, ld_L,
                 A  /* descA(m,k) */, ldam,
-                IP /* dataIP(m,k) */ );
+                IP /* descIP(m,k) */ );
 }
 END

@@ -13,7 +13,13 @@
 #include "dplasmaaux.h"
 #include "parsec/private_mempool.h"
 
+#include "dplasma/types_lapack.h"
+
 #include "zgetrf_incpiv.h"
+
+/* Number of shapes registered below; must match the A_SHAPE ... IP_SHAPE
+ * defines in zgetrf_incpiv.jdf */
+#define MAX_SHAPES 5
 
 /**
  *******************************************************************************
@@ -100,44 +106,40 @@ dplasma_zgetrf_incpiv_New( parsec_tiled_matrix_t *A,
     }
 
     ib = L->mb;
-    parsec_getrf_incpiv = parsec_zgetrf_incpiv_new( A,
-                                                    L,
-                                                    (parsec_data_collection_t*)IPIV,
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection(A);
+    dplasma_data_collection_t * ddc_L    = dplasma_wrap_data_collection(L);
+    dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection(IPIV);
+
+    parsec_getrf_incpiv = parsec_zgetrf_incpiv_new( ddc_A,
+                                                    ddc_L,
+                                                    ddc_IPIV,
                                                     INFO, NULL);
 
     parsec_getrf_incpiv->_g_work_pool = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( parsec_getrf_incpiv->_g_work_pool, ib * L->nb * sizeof(dplasma_complex64_t) );
 
-    /* A */
-    dplasma_add2arena_tile( &parsec_getrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
-
-    /* Lower part of A without diagonal part */
-    dplasma_add2arena_lower( &parsec_getrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_LOWER_TILE_ADT_IDX],
-                             A->mb*A->nb*sizeof(dplasma_complex64_t),
-                             PARSEC_ARENA_ALIGNMENT_SSE,
-                             parsec_datatype_double_complex_t, A->mb, 0 );
-
-    /* Upper part of A with diagonal part */
-    dplasma_add2arena_upper( &parsec_getrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_UPPER_TILE_ADT_IDX],
-                             A->mb*A->nb*sizeof(dplasma_complex64_t),
-                             PARSEC_ARENA_ALIGNMENT_SSE,
-                             parsec_datatype_double_complex_t, A->mb, 1 );
-
-    /* IPIV */
-    dplasma_add2arena_rectangle( &parsec_getrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_PIVOT_ADT_IDX],
-                                 A->mb*sizeof(int),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_int_t, A->mb, 1, -1 );
-
-    /* L */
-    dplasma_add2arena_rectangle( &parsec_getrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_SMALL_L_ADT_IDX],
-                                 L->mb*L->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, L->mb, L->nb, -1);
-
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_LOWER/*uplo*/, 0/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_UPPER/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_L,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_IPIV,
+                                parsec_datatype_int_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    assert(shape == MAX_SHAPES);
 
     return (parsec_taskpool_t*)parsec_getrf_incpiv;
 }
@@ -167,16 +169,22 @@ dplasma_zgetrf_incpiv_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zgetrf_incpiv_taskpool_t *parsec_zgetrf_incpiv = (parsec_zgetrf_incpiv_taskpool_t *)tp;
 
-    dplasma_matrix_del2arena( &parsec_zgetrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_DEFAULT_ADT_IDX   ] );
-    dplasma_matrix_del2arena( &parsec_zgetrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_UPPER_TILE_ADT_IDX] );
-    dplasma_matrix_del2arena( &parsec_zgetrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_LOWER_TILE_ADT_IDX] );
-    dplasma_matrix_del2arena( &parsec_zgetrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_SMALL_L_ADT_IDX   ] );
-    dplasma_matrix_del2arena( &parsec_zgetrf_incpiv->arenas_datatypes[PARSEC_zgetrf_incpiv_PIVOT_ADT_IDX     ] );
+    dplasma_data_collection_t * ddc_A    = parsec_zgetrf_incpiv->_g_ddescA;
+    dplasma_data_collection_t * ddc_L    = parsec_zgetrf_incpiv->_g_ddescL;
+    dplasma_data_collection_t * ddc_IPIV = parsec_zgetrf_incpiv->_g_ddescIP;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_L, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_IPIV, MAX_SHAPES);
 
     parsec_private_memory_fini( parsec_zgetrf_incpiv->_g_work_pool );
     free( parsec_zgetrf_incpiv->_g_work_pool );
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
+    dplasma_unwrap_data_collection(ddc_L);
+    dplasma_unwrap_data_collection(ddc_IPIV);
 }
 
 /**

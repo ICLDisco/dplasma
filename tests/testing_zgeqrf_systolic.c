@@ -501,4 +501,11 @@ static void warmup_zgeqrf_systolic(int rank, int random_seed, int *iparam, parse
     }
 
     dplasma_zgeqrf_param_Destruct(zgeqrf_systolic);
+
+    parsec_data_free(dcA.mat); dcA.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    parsec_data_free(dcTS.mat); dcTS.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcTS );
+    parsec_data_free(dcTT.mat); dcTT.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcTT );
 }

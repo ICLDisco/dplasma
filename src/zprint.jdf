@@ -8,18 +8,17 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
 static inline void
 dplasma_zprint_tile( int m, int n,
                      const parsec_tiled_matrix_t* descA,
-                     dplasma_complex64_t *M )
+                     dplasma_complex64_t *M, int ldam )
 {
     int tempmm = ( m == descA->mt-1 ) ? descA->m - m*descA->mb : descA->mb;
     int tempnn = ( n == descA->nt-1 ) ? descA->n - n*descA->nb : descA->nb;
-    int ldam = BLKLDD( descA, m );
-
     int ii, jj;
 
     fflush(stdout);
@@ -43,13 +42,33 @@ dplasma_zprint_tile( int m, int n,
     usleep(1000);
 }
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 /*
  * Globals
  */
 uplo   [type = dplasma_enum_t]
-descA  [type = "const parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 
 plasma_upper [type = "dplasma_enum_t"         hidden=on default=dplasmaUpper ]
 plasma_lower [type = "dplasma_enum_t"         hidden=on default=dplasmaLower ]
@@ -73,12 +92,13 @@ PRINT_F(k) [profile = off]
   : descA(m, n)
 
   // Parameters
-READ A   <- descA(m, n)
-CTL  ctl <- (k > 0)       ? ctl PRINT_F(k-1)
+READ A   <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+CTL  ctl <- (k > 0) ? ctl PRINT_F(k-1)
          -> (k < sizef-1) ? ctl PRINT_F(k+1)
 BODY
 {
-    dplasma_zprint_tile( m, n, descA, (dplasma_complex64_t *)A );
+    dplasma_zprint_tile( m, n, descA, (dplasma_complex64_t *)A, LDA(ddescA, A) );
 }
 END
 
@@ -96,12 +116,13 @@ PRINT_L(k) [profile = off]
   : descA(m, n)
 
   // Parameters
-READ  A   <- descA(m, n)
-CTL   ctl <- (k > 0)       ? ctl PRINT_L(k-1)
+READ  A   <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+CTL   ctl <- (k > 0) ? ctl PRINT_L(k-1)
           -> (k < sizel-1) ? ctl PRINT_L(k+1)
 BODY
 {
-    dplasma_zprint_tile( m, n, descA, (dplasma_complex64_t *)A );
+    dplasma_zprint_tile( m, n, descA, (dplasma_complex64_t *)A, LDA(ddescA, A) );
 }
 END
 
@@ -118,11 +139,12 @@ PRINT_U(k) [profile = off]
   : descA(m, n)
 
   // Parameters
-READ  A   <- descA(m, n)
-CTL   ctl <- (k > 0)       ? ctl PRINT_U(k-1)
+READ  A   <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+CTL   ctl <- (k > 0) ? ctl PRINT_U(k-1)
           -> (k < sizeu-1) ? ctl PRINT_U(k+1)
 BODY
 {
-    dplasma_zprint_tile( m, n, descA, (dplasma_complex64_t *)A );
+    dplasma_zprint_tile( m, n, descA, (dplasma_complex64_t *)A, LDA(ddescA, A) );
 }
 END

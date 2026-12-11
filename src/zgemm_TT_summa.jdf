@@ -24,12 +24,6 @@ extern "C" %{
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
-//#define FULL_CONVERSION
-#ifdef FULL_CONVERSION
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
-#else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
-#endif
 
 /* Note: with this approach to support LAPACK format and minimize
  * the number of tile conversions performed, it is critical to
@@ -92,12 +86,10 @@ READ_A(k, m)  [profile = off]
 k = 0 .. descA->mt-1
 m = 0 .. descA->nt-1
 
-loc_A = %{ return LOC(descA, k, m); %}
-
 : descA(k, m)
 
-READ A <- ddescA(k, m)        [ type        = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, TILED); %}
-                                type_data   = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, LAPACK); %} ]
+READ A <- ddescA(k, m)        [ type        = %{ return ADTT_MEM_IN(A, k, m); %}
+                                type_data   = %{ return ADTT_MEM_IN_DATA(A, k, m); %} ]
        -> A RING_A(k, m, k%Q) /* dep OUT: rely on datacopy dtt for sending */
 BODY
 {
@@ -113,11 +105,9 @@ q = 0 .. Q-1
 prevq = (q-1+Q)%Q
 nextq = (q+1)%Q
 
-loc_A = %{ return LOC(descA, k, m); %}
-
 : Cdist(m, q)
 
-READ A <- (k%Q == q) ? A READ_A(k, m) : A RING_A(k, m, prevq) [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
+READ A <- (k%Q == q) ? A READ_A(k, m) : A RING_A(k, m, prevq) [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
        -> A GEMM(m, q .. descC->nt-1 .. Q, k)                 /* dep OUT: rely on datacopy dtt for sending */
        -> (nextq != (k%Q)) ? A RING_A(k, m, nextq)            /* dep OUT: rely on datacopy dtt for sending */
 
@@ -137,12 +127,10 @@ READ_B(n, k) [profile = off]
 n = 0 .. descB->mt-1
 k = 0 .. descB->nt-1
 
-loc_B = %{ return LOC(descB, n, k); %}
-
 : descB(n, k)
 
-READ B <- ddescB(n, k)        [ type        = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, TILED); %}
-                                type_data   = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+READ B <- ddescB(n, k)        [ type        = %{ return ADTT_MEM_IN(B, n, k); %}
+                                type_data   = %{ return ADTT_MEM_IN_DATA(B, n, k); %} ]
        -> B RING_B(n, k, k%P) /* dep OUT: rely on datacopy dtt for sending */
 BODY
 {
@@ -158,11 +146,9 @@ p = 0 .. P-1
 prevp = (p-1+P)%P
 nextp = (p+1)%P
 
-loc_B = %{ return LOC(descB, n, k); %}
-
 : Cdist(p, n)
 
-READ B <- (k%P == p) ? B READ_B(n, k) : B RING_B(n, k, prevp) [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
+READ B <- (k%P == p) ? B READ_B(n, k) : B RING_B(n, k, prevp) [ type_remote = %{ return ADTT_REMOTE(B, n, k); %} ]
        -> B GEMM(p .. descC->mt-1 .. P, n, k)                 /* dep OUT: rely on datacopy dtt for sending */
        -> (nextp != (k%P)) ? B RING_B(n, k, nextp)            /* dep OUT: rely on datacopy dtt for sending */
 
@@ -184,21 +170,17 @@ m = 0 .. descC->mt-1
 n = 0 .. descC->nt-1
 k = 0 .. descA->mt-1
 
-loc_A = %{ return LOC(descA, k, m); %}
-loc_B = %{ return LOC(descB, n, k); %}
-loc_C = %{ return LOC(descC, m, n); %}
-
 // Parallel partitioning
 : descC(m, n)
 
 // Parameters
-READ A <- A RING_A(k, m, n%Q)                         [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
-READ B <- B RING_B(n, k, m%P)                         [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
-RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_READ(ddescC, loc_C, C_SHAPE, TILED); %}
-                                                        type_data   = %{ return ADTT_READ(ddescC, loc_C, C_SHAPE, LAPACK); %} ]
-       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_DC(ddescC, loc_C, C_SHAPE, TILED); %} ]
-       -> (k == (descA->mt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_CP(_f_C, ddescC, loc_C, C_SHAPE); %}
-                                                        type_data   = %{ return ADTT_DC(ddescC, loc_C, C_SHAPE, LAPACK); %} ]
+READ A <- A RING_A(k, m, n%Q)                         [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+READ B <- B RING_B(n, k, m%P)                         [ type_remote = %{ return ADTT_REMOTE(B, n, k); %} ]
+RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
+                                                        type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
+       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
+       -> (k == (descA->mt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
+                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
        -> (k != (descA->mt-1)) ? C GEMM( m, n, k+1 )  /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla -> (k < (descA->mt-lookQ)) ? ctla RING_A(k+lookQ, m, n%Q)
