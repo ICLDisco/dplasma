@@ -115,6 +115,24 @@ int main(int argc, char ** argv)
             }
         }
 
+        /*
+         * All-zero matrix: every norm is exactly zero (the Frobenius norm
+         * must not turn the 0 scale into a NaN).
+         */
+        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcA );
+        for(i=0; i<4; i++) {
+            normdag = dplasma_zlange(parsec, norms[i], (parsec_tiled_matrix_t *)&dcA);
+            if ( rank == 0 ) {
+                if ( normdag == 0. ) {
+                    printf(" ----- TESTING ZLANGE (%s, zero matrix) ... SUCCESS !\n", normsstr[i]);
+                } else {
+                    printf("       Ndag = %e, expected 0\n", normdag );
+                    printf(" ----- TESTING ZLANGE (%s, zero matrix) ... FAILED !\n", normsstr[i]);
+                    ret |= 1;
+                }
+            }
+        }
+
         parsec_data_free(dcA.mat);
         parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
     }
