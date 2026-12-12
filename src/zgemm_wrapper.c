@@ -390,9 +390,9 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
     dplasma_info_get(opt, "DPLASMA:GEMM:GPU:c", DPLASMA_MAX_INFO_VAL, info_value, &info_found);
     if( info_found ) {
         c = atoi(info_value);
-        if(c <= 0 || c*q > A->nt) {
+        if(c <= 0 || c*q > C->nt) {
             dplasma_error("dplasma_zgemm_gpu_new",
-                          "Invalid value for DPLASMA:GEMM:GPU:c. c must be > 0 and c*Q less or equal to A.nt");
+                          "Invalid value for DPLASMA:GEMM:GPU:c. c must be > 0 and c*Q less or equal to C.nt");
             goto cleanup;
         }
     }
