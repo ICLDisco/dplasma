@@ -369,6 +369,10 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
 
     // OK, now we fill up each GPU with data from A and B
     int c_per_gpu = c / nbgpu;
+    /* With fewer columns in a block than GPUs, c / nbgpu is 0, yet each GPU
+     * that gets a column holds its b tiles of C: count them, or d comes out
+     * too large for the memory left. */
+    if( c_per_gpu < 1 ) c_per_gpu = 1;
     int maxd = (nb_tile_per_gpu - b*c_per_gpu)/(b+c_per_gpu) - 1;
     d = maxd < kt ? maxd : kt;
     d = d < 1? 1: d;
