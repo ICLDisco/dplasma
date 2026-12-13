@@ -349,6 +349,10 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
     while( fact < mt && fact < nt && ((mt/fact) * (nt/fact)) / (p * q * nbgpu) > nb_tile_per_gpu * vd ) fact++;
     b = mt/(p*fact);
     c = nt/(q*fact);
+    /* On a matrix much longer in one dimension than in the other, fact can
+     * outgrow the short one and leave a block of no tile. */
+    if( b < 1 ) b = 1;
+    if( c < 1 ) c = 1;
 
     // Usually, look ahead is detrimental to performance when fact=1
     // and critical to performance when fact > 1
@@ -365,6 +369,10 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
 
     // OK, now we fill up each GPU with data from A and B
     int c_per_gpu = c / nbgpu;
+    /* With fewer columns in a block than GPUs, c / nbgpu is 0, yet each GPU
+     * that gets a column holds its b tiles of C: count them, or d comes out
+     * too large for the memory left. */
+    if( c_per_gpu < 1 ) c_per_gpu = 1;
     int maxd = (nb_tile_per_gpu - b*c_per_gpu)/(b+c_per_gpu) - 1;
     d = maxd < kt ? maxd : kt;
     d = d < 1? 1: d;
@@ -382,9 +390,9 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
     dplasma_info_get(opt, "DPLASMA:GEMM:GPU:c", DPLASMA_MAX_INFO_VAL, info_value, &info_found);
     if( info_found ) {
         c = atoi(info_value);
-        if(c <= 0 || c*q > A->nt) {
+        if(c <= 0 || c*q > C->nt) {
             dplasma_error("dplasma_zgemm_gpu_new",
-                          "Invalid value for DPLASMA:GEMM:GPU:c. c must be > 0 and c*Q less or equal to A.nt");
+                          "Invalid value for DPLASMA:GEMM:GPU:c. c must be > 0 and c*Q less or equal to C.nt");
             goto cleanup;
         }
     }
@@ -410,8 +418,12 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
     c = dplasma_gemm_gpu_block_reaching_every_rank(C->nt, q, c);
 
     assert(d <= B->mt);
-    assert( b*p <= A->mt );
-    assert( c*q <= C->nt );
+    /* Widening can end in a single block that covers the whole dimension and
+     * reaches past it: 7 rows of tiles on 2 rows of processes take a block of
+     * 4, as a block of 3 would leave a last block of 1 row. So b*p may exceed
+     * A->mt, by less than p. */
+    assert( b >= 1 && (b-1)*p < A->mt );
+    assert( c >= 1 && (c-1)*q < C->nt );
 
     {
         dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);

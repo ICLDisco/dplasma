@@ -350,6 +350,11 @@ if( MPI_C_FOUND )
         dplasma_add_test(potrf potrf_1gpu 2gpu_cuda_mpi:${PROCS} -N 4600 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_cuda_memory_number_of_blocks 4096)
         dplasma_add_test(gemm  gemm       2gpu_cuda_mpi:${PROCS} -N 1940 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_cuda_memory_number_of_blocks 4096)
         dplasma_add_test(gemm  gemm       2gpu_cuda_lowmem_mpi:${PROCS} -N 1940 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_cuda_memory_number_of_blocks 21)
+        # Long thin matrices under the same memory pressure: the paced GEMM once
+        # gave them blocks of no tile row (wide) or no tile column (tall), and
+        # died of a division by zero. Not named lowmem, so that CI runs them.
+        dplasma_add_test(gemm  gemm       2gpu_cuda_wide_mpi:${PROCS} -M 960 -N 19200 -K 960 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_cuda_memory_number_of_blocks 21)
+        dplasma_add_test(gemm  gemm       2gpu_cuda_tall_mpi:${PROCS} -M 19200 -N 960 -K 960 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_cuda_memory_number_of_blocks 21)
         # See the shm block for why M, N and K differ and are not tile multiples.
         dplasma_add_test(gemm_dtd gemm_dtd 2gpu_cuda_mpi:${PROCS} -M 1940 -N 1300 -K 970 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_cuda_memory_number_of_blocks 4096)
         # See the shm block for what the hostsolve twin is for. Distributed, the
@@ -365,6 +370,11 @@ if( MPI_C_FOUND )
         dplasma_add_test(potrf potrf_1gpu 2gpu_hip_mpi:${PROCS} -N 4600 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_hip_memory_number_of_blocks 4096)
         dplasma_add_test(gemm  gemm       2gpu_hip_mpi:${PROCS} -N 1940 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_hip_memory_number_of_blocks 4096)
         dplasma_add_test(gemm  gemm       2gpu_hip_lowmem_mpi:${PROCS} -N 1940 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_hip_memory_number_of_blocks 21)
+        # Long thin matrices under the same memory pressure: the paced GEMM once
+        # gave them blocks of no tile row (wide) or no tile column (tall), and
+        # died of a division by zero. Not named lowmem, so that CI runs them.
+        dplasma_add_test(gemm  gemm       2gpu_hip_wide_mpi:${PROCS} -M 960 -N 19200 -K 960 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_hip_memory_number_of_blocks 21)
+        dplasma_add_test(gemm  gemm       2gpu_hip_tall_mpi:${PROCS} -M 19200 -N 960 -K 960 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_hip_memory_number_of_blocks 21)
         # See the shm block for why M, N and K differ and are not tile multiples.
         dplasma_add_test(gemm_dtd gemm_dtd 2gpu_hip_mpi:${PROCS} -M 1940 -N 1300 -K 970 -t 320 ${OPTIONS} -g 2 -P 2 -- --mca device_hip_memory_number_of_blocks 4096)
         # See the cuda block above.
