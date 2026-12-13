@@ -427,6 +427,7 @@ int main(int argc, char **argv)
 
     /* Cleaning up the parsec handle */
     parsec_taskpool_free( dtd_tp );
+    free(iteration);
 
     if( 0 == rank && info != 0 ) {
         printf("-- Factorization is suspicious (info = %d) ! \n", info);

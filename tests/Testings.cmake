@@ -117,6 +117,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # Cholesky
     dplasma_add_test(potrf              trsm    shm -N 378 -t 93        ${OPTIONS})
     dplasma_add_test(posv               trsm    shm -N 378 -t 93 -K 367 ${OPTIONS})
+    dplasma_add_test(trtri              potrf   shm -N 378 -t 93        ${OPTIONS})
+    dplasma_add_test(poinv              potrf   shm -N 378 -t 93        ${OPTIONS})
 
     # QR / LQ
     dplasma_add_test(geqrf              gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})

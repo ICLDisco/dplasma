@@ -212,11 +212,11 @@ int main(int argc, char ** argv)
         }
 
         parsec_data_free(dcB.mat);
-        parsec_data_collection_destroy( (parsec_data_collection_t*)&dcB);
+        parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcB);
         parsec_data_free(dcX.mat);
-        parsec_data_collection_destroy( (parsec_data_collection_t*)&dcX);
+        parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcX);
         parsec_data_free(dcA0.mat);
-        parsec_data_collection_destroy( (parsec_data_collection_t*)&dcA0);
+        parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcA0);
     }
 
     dplasma_hqr_finalize( &qrtree );

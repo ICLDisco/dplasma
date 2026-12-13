@@ -183,6 +183,11 @@ int main(int argc, char ** argv)
         }
     }
 
+    if(check) {
+        parsec_data_free(dcA0.mat);
+        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
+    }
+
     parsec_data_free(dcA.mat);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
 
