@@ -157,6 +157,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(getrf_ptgpanel     gemm    shm -N 378 -t 93       ${OPTIONS})
     dplasma_add_test(getrf_incpiv       gemm    shm -N 378 -t 93 -i 17 ${OPTIONS})
     dplasma_add_test(getrf_qrf          gemm    shm -N 378 -t 93 -i 17 ${OPTIONS})
+    # Four threads on one core: the threads that share a panel then finish far
+    # apart, and the panel must not be used before the last one is done.
+    dplasma_add_test(getrf_1d           gemm    onecore_shm -N 20 -t 2 -c 4 ${OPTIONS} -- --mca bind_map 0,0,0,0)
+    dplasma_add_test(getrf_qrf          gemm    onecore_shm -N 20 -t 2 -c 4 ${OPTIONS} -- --mca bind_map 0,0,0,0)
 
     #dplasma_add_test(gesv_incpiv        gemm    shm -N 874 -K 367 -t 76       ${OPTIONS})
     dplasma_add_test(gesv_incpiv        gemm    shm -N 874 -K 367 -t 76 -i 23 ${OPTIONS})
