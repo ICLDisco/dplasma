@@ -371,4 +371,8 @@ static void warmup_zgesvd(int rank, int random_seed, parsec_context_t *parsec)
     free(s1);
     dplasma_zgebrd_ge2gb_Destruct( zgesvd );
 
+    parsec_data_free(dcA.mat); dcA.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    parsec_data_free(dcBand.mat); dcBand.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcBand );
 }
