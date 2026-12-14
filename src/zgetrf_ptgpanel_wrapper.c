@@ -8,12 +8,17 @@
  */
 #include "parsec.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
 #include "zgetrf_ptgpanel.h"
 
 #define IB  32
+
+/* Number of shapes registered below; must match the *_SHAPE defines of
+ * zgetrf_ptgpanel.jdf */
+#define MAX_SHAPES 2
 
 /**
  *******************************************************************************
@@ -73,11 +78,26 @@ dplasma_zgetrf_ptgpanel_New( parsec_tiled_matrix_t *A,
     /* The code has to be fixed for N >> M */
     assert( A->m >= A->n );
 
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection(A);
+    dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection(IPIV);
+
     *info = 0;
-    parsec_zgetrf_ptgpanel = parsec_zgetrf_ptgpanel_new( A, IPIV, IB,
+    parsec_zgetrf_ptgpanel = parsec_zgetrf_ptgpanel_new( ddc_A, ddc_IPIV, IB,
                                                      P, Q, info);
 
-    /* A */
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape );
+    dplasma_setup_adtt_all_loc( ddc_IPIV,
+                                parsec_datatype_int_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape );
+    assert(shape == MAX_SHAPES);
+
+    /* The tile copies and the buffers of the swap, not bound to the data
+     * collection, are always a full mb x nb tile, with a leading dimension of mb */
     dplasma_add2arena_tile( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_DEFAULT_ADT_IDX],
                             A->mb*A->nb*sizeof(dplasma_complex64_t),
                             PARSEC_ARENA_ALIGNMENT_SSE,
@@ -100,12 +120,6 @@ dplasma_zgetrf_ptgpanel_New( parsec_tiled_matrix_t *A,
                                  IB*nb*sizeof(dplasma_complex64_t),
                                  PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_complex_t, IB, nb, -1 );
-
-    /* PIVOT */
-    dplasma_add2arena_rectangle( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_PIVOT_ADT_IDX],
-                                 A->mb*sizeof(int),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_int_t, IPIV->mb, IPIV->nb, -1 );
 
     /* PERMUT */
     dplasma_add2arena_rectangle( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_PERMUT_ADT_IDX],
@@ -141,15 +155,22 @@ void
 dplasma_zgetrf_ptgpanel_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zgetrf_ptgpanel_taskpool_t *parsec_zgetrf_ptgpanel = (parsec_zgetrf_ptgpanel_taskpool_t *)tp;
+    dplasma_data_collection_t * ddc_A    = parsec_zgetrf_ptgpanel->_g_ddescA;
+    dplasma_data_collection_t * ddc_IPIV = parsec_zgetrf_ptgpanel->_g_ddescIPIV;
+
+    dplasma_clean_adtt_all_loc( ddc_A,    MAX_SHAPES );
+    dplasma_clean_adtt_all_loc( ddc_IPIV, MAX_SHAPES );
 
     dplasma_matrix_del2arena( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_DEFAULT_ADT_IDX] );
     dplasma_matrix_del2arena( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_SWAP_ADT_IDX   ] );
     dplasma_matrix_del2arena( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_MAXL_ADT_IDX   ] );
     dplasma_matrix_del2arena( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_UMES_ADT_IDX   ] );
-    dplasma_matrix_del2arena( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_PIVOT_ADT_IDX  ] );
     dplasma_matrix_del2arena( &parsec_zgetrf_ptgpanel->arenas_datatypes[PARSEC_zgetrf_ptgpanel_PERMUT_ADT_IDX ] );
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
+    dplasma_unwrap_data_collection(ddc_IPIV);
 }
 
 /**

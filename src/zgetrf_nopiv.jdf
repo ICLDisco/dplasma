@@ -131,7 +131,7 @@ ztrsm_u(k, n) [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(descA,
 
   RW    B   <- (k == 0) ? ddescA(k, n)                                   [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
                                                                            type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-            <- (k >  0) ? C zgemm(k-1, k, n)                             [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+            <- (k >  0) ? C zgemm(k-1, k, n)                             [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
             -> (k < (descA->mt-1)) ? B zgemm(k, (k+1)..(descA->mt-1), n) /* dep OUT: rely on datacopy dtt for sending */
             -> ddescA(k, n)                                              [ type        = %{ return ADTT_MEM_OUT(B, A, k, n); %}
                                                                            type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]

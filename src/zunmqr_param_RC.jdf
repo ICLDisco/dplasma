@@ -12,17 +12,46 @@ extern "C" %{
  *     - When L <-> R, n becomes m, and respectively m becomes n
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define A_LOWER 1
+#define A_UPPER 2
+#define B_SHAPE 3
+#define TS_SHAPE 4
+#define TT_SHAPE 5
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
 side      [type = "dplasma_enum_t"]
 trans     [type = "dplasma_enum_t"]
-descA     [type = "parsec_tiled_matrix_t*"]
-descB     [type = "parsec_tiled_matrix_t*"]
-descTS    [type = "parsec_tiled_matrix_t*" aligned=descA]
-descTT    [type = "parsec_tiled_matrix_t*" aligned=descA]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescB [type = "dplasma_data_collection_t*"]
+descB  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescB)->dc_original"]
+ddescTS [type = "dplasma_data_collection_t*" aligned=ddescA]
+descTS  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescTS)->dc_original" aligned=ddescA]
+ddescTT [type = "dplasma_data_collection_t*" aligned=ddescA]
+descTT  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescTT)->dc_original" aligned=ddescA]
 qrtree    [type = "dplasma_qrtree_t"]
 
 ib      [type = "int" hidden = on default = "descTS->mb" ]
@@ -42,22 +71,25 @@ zunmqr(k, i, m)
   /* Locality */
   : descB(m, p)
 
-  READ  A    <- A zunmqr_in(k, i)   [type_remote = LOWER_TILE]
-  READ  T    <- T zunmqr_in(k, i)   [type_remote = LITTLE_T]
-  RW    C    -> ( k == 0 ) ? descB(m, p)
+  READ  A    <- A zunmqr_in(k, i)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, p, k); %} ]
+  READ  T    <- T zunmqr_in(k, i)  [ type_remote = %{ return ADTT_REMOTE(TS, p, k); %} ]
+  RW    C    -> ( k == 0 ) ? ddescB(m, p)  [ type = %{ return ADTT_MEM_OUT(C, B, m, p); %}
+                                             type_data = %{ return ADTT_MEM_OUT_DATA(B, m, p); %} ]
              -> ( k >  0 ) ? A2 zttmqr(k-1, m, p)
-             <- ( k == descA->mt-1 ) ? descB(m, p)
-             <- ((k <  descA->mt-1) & (nextp != descA->mt) ) ? A1 zttmqr(k, m, nextp)
-             <- ((k <  descA->mt-1) & (nextp == descA->mt) ) ? A2 zttmqr(k, m, p    )
+             <- ( k == descA->mt-1 ) ? ddescB(m, p)  [ type = %{ return ADTT_MEM_IN(B, m, p); %}
+                                                       type_data = %{ return ADTT_MEM_IN_DATA(B, m, p); %} ]
+             <- ((k <  descA->mt-1) & (nextp != descA->mt) ) ? A1 zttmqr(k, m, nextp)  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
+             <- ((k <  descA->mt-1) & (nextp == descA->mt) ) ? A2 zttmqr(k, m, p    )  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
 
 BODY
 {
+    int ld_T = LDA(ddescTS, T);
     int tempmm = (m == (descB->mt-1)) ? (descB->m - m * descB->mb) : descB->mb;
     int temppn = (p == (descB->nt-1)) ? (descB->n - p * descB->nb) : descB->nb;
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
     int tempmin = dplasma_imin( temppn, tempkn );
-    int ldap    = BLKLDD( descA, p );
-    int ldbm    = BLKLDD( descB, m );
+    int ldap = LDA(ddescA, A);
+    int ldbm = LDA(ddescB, C);
 
     void *W = parsec_private_memory_pop( p_work );
 
@@ -65,13 +97,13 @@ BODY
              "\t(side=%s, trans=%s, M=%d, N=%d, K=%d, ib=%d,\n"
              "\t A(%d,%d)[%p], lda=%d, T(%d,%d)[%p], ldt=%d, B(%d,%d)[%p], ldb=%d, W=%p, LDW=%d)\n",
              k, i, m, p, nextp, &dplasma_lapack_const( side ), &dplasma_lapack_const( trans ), tempmm, temppn, tempmin, ib,
-             p, k, A, ldap, p, k, T, descTS->mb, m, p, C, ldbm, W, descTS->nb );
+             p, k, A, ldap, p, k, T, ld_T, m, p, C, ldbm, W, descTS->nb );
 
     CORE_zunmqr(
         side, trans,
         tempmm, temppn, tempmin, ib,
         A /* A(p, k) */, ldap,
-        T /* T(p, k) */, descTS->mb,
+        T /* T(p, k) */, ld_T,
         C /* B(m, p) */, ldbm,
         W, descTS->nb );
 
@@ -86,11 +118,13 @@ zunmqr_in(k,i)  [profile = off]
 
   : descA(p, k)
 
-  RW A <- descA(p, k)                     /*[type = LOWER_TILE type_data = LOWER_TILE]*/
-       -> A zunmqr(k, i, 0 .. descB->mt-1)  [type_remote = LOWER_TILE]
+  RW A <- ddescA(p, k)  [ type = %{ return ADTT_MEM_IN(A, p, k); %}
+                          type_data = %{ return ADTT_MEM_IN_DATA(A, p, k); %} ]
+       -> A zunmqr(k, i, 0 .. descB->mt-1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, p, k); %} ]
 
-  RW T <- descTS(p, k)                    /*[type = LITTLE_T type_data = LITTLE_T]*/
-       -> T zunmqr(k, i, 0 .. descB->mt-1)  [type_remote = LITTLE_T]
+  RW T <- ddescTS(p, k)  [ type = %{ return ADTT_MEM_IN(TS, p, k); %}
+                           type_data = %{ return ADTT_MEM_IN_DATA(TS, p, k); %} ]
+       -> T zunmqr(k, i, 0 .. descB->mt-1)
 
 BODY
 {
@@ -118,33 +152,38 @@ zttmqr(k, m, n)
   /* Locality */
   : descB(m, n)
 
-  RW    A1   ->  (prevp == descA->mt) ? C zunmqr( k, ip, m ) : A1 zttmqr(k, m, prevp )
+  RW    A1   ->  (prevp == descA->mt) ? C zunmqr( k, ip, m )
+             ->  !(prevp == descA->mt) ? A1 zttmqr(k, m, prevp )
 
-             <- ((nextp == descA->mt) & ( p == k ) ) ? A  zttmqr_out_B(p, m)
-             <- ((nextp == descA->mt) & ( p != k ) ) ? A2 zttmqr( k, m, p    )
-             <-  (nextp != descA->mt) ?                A1 zttmqr( k, m, nextp)
+             <- ((nextp == descA->mt) & ( p == k ) ) ? A  zttmqr_out_B(p, m)  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
+             <- ((nextp == descA->mt) & ( p != k ) ) ? A2 zttmqr( k, m, p    )  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
+             <-  (nextp != descA->mt) ? A1 zttmqr( k, m, nextp)  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
 
-  RW    A2   -> ( (type  == 0 ) && (k     == 0        ) ) ? descB(m, n)
+  RW    A2   -> ( (type  == 0 ) && (k     == 0        ) ) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_OUT(A2, B, m, n); %}
+                                                                            type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
              -> ( (type  == 0 ) && (k     != 0        ) ) ? A2 zttmqr(k-1, m, n )
              -> ( (type  != 0 ) && (prevn == descA->mt ) ) ? C  zunmqr(k, in, m    )
              -> ( (type  != 0 ) && (prevn != descA->mt ) ) ? A1 zttmqr(k, m, prevn )
 
-             <-   (k == KT)                    ? descB( m, n )
-             <- ( (k <  KT) && (type1 != 0 ) ) ? C  zunmqr( k+1, in1, m )
-             <- ( (k <  KT) && (type1 == 0 ) ) ? A2 zttmqr( k+1, m, n   )
+             <-   (k == KT) ? ddescB( m, n )  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
+                                                type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+             <- ( (k <  KT) && (type1 != 0 ) ) ? C  zunmqr( k+1, in1, m )  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+             <- ( (k <  KT) && (type1 == 0 ) ) ? A2 zttmqr( k+1, m, n   )  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
 
-  READ  V    <- (type == 0) ? A zttmqr_in(k,n)
-             <- (type != 0) ? A zttmqr_in(k,n)                       [type_remote = UPPER_TILE]
+  READ  V    <- (type == 0) ? A zttmqr_in(k,n)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
+             <- (type != 0) ? A zttmqr_in(k,n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER, n, k); %} ]
 
-  READ  T    <- T zttmqr_in(k,n)                                     [type_remote = LITTLE_T]
+  READ  T    <- T zttmqr_in(k,n)  [ type_remote = %{ return ADTT_REMOTE(TT, n, k); %} ]
 
 BODY
 {
+    int ld_T = LDA(ddescTT, T);
     int tempmm = ( m == (descB->mt-1)) ? (descB->m - m * descB->mb) : descB->mb;
     int tempnn = ( n == (descB->nt-1)) ? (descB->n - n * descB->nb) : descB->nb;
     int tempkn = ( k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldan = BLKLDD( descA, n );
-    int ldbm = BLKLDD( descB, m );
+    int ldan = LDA(ddescA, V);
+    int ldbm = LDA(ddescB, A1);
+    int ldbm_A2 = LDA(ddescB, A2);
     int ldwork = descTS->nb;
 
     void *W = parsec_private_memory_pop( p_work );
@@ -154,25 +193,25 @@ BODY
              "\t A1(%d,%d)[%p], lda1=%d, A2(%d,%d)[%p], lda2=%d, V(%d,%d)[%p], ldv=%d, T(%d,%d)[%p], ldt=%d, W=%p, LDW=%d)\n",
              k, m, n, &dplasma_lapack_const( side ), &dplasma_lapack_const( trans ),
              tempmm, descB->nb, tempmm, tempnn, tempkn, ib,
-             m, p, A1, ldbm, m, n, A2, ldbm, n, k, V, ldan, n, k, T, descTS->mb, W, ldwork );
+             m, p, A1, ldbm, m, n, A2, ldbm_A2, n, k, V, ldan, n, k, T, descTS->mb, W, ldwork );
 
     if ( type == DPLASMA_QR_KILLED_BY_TS ) {
         CORE_ztsmqr(
             side, trans,
             tempmm, descB->nb, tempmm, tempnn, tempkn, ib,
             A1 /* B(m, p) */, ldbm,
-            A2 /* B(m, n) */, ldbm,
+            A2 /* B(m, n) */, ldbm_A2,
             V  /* A(n, k) */, ldan,
-            T  /* T(n, k) */, descTT->mb,
+            T  /* T(n, k) */, ld_T,
             W, ldwork );
     } else {
         CORE_zttmqr(
             side, trans,
             tempmm, descB->nb, tempmm, tempnn, tempkn, ib,
             A1 /* B(m, p) */, ldbm,
-            A2 /* B(m, n) */, ldbm,
+            A2 /* B(m, n) */, ldbm_A2,
             V  /* A(n, k) */, ldan,
-            T  /* T(n, k) */, descTT->mb,
+            T  /* T(n, k) */, ld_T,
             W, ldwork );
     }
 
@@ -187,12 +226,14 @@ zttmqr_in(k, m)  [profile = off]
 
   : descA(m, k)
 
-  RW A <- descA(m, k)
+  RW A <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                          type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
        -> (type == 0) ? V zttmqr(k, 0..descB->mt-1, m)
-       -> (type != 0) ? V zttmqr(k, 0..descB->mt-1, m) [type_remote = UPPER_TILE]
+       -> (type != 0) ? V zttmqr(k, 0..descB->mt-1, m)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER, m, k); %} ]
 
-  RW T <- descTT(m, k)                               /*[type = LITTLE_T type_data = LITTLE_T]*/
-       -> T zttmqr(k, 0..descB->mt-1, m)               [type_remote = LITTLE_T]
+  RW T <- ddescTT(m, k)  [ type = %{ return ADTT_MEM_IN(TT, m, k); %}
+                           type_data = %{ return ADTT_MEM_IN_DATA(TT, m, k); %} ]
+       -> T zttmqr(k, 0..descB->mt-1, m)
 
 BODY
 {
@@ -208,7 +249,8 @@ zttmqr_out_B(k, m) [profile = off]
   : descB(m, k)
 
   RW A -> A1 zttmqr( k, m, prevp )
-       <- descB(m, k)
+       <- ddescB(m, k)  [ type = %{ return ADTT_MEM_IN(B, m, k); %}
+                          type_data = %{ return ADTT_MEM_IN_DATA(B, m, k); %} ]
 
 BODY
 {
