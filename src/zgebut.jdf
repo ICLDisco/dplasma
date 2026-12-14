@@ -50,8 +50,6 @@ nt     [type = "int"]
 mt     [type = "int"]
 pool_0 [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t)*descA->A_org.mb*descA->A_org.nb)"]
 
-%option PARSEC_ARENA_STRUT = 36
-
 /*
  *
  */
@@ -63,20 +61,20 @@ GEBUT(i,j)
   : descA(i,j)
 
   /* Atl: A from Top Left */
-  RW  Atl <- A GEBUT_Reader(i,j) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-          -> A GEBUT_Writer(i,j) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
+  RW  Atl <- A GEBUT_Reader(i,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+          -> A GEBUT_Writer(i,j)
 
   /* Abl: A from Bottom Left */
-  RW  Abl <- A GEBUT_Reader(i+mt/2,j) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-          -> A GEBUT_Writer(i+mt/2,j) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
+  RW  Abl <- A GEBUT_Reader(i+mt/2,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+          -> A GEBUT_Writer(i+mt/2,j)
 
   /* Atr: A from Top Right */
-  RW  Atr <- A GEBUT_Reader(i,j+nt/2) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-          -> A GEBUT_Writer(i,j+nt/2) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
+  RW  Atr <- A GEBUT_Reader(i,j+nt/2) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+          -> A GEBUT_Writer(i,j+nt/2)
 
   /* Abr: A from Bottom Right */
-  RW  Abr <- A GEBUT_Reader(i+mt/2,j+nt/2) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-          -> A GEBUT_Writer(i+mt/2,j+nt/2) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
+  RW  Abr <- A GEBUT_Reader(i+mt/2,j+nt/2) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+          -> A GEBUT_Writer(i+mt/2,j+nt/2)
 
 BODY
 
@@ -148,11 +146,11 @@ GEBUT_Reader(i,j)
 
   : descA(i,j)
 
-READ A <- descA(i, j)                                         /*[ type = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %} type_data = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]*/
-       -> ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)           [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       -> ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)      [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       -> ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)      [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       -> ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBUT(i-mt/2,j-nt/2) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
+READ A <- descA(i, j)                                         [ type = %{ return SEG_ADT(descA, i, j); %} type_data = %{ return SEG_ADT(descA, i, j); %}]
+       -> ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)
+       -> ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)
+       -> ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)
+       -> ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBUT(i-mt/2,j-nt/2)
 
 BODY
 #if defined(DEBUG_BUTTERFLY)
@@ -203,11 +201,11 @@ GEBUT_Writer(i,j)
 
   : descA(i,j)
 
-READ A <- ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)           [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       <- ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)      [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       <- ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)      [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       <- ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBUT(i-mt/2,j-nt/2) [ type_remote = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
-       -> descA(i, j)                                           [ type = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %} type_data = %{ return &__parsec_tp->super.arenas_datatypes[segment_to_arena_index(descA, i, j)]; %}]
+READ A <- ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)           [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+       <- ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)      [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+       <- ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)      [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+       <- ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBUT(i-mt/2,j-nt/2) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+       -> descA(i, j)                                           [ type = %{ return SEG_ADT(descA, i, j); %} type_data = %{ return SEG_ADT(descA, i, j); %}]
 
 BODY
 #if defined(DEBUG_BUTTERFLY)

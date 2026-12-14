@@ -16,20 +16,14 @@ extern "C" %{
 
 
 /* Define the different shapes this JDF is using */
-#define DEFAULT 0
-#define PIVOT   1
+#define A_SHAPE 0
+#define IPIV_SHAPE   1
 
 /* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
 #define JDF2C_TYPE_ADT_NOT_INDEX
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
-//#define FULL_CONVERSION
-#ifdef FULL_CONVERSION
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
-#else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
-#endif
 
 /* Note: with this approach to support LAPACK format and minimize
  * the number of tile conversions performed, it is critical to
@@ -94,12 +88,11 @@ IPIV_in(k) [profile = off]
   k     = 0 .. KT
   nbtrd = %{ return nbthreads( k ); %}
 
-loc_IPIV = %{ return LOC(descIPIV, 0, k); %}
 
   : descIPIV(0, k)
 
-READ IPIV <- ddescIPIV(0, k)         [ type        = %{ return ADTT_READ(ddescIPIV, loc_IPIV, PIVOT, TILED); %}
-                                       type_data   = %{ return ADTT_READ(ddescIPIV, loc_IPIV, PIVOT, LAPACK); %} ]
+READ IPIV <- ddescIPIV(0, k)         [ type        = %{ return ADTT_MEM_IN(IPIV, 0, k); %}
+                                       type_data   = %{ return ADTT_MEM_IN_DATA(IPIV, 0, k); %} ]
           -> IPIV getrf(k, 0..nbtrd)   /* dep OUT: rely on datacopy dtt for sending */
 
 BODY
@@ -111,13 +104,12 @@ END
 IPIV_out(k) [profile = off]
   k = 0 .. KT
 
-loc_IPIV = %{ return LOC(descIPIV, 0, k); %}
 
   : descIPIV(0, k)
 
-  READ IPIV <- IPIV getrf(k, 0)        [ type_remote = %{ return ADTT_DC(ddescIPIV, loc_IPIV, PIVOT, TILED); %} ]
-            -> ddescIPIV(0, k)         [ type        = %{ return ADTT_CP(_f_IPIV, ddescIPIV, loc_IPIV, PIVOT); %}
-                                         type_data   = %{ return ADTT_DC(ddescIPIV, loc_IPIV, PIVOT, LAPACK); %} ]
+  READ IPIV <- IPIV getrf(k, 0)        [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
+            -> ddescIPIV(0, k)         [ type        = %{ return ADTT_MEM_OUT(IPIV, IPIV, 0, k); %}
+                                         type_data   = %{ return ADTT_MEM_OUT_DATA(IPIV, 0, k); %} ]
 
 BODY
 {
@@ -135,20 +127,18 @@ getrf(k, t) [high_priority = on flops = inline_c%{ return t == 0 ? FLOPS_ZGETRF(
   m1 = %{ return k + t * 4; %}
   m2 = %{ return dplasma_imin( k + (t+1) * 4 - 1, descA->mt-1); %}
 
-loc_A  = %{ return LOC(descA, k, k); %}
-loc_IPIV = %{ return LOC(descIPIV, 0, k); %}
 
   /* Locality */
   :descA(k, k)
 
-  RW    A    <- (k == 0) ? ddescA(k, k)                                               [ type        = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, TILED); %}
-                                                                                        type_data   = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, LAPACK); %} ]
-             <- (k != 0) ? C gemm(k-1, k, k)                                          [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
+  RW    A    <- (k == 0) ? ddescA(k, k)                                               [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
+                                                                                        type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+             <- (k != 0) ? C gemm(k-1, k, k)                                          [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
              -> (t == 0) && (k < (descA->nt-1)) ? A swptrsm(k, k+1..descA->nt-1)      /* dep OUT: rely on datacopy dtt for sending */
-             -> (t == 0) ? ddescA(k, k)                                               [ type        = %{ return ADTT_CP(_f_A, ddescA, loc_A, DEFAULT); %}
-                                                                                        type_data   = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, LAPACK); %} ]
+             -> (t == 0) ? ddescA(k, k)                                               [ type        = %{ return ADTT_MEM_OUT(A, A, k, k); %}
+                                                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
 
-  RW    IPIV <- IPIV IPIV_in(k)                                                       [ type_remote = %{ return ADTT_DC(ddescIPIV, loc_IPIV, PIVOT, TILED); %} ]
+  RW    IPIV <- IPIV IPIV_in(k)                                                       [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
              -> ( t==0 ) ? IPIV IPIV_out(k)                                           /* dep OUT: rely on datacopy dtt for sending */
              -> ((t==0) && (k < (descA->nt-1))) ? IPIV swptrsm(k, k+1 .. descA->nt-1) /* dep OUT: rely on datacopy dtt for sending */
              -> ((t==0) && (k > 0))            ? IPIV swpback(k, 0 .. k-1)            /* dep OUT: rely on datacopy dtt for sending */
@@ -218,23 +208,20 @@ swptrsm(k, n)   [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(desc
   k = 0   .. KT
   n = k+1 .. descA->nt-1
 
-loc_A  = %{ return LOC(descA, k, k); %}
-loc_B  = %{ return LOC(descA, k, n); %}
-loc_IPIV = %{ return LOC(descIPIV, 0, k); %}
 
   /* Locality */
   :descA(k, n)
 
-  READ  A    <- A    getrf(k, 0)                                   [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
-  READ  IPIV <- IPIV getrf(k, 0)                                   [ type_remote = %{ return ADTT_DC(ddescIPIV, loc_IPIV, PIVOT, TILED); %} ]
+  READ  A    <- A    getrf(k, 0)                                   [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  READ  IPIV <- IPIV getrf(k, 0)                                   [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
 
-  RW    B    <- ( 0 == k ) ? ddescA(k,n)                           [ type        = %{ return ADTT_READ(ddescA, loc_B, DEFAULT, TILED); %}
-                                                                     type_data   = %{ return ADTT_READ(ddescA, loc_B, DEFAULT, LAPACK); %} ]
-             <- ( 0 != k ) ? C gemm(k-1, k, n)                     [ type_remote = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, TILED); %} ]
+  RW    B    <- ( 0 == k ) ? ddescA(k,n)                           [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
+                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+             <- ( 0 != k ) ? C gemm(k-1, k, n)                     [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
           /* <- descA(k..descA->mt-1, n) : C gemm(k-1, k..descA->mt-1, n) */
              -> (k < descA->mt-1) ? B gemm(k, k+1..descA->mt-1, n) /* dep OUT: rely on datacopy dtt for sending */
-             -> ddescA(k, n)                                       [ type        = %{ return ADTT_CP(_f_B, ddescA, loc_B, DEFAULT); %}
-                                                                     type_data   = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, LAPACK); %} ]
+             -> ddescA(k, n)                                       [ type        = %{ return ADTT_MEM_OUT(B, A, k, n); %}
+                                                                     type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
 
 
   CTL   ctl  <- ( k > 0 ) ? ctl tile2panel(k-1, n)
@@ -283,14 +270,13 @@ GEMM_A_in(k, m)
   k = 0   .. KT
   m = k+1 .. descA->mt-1
 
-loc_A  = %{ return LOC(descA, m, k); %}
 
   /* Locality */
   :descA(m, k)
 
-  READ  A  <- ( k == 0 ) ? ddescA(m, k)      [ type        = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, TILED); %}
-                                               type_data   = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, LAPACK); %} ]
-           <- ( k != 0 ) ? C gemm(k-1, m, k) [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
+  READ  A  <- ( k == 0 ) ? ddescA(m, k)      [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
+                                               type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+           <- ( k != 0 ) ? C gemm(k-1, m, k) [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
            -> A gemm(k, m, k+1..descA->nt-1) /* dep OUT: rely on datacopy dtt for sending */
   CTL  ctl <- ctl getrf(k, 0)
 
@@ -307,20 +293,17 @@ gemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_N
   m = k+1 .. descA->mt-1
   n = k+1 .. descA->nt-1
 
-loc_A  = %{ return LOC(descA, m, k); %}
-loc_B  = %{ return LOC(descA, k, n); %}
-loc_C  = %{ return LOC(descA, m, n); %}
 
   ntrd = %{ return nbthreads( k+1 ); %}
 
   /* Locality */
   :descA(m, n)
 
-  READ  A  <- A GEMM_A_in(k, m)                                     [ type_remote = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, TILED); %} ]
-  READ  B  <- B swptrsm(k, n)                                       [ type_remote = %{ return ADTT_DC(ddescA, loc_B, DEFAULT, TILED); %} ]
-  RW    C  <- ( k   == 0 ) ? ddescA(m, n)                           [ type        = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, TILED); %}
-                                                                      type_data   = %{ return ADTT_READ(ddescA, loc_C, DEFAULT, LAPACK); %} ]
-           <- ( k   != 0 ) ?  C gemm(k-1, m, n)                     [ type_remote = %{ return ADTT_DC(ddescA, loc_C, DEFAULT, TILED); %} ]
+  READ  A  <- A GEMM_A_in(k, m)                                     [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  B  <- B swptrsm(k, n)                                       [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  RW    C  <- ( k   == 0 ) ? ddescA(m, n)                           [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
+                                                                      type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+           <- ( k   != 0 ) ?  C gemm(k-1, m, n)                     [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
            -> ( k+1 == n ) && ( k+1 == m ) ? A getrf(k+1, 0..ntrd)  /* dep OUT: rely on datacopy dtt for sending */
            -> ( k+1 == n ) && ( k+1 <  m ) ? A GEMM_A_in(k+1, m)    /* dep OUT: rely on datacopy dtt for sending */
            -> ( k+1 <  n ) && ( k+1 == m ) ? B swptrsm(k+1, n)      /* dep OUT: rely on datacopy dtt for sending */
@@ -360,18 +343,16 @@ swpback(k, n)
   k = 1 .. KT
   n = 0 .. k-1
 
-loc_A  = %{ return LOC(descA, k, n); %}
-loc_IPIV = %{ return LOC(descIPIV, 0, k); %}
 
   /* Locality */
   :descA(k, n)
 
-  RW    A    <- ddescA(k, n)      [ type        = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, TILED); %}
-                                    type_data   = %{ return ADTT_READ(ddescA, loc_A, DEFAULT, LAPACK); %} ]
-             -> ddescA(k, n)      [ type        = %{ return ADTT_CP(_f_A, ddescA, loc_A, DEFAULT); %}
-                                    type_data   = %{ return ADTT_DC(ddescA, loc_A, DEFAULT, LAPACK); %} ]
+  RW    A    <- ddescA(k, n)      [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
+                                    type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+             -> ddescA(k, n)      [ type        = %{ return ADTT_MEM_OUT(A, A, k, n); %}
+                                    type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
 
-  READ  IPIV <- IPIV getrf(k, 0)  [ type_remote = %{ return ADTT_DC(ddescIPIV, loc_IPIV, PIVOT, TILED); %} ]
+  READ  IPIV <- IPIV getrf(k, 0)  [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
 
   CTL   ctl  <- (n == (k-1)) ? ctl tile2panel(n, k..descA->nt-1)
 

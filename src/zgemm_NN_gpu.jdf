@@ -135,12 +135,6 @@ static int last_owned(int span, int stride)
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
-//#define FULL_CONVERSION
-#ifdef FULL_CONVERSION
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
-#else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
-#endif
 
 %}
 
@@ -198,12 +192,11 @@ READ_A(m, k, x, y, z)
             int n2 = descC->nt - 1;
             return n1<n2 ? n1 : n2;
           %}
-  loc_A = %{ return LOC(descA, m, k); %}
 
 :descA(m, k)
 
-READ A <- descA(m, k)                   [ type        = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, TILED); %}
-                                          type_data   = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, LAPACK); %} ]
+READ A <- descA(m, k)                   [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
+                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
        -> A GEMM(m, y*tC*tQ .. nmax, k)
 
 CTL Y <- Y GLOBAL_BARRIER(x, y, z)
@@ -228,12 +221,11 @@ READ_B(k, n, x, y, z)
             int m2 = descC->mt - 1;
             return m1<m2 ? m1 : m2;
           %}
-  loc_B = %{ return LOC(descB, k, n); %}
 
 : descB(k, n)
 
-READ B <- descB(k, n)            [ type        = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, TILED); %}
-                                   type_data   = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+READ B <- descB(k, n)            [ type        = %{ return ADTT_MEM_IN(B, k, n); %}
+                                   type_data   = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
        -> B GEMM(x*tB*tP .. mmax, n, k)
 
 CTL Y <- Y GLOBAL_BARRIER(x, y, z)
@@ -253,12 +245,11 @@ READ_C(m, n)
   u = r / tQ
   v = r % tQ
 
-  loc_C = %{ return LOC(descC, m, n); %}
 
 : descC(m, n)
 
-READ C <- descC(m, n)         [ type        = %{ return ADTT_READ(ddescC, loc_C, C_SHAPE, TILED); %}
-                                type_data   = %{ return ADTT_READ(ddescC, loc_C, C_SHAPE, LAPACK); %} ]
+READ C <- descC(m, n)         [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
+                                type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
        -> C GEMM(m, n, 0)
 
 CTL Z <- Z LOCAL_BARRIER( m/(tB*tP), n/(tC*tQ), 0, u, v )
@@ -392,18 +383,15 @@ GEMM(m, n, k)
   yn = %{ return succ_y(x, y, z, xMax, yMax, zMax, 1); %}
   zn = %{ return succ_z(x, y, z, xMax, yMax, zMax, 1); %}
 
-  loc_A = %{ return LOC(descA, m, k); %}
-  loc_B = %{ return LOC(descB, k, n); %}
-  loc_C = %{ return LOC(descC, m, n); %}
 
 : descC(m, n)
 
-READ A <- A READ_A(m, k, x, y, z)                      [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
-READ B <- B READ_B(k, n, x, y, z)                      [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
+READ A <- A READ_A(m, k, x, y, z)                      [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+READ B <- B READ_B(k, n, x, y, z)                      [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
 RW   C <- k == 0 ? C READ_C(m, n)
        <- k != 0 ? C GEMM(m, n, k-1 )
-       -> k + 1 == descB->mt ? descC(m, n)             [ type        = %{ return ADTT_CP(_f_C, ddescC, loc_C, C_SHAPE); %}
-                                                         type_data   = %{ return ADTT_DC(ddescC, loc_C, C_SHAPE, LAPACK); %} ]
+       -> k + 1 == descB->mt ? descC(m, n)             [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
+                                                         type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
        -> k + 1 != descB->mt ? C GEMM(m, n, k+1)       /* dep OUT: rely on datacopy dtt for sending */
 
 CTL Z <- ( k > 0 ) & ((k % tD) == 0)              ? Z LOCAL_BARRIER(x, y, z, u, v)

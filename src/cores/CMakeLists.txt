@@ -71,6 +71,7 @@ set(ZSOURCES
   core_ztrtri.c
   core_ztslqt.c
   core_ztsmlq.c
+  core_ztsmlq_corner.c
   core_ztsmlq_hetra1.c
   core_ztsmqr.c
   core_ztsmqr_corner.c

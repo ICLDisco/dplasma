@@ -8,13 +8,35 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define A_LOWER 1
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
 uplo      [type = "dplasma_enum_t"]
-descA     [type = "parsec_tiled_matrix_t*"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 
 readA(m, n) [profile = off]
   /* Execution Space */
@@ -24,13 +46,14 @@ readA(m, n) [profile = off]
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- descA(m,n)
-             -> (m == n)           ? A lauum_zlauum(m)                 [type_remote = LOWER_TILE]
-             -> (m == n) & (m > 0) ? A lauum_ztrmm(n, 0 .. (n-1))      [type_remote = LOWER_TILE]
-             -> (m >  n)           ? A lauum_zherk(m, n)
-             -> (m >  n)           ? B lauum_ztrmm(m, n)
+  READ  A    <- ddescA(m,n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                               type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+             -> (m == n) ? A lauum_zlauum(m)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, m, n); %} ]
+             -> (m == n) & (m > 0) ? A lauum_ztrmm(n, 0 .. (n-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, m, n); %} ]
+             -> (m >  n) ? A lauum_zherk(m, n)
+             -> (m >  n) ? B lauum_ztrmm(m, n)
              -> (m >  n) & (n > 0) ? A lauum_zgemm(m, 0..(n-1), n)
-             -> (m > (n+1))        ? B lauum_zgemm(m, n, (n+1)..(m-1))
+             -> (m > (n+1)) ? B lauum_zgemm(m, n, (n+1)..(m-1))
 BODY
 {
     /* nothing */
@@ -47,18 +70,19 @@ lauum_zherk(k, n) [flops = inline_c %{ return FLOPS_ZHERK(descA->mb, CLEAN_MB(de
 
   CTL   ctl0 -> ctl0 lauum_ztrmm(k, n)
 
-  READ  A    <- A readA(k, n)
+  READ  A    <- A readA(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
 
-  RW    C    <- (k == (n+1)) ? A lauum_zlauum(n)                       [type_remote = LOWER_TILE]
-             <- (k >  (n+1)) ? C lauum_zherk(k-1, n)                   [type_remote = LOWER_TILE]
-             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, n)           [type_remote = LOWER_TILE]
-             -> (k == (descA->mt-1)) ? descA(n, n)                     [type = LOWER_TILE type_data = LOWER_TILE]
+  RW    C    <- (k == (n+1)) ? A lauum_zlauum(n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, n, n); %} ]
+             <- (k >  (n+1)) ? C lauum_zherk(k-1, n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, n, n); %} ]
+             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, n)  [ type_remote = %{ return ADTT_MEM_OUT_S(C, A, A_LOWER, n, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(n, n)  [ type = %{ return ADTT_MEM_OUT_S(C, A, A_LOWER, n, n); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, n, n); %} ]
 
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
-    int ldan = BLKLDD( descA, n );
+    int ldak = LDA(ddescA, A);
+    int ldan = LDA(ddescA, C);
 
     printlog("CORE_zherk(%d, %d)\n"
              "\t(uplo, dplasmaConjTrans, descA->mb, tempkm, 1.000000, A(%d,%d)[%p], ldak, 1.000000, A(%d,%d)[%p], ldan)\n",
@@ -83,18 +107,20 @@ lauum_zgemm(k, n, m) [flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb
   CTL   ctl1 -> ctl1 lauum_ztrmm(k, m)
   CTL   ctl2 -> ctl2 lauum_ztrmm(k, n)
 
-  READ  A    <- A readA(k, m)
-  READ  B    <- A readA(k, n)
-  RW    C    <- (k == (m+1)) ? B lauum_ztrmm(m, n)
-             <- (k >  (m+1)) ? C lauum_zgemm(k-1, n, m)
-             -> (k == (descA->mt-1)) ? descA(m, n)
+  READ  A    <- A readA(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+  READ  B    <- A readA(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  RW    C    <- (k == (m+1)) ? B lauum_ztrmm(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             <- (k >  (m+1)) ? C lauum_zgemm(k-1, n, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(C, A, m, n); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
              -> (k <  (descA->mt-1)) ? C lauum_zgemm(k+1, n, m)
 
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
+    int ldam = LDA(ddescA, C);
 
     printlog("CORE_zgemm(%d, %d, %d)\n"
              "\t(dplasmaConjTrans, dplasmaNoTrans, descA->mb, descA->nb, tempkm, 1.0, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldak, 1.0, A(%d,%d)[%p], ldam)\n",
@@ -103,7 +129,7 @@ BODY
     CORE_zgemm(dplasmaConjTrans, dplasmaNoTrans,
                descA->mb, descA->nb, tempkm,
                1.0, A /* descA(k,m) */, ldak,
-                    B /* descA(k,n) */, ldak,
+                    B /* descA(k,n) */, ldak_B,
                1.0, C /* descA(m,n) */, ldam );
 }
 END
@@ -121,15 +147,17 @@ lauum_ztrmm(k, n) [ flops = inline_c %{ return FLOPS_ZTRMM(PlasmaLeft, CLEAN_MB(
   CTL   ctl2 <- ctl2 lauum_zgemm(k, 0..(n-1), n)
   CTL   ctl3 -> ctl3 lauum_zlauum(k)
 
-  READ  A    <- A readA(k, k)                              [type_remote = LOWER_TILE]
-  RW    B    <- A readA(k, n)
+  READ  A    <- A readA(k, k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
+  RW    B    <- A readA(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
              -> (k <  (descA->mt-1)) ? C lauum_zgemm(k+1, n, k)
-             -> (k == (descA->mt-1)) ? descA(k, n)
+             -> (k == (descA->mt-1)) ? ddescA(k, n)  [ type = %{ return ADTT_MEM_OUT(B, A, k, n); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
 
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
 
     printlog("CORE_ztrmm(%d, %d)\n"
              "\t(dplasmaLeft, uplo, dplasmaConjTrans, dplasmaNonUnit, tempkm, descA->nb, 1.0, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldak)\n",
@@ -138,7 +166,7 @@ BODY
     CORE_ztrmm(dplasmaLeft, uplo, dplasmaConjTrans, dplasmaNonUnit,
                tempkm, descA->nb,
                1.0, A /* descA(k,k) */, ldak,
-                    B /* descA(k,n) */, ldak );
+                    B /* descA(k,n) */, ldak_B );
 }
 END
 
@@ -151,14 +179,15 @@ lauum_zlauum(k)
 
   CTL   ctl3 <- ctl3 lauum_ztrmm(k, 0..(k-1))
 
-  RW    A    <- A readA(k,k)                                  [type_remote = LOWER_TILE]
-             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, k)  [type_remote = LOWER_TILE]
-             -> (k == (descA->mt-1)) ? descA(k, k)            [type = LOWER_TILE type_data = LOWER_TILE]
+  RW    A    <- A readA(k,k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
+             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %}
+                                                       type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k); %} ]
 
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = BLKLDD( descA, k );
+    int ldak = LDA(ddescA, A);
 
     printlog("CORE_zlauum(%d)\n"
              "\t(uplo, tempkm, A(%d,%d)[%p], ldak)\n",

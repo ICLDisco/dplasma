@@ -8,15 +8,43 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
+
+#define MAX_SHAPES 3
 #include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A1_SHAPE 0
+#define A2_SHAPE 1
+#define T_SHAPE 2
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
 
 %}
 
-descA1 [type = "parsec_tiled_matrix_t*"]
-descA2 [type = "parsec_tiled_matrix_t*" aligned=descA1]
-descT  [type = "parsec_tiled_matrix_t*" aligned=descA1]
+ddescA1 [type = "dplasma_data_collection_t*"]
+descA1  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA1)->dc_original"]
+ddescA2 [type = "dplasma_data_collection_t*" aligned=ddescA1]
+descA2  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA2)->dc_original" aligned=ddescA1]
+ddescT [type = "dplasma_data_collection_t*" aligned=ddescA1]
+descT  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescT)->dc_original" aligned=ddescA1]
 p_work [type = "parsec_memory_pool_t *"]
 p_tau  [type = "parsec_memory_pool_t *"]
 
@@ -29,23 +57,32 @@ ztsqrt_ztsqrt(k)
 
   : descA2(0, k)
 
-  RW   A1 <- (0 == k) ? descA1(0, k) : A1 ztsqrt_ztsmqr(k-1, k)
-          -> descA1(0, k)
+  RW   A1 <- (0 == k) ? ddescA1(0, k)  [ type = %{ return ADTT_MEM_IN(A1, 0, k); %}
+                                         type_data = %{ return ADTT_MEM_IN_DATA(A1, 0, k); %} ]
+          <- !(0 == k) ? A1 ztsqrt_ztsmqr(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A1, 0, k); %} ]
+          -> ddescA1(0, k)  [ type = %{ return ADTT_MEM_OUT(A1, A1, 0, k); %}
+                              type_data = %{ return ADTT_MEM_OUT_DATA(A1, 0, k); %} ]
 
-  RW   A2 <- (0 == k) ? descA2(0, k) : A2 ztsqrt_ztsmqr(k-1, k)
+  RW   A2 <- (0 == k) ? ddescA2(0, k)  [ type = %{ return ADTT_MEM_IN(A2, 0, k); %}
+                                         type_data = %{ return ADTT_MEM_IN_DATA(A2, 0, k); %} ]
+          <- !(0 == k) ? A2 ztsqrt_ztsmqr(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, k); %} ]
           -> (k < (descA2->nt-1)) ? V ztsqrt_ztsmqr(k, k+1 ..  descA2->nt-1)
-          -> descA2(0, k)
+          -> ddescA2(0, k)  [ type = %{ return ADTT_MEM_OUT(A2, A2, 0, k); %}
+                              type_data = %{ return ADTT_MEM_OUT_DATA(A2, 0, k); %} ]
 
-  RW    T <- descT(0, k)                                                   /*[type = LITTLE_T type_data = LITTLE_T]*/
-          -> (k < (descA2->nt-1)) ? T ztsqrt_ztsmqr(k, k+1 ..  descA2->nt-1) [type_remote = LITTLE_T]
-          -> descT(0, k)                                                     [type = LITTLE_T type_data = LITTLE_T]
+  RW    T <- ddescT(0, k)  [ type = %{ return ADTT_MEM_IN(T, 0, k); %}
+                             type_data = %{ return ADTT_MEM_IN_DATA(T, 0, k); %} ]
+          -> (k < (descA2->nt-1)) ? T ztsqrt_ztsmqr(k, k+1 ..  descA2->nt-1)
+          -> ddescT(0, k)  [ type = %{ return ADTT_MEM_OUT(T, T, 0, k); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(T, 0, k); %} ]
 
 BODY
 {
+    int ld_T = LDA(ddescT, T);
     dplasma_complex64_t *lA1 = ((dplasma_complex64_t*)A1) + k * descA1->nb;
     int tempkn = (k == (descA2->nt-1)) ? (descA2->n - k * descA2->nb) : descA2->nb;
-    int lda1 = BLKLDD( descA1, 0 );
-    int lda2 = BLKLDD( descA2, 0 );
+    int lda1 = LDA(ddescA1, A1);
+    int lda2 = LDA(ddescA2, A2);
 
     printlog("CORE_ztsqrt(%d, %d)\n"
              "\t(tempmm, tempkn, ib, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldam, T(%d,%d)[%p], descT->mb, p_elem_A, p_elem_B)\n",
@@ -57,7 +94,7 @@ BODY
     CORE_ztsqrt( descA2->m, tempkn, ib,
                  lA1, lda1,
                  A2,  lda2,
-                 T,   descT->mb,
+                 T,   ld_T,
                  p_elem_tau, p_elem_work );
 
     parsec_private_memory_push( p_tau,  p_elem_tau  );
@@ -72,25 +109,31 @@ ztsqrt_ztsmqr(k, n)
 
   : descA2(0,n)
 
-  RW   A1 <- ( k == 0 ) ? descA1(0, n)   : A1 ztsqrt_ztsmqr(k-1, n)
+  RW   A1 <- ( k == 0 ) ? ddescA1(0, n)  [ type = %{ return ADTT_MEM_IN(A1, 0, n); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(A1, 0, n); %} ]
+          <- !( k == 0 ) ? A1 ztsqrt_ztsmqr(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A1, 0, n); %} ]
 
           -> (n == (k+1)) ? A1 ztsqrt_ztsqrt(k+1)
           -> (n >  (k+1)) ? A1 ztsqrt_ztsmqr(k+1, n)
 
-  RW   A2 <- ( k == 0 ) ? descA2(0, n) : A2 ztsqrt_ztsmqr(k-1, n)
+  RW   A2 <- ( k == 0 ) ? ddescA2(0, n)  [ type = %{ return ADTT_MEM_IN(A2, 0, n); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(A2, 0, n); %} ]
+          <- !( k == 0 ) ? A2 ztsqrt_ztsmqr(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, n); %} ]
 
           -> (n == (k+1)) ? A2 ztsqrt_ztsqrt(k+1)
           -> (n >  (k+1)) ? A2 ztsqrt_ztsmqr(k+1, n)
 
-  READ  V <- A2 ztsqrt_ztsqrt(k)
-  READ  T <- T  ztsqrt_ztsqrt(k)             [type_remote = LITTLE_T]
+  READ  V <- A2 ztsqrt_ztsqrt(k)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, k); %} ]
+  READ  T <- T  ztsqrt_ztsqrt(k)  [ type_remote = %{ return ADTT_REMOTE(T, 0, k); %} ]
 
 BODY
 {
+    int ld_T = LDA(ddescT, T);
     dplasma_complex64_t *lA1 = ((dplasma_complex64_t*)A1) + k * descA1->nb;
     int tempnn = (n == (descA2->nt-1)) ? (descA2->n - n * descA2->nb) : descA2->nb;
-    int lda1 = BLKLDD( descA1, 0 );
-    int lda2 = BLKLDD( descA2, 0 );
+    int lda1 = LDA(ddescA1, A1);
+    int lda2 = LDA(ddescA2, A2);
+    int lda2_V = LDA(ddescA2, V);
 
     printlog("CORE_ztsmqr(%d, %d, %d)\n"
              "\t(dplasmaLeft, dplasmaConjTrans, descA->mb, tempnn, tempmm, tempnn, descA->nb, ib, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldam, T(%d,%d)[%p], descT->mb, p_elem_A, ldwork)\n",
@@ -102,8 +145,8 @@ BODY
                 descA1->nb, tempnn, descA2->m, tempnn, descA1->nb, ib,
                 lA1 /* descA1(n) */, lda1,
                 A2  /* descA2(n) */, lda2,
-                V   /* descA2(k) */, lda2,
-                T   /* descT(k)  */, descT->mb,
+                V   /* descA2(k) */, lda2_V,
+                T   /* descT(k)  */, ld_T,
                 p_elem_W, descT->mb );
 
     parsec_private_memory_push( p_work, p_elem_W );
@@ -184,23 +227,30 @@ dplasma_zgeqrfr_tsqrt_New( parsec_tiled_matrix_t *A1,
 {
     parsec_zgeqrfr_tsqrt_taskpool_t *tsqrt;
 
-    tsqrt = parsec_zgeqrfr_tsqrt_new( A1,
-                                     A2,
-                                     T,
-                                     (parsec_memory_pool_t*) work,
-                                     (parsec_memory_pool_t*) tau );
+    dplasma_data_collection_t * ddc_A1 = dplasma_wrap_data_collection(A1);
+    dplasma_data_collection_t * ddc_A2 = dplasma_wrap_data_collection(A2);
+    dplasma_data_collection_t * ddc_T = dplasma_wrap_data_collection(T);
 
-    /* Default type */
-    dplasma_add2arena_rectangle( &tsqrt->arenas_datatypes[PARSEC_zgeqrfr_tsqrt_DEFAULT_ADT_IDX],
-                                 A1->mb*A1->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, A1->mb, A1->nb, -1 );
+    tsqrt = parsec_zgeqrfr_tsqrt_new( ddc_A1,
+                                      ddc_A2,
+                                      ddc_T,
+                                      (parsec_memory_pool_t*) work,
+                                      (parsec_memory_pool_t*) tau);
 
-    /* Little T */
-    dplasma_add2arena_rectangle( &tsqrt->arenas_datatypes[PARSEC_zgeqrfr_tsqrt_LITTLE_T_ADT_IDX],
-                                 T->mb*T->nb*sizeof(dplasma_complex64_t),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_double_complex_t, T->mb, T->nb, -1);
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A1,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_A2,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_T,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    assert(shape == MAX_SHAPES);
 
     return (parsec_taskpool_t*)tsqrt;
 }
@@ -227,12 +277,20 @@ dplasma_zgeqrfr_tsqrt_New( parsec_tiled_matrix_t *A1,
 void
 dplasma_zgeqrfr_tsqrt_Destruct( parsec_taskpool_t *tp )
 {
-    parsec_zgeqrfr_tsqrt_taskpool_t *parsec_zgeqrfr_tsqrt = (parsec_zgeqrfr_tsqrt_taskpool_t *)tp;
+    parsec_zgeqrfr_tsqrt_taskpool_t *tp_ = (parsec_zgeqrfr_tsqrt_taskpool_t *)tp;
+    dplasma_data_collection_t * ddc_A1 = tp_->_g_ddescA1;
+    dplasma_data_collection_t * ddc_A2 = tp_->_g_ddescA2;
+    dplasma_data_collection_t * ddc_T = tp_->_g_ddescT;
 
-    dplasma_matrix_del2arena( &parsec_zgeqrfr_tsqrt->arenas_datatypes[PARSEC_zgeqrfr_tsqrt_DEFAULT_ADT_IDX ] );
-    dplasma_matrix_del2arena( &parsec_zgeqrfr_tsqrt->arenas_datatypes[PARSEC_zgeqrfr_tsqrt_LITTLE_T_ADT_IDX] );
+    dplasma_clean_adtt_all_loc(ddc_A1, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_A2, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_T, MAX_SHAPES);
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A1);
+    dplasma_unwrap_data_collection(ddc_A2);
+    dplasma_unwrap_data_collection(ddc_T);
 }
 
 %}

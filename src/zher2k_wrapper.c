@@ -8,14 +8,40 @@
  *
  */
 
+#include <stddef.h>
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
 #include "zher2k_LN.h"
 #include "zher2k_LC.h"
 #include "zher2k_UN.h"
 #include "zher2k_UC.h"
+
+#define MAX_SHAPES 3
+
+/* The Destruct below reads the data collections through the LN taskpool type, for all
+ * four variants: they must have the same layout. */
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescA) == offsetof(parsec_zher2k_LC_taskpool_t, _g_ddescA),
+               "zher2k: the LC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescB) == offsetof(parsec_zher2k_LC_taskpool_t, _g_ddescB),
+               "zher2k: the LC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescC) == offsetof(parsec_zher2k_LC_taskpool_t, _g_ddescC),
+               "zher2k: the LC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescA) == offsetof(parsec_zher2k_UN_taskpool_t, _g_ddescA),
+               "zher2k: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescB) == offsetof(parsec_zher2k_UN_taskpool_t, _g_ddescB),
+               "zher2k: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescC) == offsetof(parsec_zher2k_UN_taskpool_t, _g_ddescC),
+               "zher2k: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescA) == offsetof(parsec_zher2k_UC_taskpool_t, _g_ddescA),
+               "zher2k: the UC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescB) == offsetof(parsec_zher2k_UC_taskpool_t, _g_ddescB),
+               "zher2k: the UC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zher2k_LN_taskpool_t, _g_ddescC) == offsetof(parsec_zher2k_UC_taskpool_t, _g_ddescC),
+               "zher2k: the UC taskpool does not have the layout of the LN one");
+
 
 /**
  ******************************************************************************
@@ -117,43 +143,60 @@ dplasma_zher2k_New( dplasma_enum_t uplo,
         return NULL;
     }
 
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
+
     if ( uplo == dplasmaLower ) {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)
                 parsec_zher2k_LN_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
         else {
             tp = (parsec_taskpool_t*)
                 parsec_zher2k_LC_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
     }
     else {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)
                 parsec_zher2k_UN_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
         else {
             tp = (parsec_taskpool_t*)
                 parsec_zher2k_UC_new(uplo, trans,
-                                    alpha, A,
-                                           B,
-                                    beta,  C);
+                                    alpha, ddc_A,
+                                           ddc_B,
+                                    beta,  ddc_C);
         }
     }
 
-    dplasma_add2arena_tile( &((parsec_zher2k_LN_taskpool_t*)tp)->arenas_datatypes[PARSEC_zher2k_LN_DEFAULT_ADT_IDX],
-                            C->mb*C->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, C->mb );
+    int shape = 0;
+    dplasma_setup_adtt_all_loc(ddc_A,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    dplasma_setup_adtt_all_loc(ddc_B,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    dplasma_setup_adtt_all_loc(ddc_C,
+                               parsec_datatype_double_complex_t,
+                               PARSEC_MATRIX_FULL,
+                               1,
+                               &shape);
+    assert(shape == MAX_SHAPES);
 
     return tp;
 }
@@ -180,8 +223,19 @@ void
 dplasma_zher2k_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zher2k_LN_taskpool_t *zher2k_tp = (parsec_zher2k_LN_taskpool_t*)tp;
-    dplasma_matrix_del2arena( &zher2k_tp->arenas_datatypes[PARSEC_zher2k_LN_DEFAULT_ADT_IDX] );
+    dplasma_data_collection_t *ddc_A = zher2k_tp->_g_ddescA;
+    dplasma_data_collection_t *ddc_B = zher2k_tp->_g_ddescB;
+    dplasma_data_collection_t *ddc_C = zher2k_tp->_g_ddescC;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_B, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_C, MAX_SHAPES);
+
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
+    dplasma_unwrap_data_collection(ddc_B);
+    dplasma_unwrap_data_collection(ddc_C);
 }
 
 /**

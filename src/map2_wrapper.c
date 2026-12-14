@@ -8,9 +8,27 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
 #include "map2.h"
+
+/* Number of shapes registered in dplasma_map2_New; must match the *_SHAPE
+ * defines of map2.jdf. */
+#define MAX_SHAPES 2
+
+static parsec_datatype_t
+dplasma_map2_datatype( const parsec_tiled_matrix_t *M )
+{
+    switch( M->mtype ) {
+    case PARSEC_MATRIX_COMPLEX_DOUBLE: return parsec_datatype_double_complex_t;
+    case PARSEC_MATRIX_COMPLEX_FLOAT:  return parsec_datatype_complex_t;
+    case PARSEC_MATRIX_DOUBLE:         return parsec_datatype_double_t;
+    case PARSEC_MATRIX_FLOAT:          return parsec_datatype_float_t;
+    case PARSEC_MATRIX_INTEGER:
+    default:                           return parsec_datatype_int_t;
+    }
+}
 
 /**
  *******************************************************************************
@@ -121,44 +139,22 @@ dplasma_map2_New( dplasma_enum_t uplo,
         return NULL;
     }
 
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection( (parsec_tiled_matrix_t*)A );
+    dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection( B );
+
     parsec_map2 = parsec_map2_new( uplo, trans,
-                                 A,
-                                 B,
-                                 operator, op_args );
+                                   ddc_A,
+                                   ddc_B,
+                                   operator, op_args );
 
-    switch( A->mtype ) {
-    case PARSEC_MATRIX_COMPLEX_DOUBLE :
-        dplasma_add2arena_tile( &parsec_map2->arenas_datatypes[PARSEC_map2_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(dplasma_complex64_t),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_double_complex_t, A->mb);
-        break;
-    case PARSEC_MATRIX_COMPLEX_FLOAT  :
-        dplasma_add2arena_tile( &parsec_map2->arenas_datatypes[PARSEC_map2_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(dplasma_complex32_t),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_complex_t, A->mb);
-        break;
-    case PARSEC_MATRIX_DOUBLE    :
-        dplasma_add2arena_tile( &parsec_map2->arenas_datatypes[PARSEC_map2_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(double),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_double_t, A->mb);
-        break;
-    case PARSEC_MATRIX_FLOAT     :
-        dplasma_add2arena_tile( &parsec_map2->arenas_datatypes[PARSEC_map2_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(float),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_float_t, A->mb);
-        break;
-    case PARSEC_MATRIX_INTEGER       :
-    default:
-        dplasma_add2arena_tile( &parsec_map2->arenas_datatypes[PARSEC_map2_DEFAULT_ADT_IDX],
-                                A->mb*A->nb*sizeof(int),
-                                PARSEC_ARENA_ALIGNMENT_SSE,
-                                parsec_datatype_int_t, A->mb);
-    }
-
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A, dplasma_map2_datatype(A),
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape );
+    dplasma_setup_adtt_all_loc( ddc_B, dplasma_map2_datatype(B),
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape );
+    assert( shape == MAX_SHAPES );
 
     return (parsec_taskpool_t*)parsec_map2;
 }
@@ -192,9 +188,17 @@ dplasma_map2_Destruct( parsec_taskpool_t *tp )
         free( omap2->_g_op_args );
     }
 
-    dplasma_matrix_del2arena( &omap2->arenas_datatypes[PARSEC_map2_DEFAULT_ADT_IDX] );
+    dplasma_data_collection_t *ddc_A = omap2->_g_ddescA;
+    dplasma_data_collection_t *ddc_B = omap2->_g_ddescB;
+
+    dplasma_clean_adtt_all_loc( ddc_A, MAX_SHAPES );
+    dplasma_clean_adtt_all_loc( ddc_B, MAX_SHAPES );
 
     parsec_taskpool_free(tp);
+
+    /* free the dplasma_data_collection_t, after the tp stops referring to them */
+    dplasma_unwrap_data_collection( ddc_A );
+    dplasma_unwrap_data_collection( ddc_B );
 }
 
 /**

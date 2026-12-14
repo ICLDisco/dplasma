@@ -25,6 +25,7 @@ int main(int argc, char ** argv)
     /* Set defaults for non argv iparams */
     iparam_default_gemm(iparam);
     iparam_default_ibnbmb(iparam, 0, 200, 200);
+    iparam[IPARAM_UPLO] = dplasmaLower;
     iparam[IPARAM_NGPUS] = DPLASMA_ERR_NOT_SUPPORTED;
 
     /* Initialize PaRSEC */
@@ -126,10 +127,10 @@ int main(int argc, char ** argv)
         parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcAinv);
     }
 
-    cleanup_parsec(parsec, iparam);
-
     parsec_data_free(dcA.mat);
     parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcA);
+
+    cleanup_parsec(parsec, iparam);
 
     return ret;
 }
