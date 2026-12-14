@@ -183,7 +183,7 @@ goto fin;
         dplasma_zplghe( parsec, (double)N, uplo, (parsec_tiled_matrix_t *)&dcA0t, 3872);
         /* Convert into Lapack format */
         PASTE_CODE_ALLOCATE_MATRIX(dcA0, 1,
-                                   parsec_matrix_block_cyclic, (&dcA0, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                                   parsec_matrix_block_cyclic_lap, (&dcA0, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                           rank, MB, NB, LDA, N, 0, 0,
                                                           N, N, 1, 1, 1, 1, IP, JQ));
         dplasma_zlacpy( parsec, uplo, &dcA0t.super, &dcA0.super);

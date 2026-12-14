@@ -10,11 +10,16 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 
 #include "zlansy.h"
+
+/* Number of shapes registered in dplasma_zlansy_New(); must match the *_SHAPE
+ * defines of the JDF */
+#define MAX_SHAPES 1
 
 /**
  *******************************************************************************
@@ -143,18 +148,20 @@ dplasma_zlansy_New( dplasma_enum_t norm,
     Tdist->super.super.data_of = NULL;
     Tdist->super.super.data_of_key = NULL;
 
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+
     /* Create the DAG */
     parsec_zlansy = (parsec_taskpool_t*)parsec_zlansy_new(
         P, Q, norm, uplo, dplasmaTrans,
-        A,
+        ddc_A,
         (parsec_data_collection_t*)Tdist,
         result);
 
     /* Set the datatypes */
-    dplasma_add2arena_tile( &((parsec_zlansy_taskpool_t*)parsec_zlansy)->arenas_datatypes[PARSEC_zlansy_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A, parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/, &shape);
+    assert(shape == MAX_SHAPES);
     dplasma_add2arena_rectangle( &((parsec_zlansy_taskpool_t*)parsec_zlansy)->arenas_datatypes[PARSEC_zlansy_COL_ADT_IDX],
                                  mb * nb * sizeof(double), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_t, mb, nb, -1 );
@@ -189,15 +196,18 @@ void
 dplasma_zlansy_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zlansy_taskpool_t *parsec_zlansy = (parsec_zlansy_taskpool_t *)tp;
+    dplasma_data_collection_t *ddc_A = parsec_zlansy->_g_ddescA;
 
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)(parsec_zlansy->_g_Tdist) );
     free( parsec_zlansy->_g_Tdist );
 
-    dplasma_matrix_del2arena( &parsec_zlansy->arenas_datatypes[PARSEC_zlansy_DEFAULT_ADT_IDX] );
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
     dplasma_matrix_del2arena( &parsec_zlansy->arenas_datatypes[PARSEC_zlansy_COL_ADT_IDX] );
     dplasma_matrix_del2arena( &parsec_zlansy->arenas_datatypes[PARSEC_zlansy_ELT_ADT_IDX] );
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
 }
 
 /**

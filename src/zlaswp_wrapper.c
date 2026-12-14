@@ -10,9 +10,14 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
 #include "zlaswp.h"
+
+/* Number of shapes registered below; must match the *_SHAPE defines of
+ * zlaswp.jdf */
+#define MAX_SHAPES 2
 
 /**
  *******************************************************************************
@@ -63,22 +68,23 @@ dplasma_zlaswp_New(parsec_tiled_matrix_t *A,
 {
     parsec_zlaswp_taskpool_t *parsec_laswp;
 
-    parsec_laswp = parsec_zlaswp_new( A,
-                                    IPIV,
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_IP = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)IPIV);
+
+    parsec_laswp = parsec_zlaswp_new( ddc_A,
+                                    ddc_IP,
                                     inc );
 
-    /* A */
-    dplasma_add2arena_tile( &parsec_laswp->arenas_datatypes[PARSEC_zlaswp_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
-
-    /* IPIV */
-    dplasma_add2arena_rectangle( &parsec_laswp->arenas_datatypes[PARSEC_zlaswp_PIVOT_ADT_IDX],
-                                 A->mb*sizeof(int),
-                                 PARSEC_ARENA_ALIGNMENT_SSE,
-                                 parsec_datatype_int_t, 1, A->mb, -1 );
-
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A,
+                                parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    dplasma_setup_adtt_all_loc( ddc_IP,
+                                parsec_datatype_int_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
+                                &shape);
+    assert(shape == MAX_SHAPES);
 
     return (parsec_taskpool_t*)parsec_laswp;
 }
@@ -108,10 +114,16 @@ dplasma_zlaswp_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zlaswp_taskpool_t *parsec_zlaswp = (parsec_zlaswp_taskpool_t *)tp;
 
-    dplasma_matrix_del2arena( &parsec_zlaswp->arenas_datatypes[PARSEC_zlaswp_DEFAULT_ADT_IDX] );
-    dplasma_matrix_del2arena( &parsec_zlaswp->arenas_datatypes[PARSEC_zlaswp_PIVOT_ADT_IDX  ] );
+    dplasma_data_collection_t * ddc_A = parsec_zlaswp->_g_ddescA;
+    dplasma_data_collection_t * ddc_IP = parsec_zlaswp->_g_ddescIP;
+
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+    dplasma_clean_adtt_all_loc(ddc_IP, MAX_SHAPES);
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
+    dplasma_unwrap_data_collection(ddc_IP);
 }
 
 /**
