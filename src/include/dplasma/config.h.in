@@ -3,6 +3,7 @@
 
 /* Optional features */
 #cmakedefine DPLASMA_TRACE_KERNELS
+#cmakedefine DPLASMA_FULL_CONVERSION
 
 /* GPU Backends */
 #cmakedefine DPLASMA_HAVE_CUDA

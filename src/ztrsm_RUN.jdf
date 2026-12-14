@@ -21,12 +21,6 @@ extern "C" %{
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
-//#define FULL_CONVERSION
-#ifdef FULL_CONVERSION
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
-#else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
-#endif
 
 %}
 
@@ -49,19 +43,17 @@ ztrsm(k,m) [ flops = inline_c %{ return FLOPS_ZTRSM(side, CLEAN_MB(descB, m), CL
   k = 0..(descB->nt-1)
   m = 0..(descB->mt-1)
 
-loc_A = %{ return LOC(descA, k,k); %}
-loc_B = %{ return LOC(descB, m,k); %}
 
   : descB(m,k)
 
-  READ  A <- A ztrsm_in_A0(k)                         [ type_remote = %{ return ADTT_DC(ddescA, loc_A, A_SHAPE, TILED); %} ]
+  READ  A <- A ztrsm_in_A0(k)                         [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
 
-  RW    B <- (0==k) ? ddescB(m,k)                         [ type        = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, TILED); %}
-                                                                     type_data   = %{ return ADTT_READ(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
-          <- (k>=1) ? E zgemm(k-1, m, k)                         [ type_remote = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, TILED); %} ]
+  RW    B <- (0==k) ? ddescB(m,k)                         [ type        = %{ return ADTT_MEM_IN(B, m, k); %}
+                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(B, m, k); %} ]
+          <- (k>=1) ? E zgemm(k-1, m, k)                         [ type_remote = %{ return ADTT_REMOTE(B, m, k); %} ]
           -> (descB->nt>=(k+2)) ? C zgemm(k, m, (k+1) .. (descB->nt-1))
-          -> ddescB(m,k)                         [ type        = %{ return ADTT_CP(_f_B, ddescB, loc_B, B_SHAPE); %}
-                                                                     type_data   = %{ return ADTT_DC(ddescB, loc_B, B_SHAPE, LAPACK); %} ]
+          -> ddescB(m,k)                         [ type        = %{ return ADTT_MEM_OUT(B, B, m, k); %}
+                                                                     type_data   = %{ return ADTT_MEM_OUT_DATA(B, m, k); %} ]
 
 BODY [type=CUDA]
 {
@@ -142,13 +134,12 @@ END
 ztrsm_in_A0(k) [profile = off]
   k = 0 .. (descB->nt-1)
 
-loc_A = %{ return LOC(descA, k,k); %}
 
 
   : descA(k,k)
 
-  READ A <- ddescA(k,k)                         [ type        = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, TILED); %}
-                                                          type_data   = %{ return ADTT_READ(ddescA, loc_A, A_SHAPE, LAPACK); %} ]
+  READ A <- ddescA(k,k)                         [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
+                                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
        -> A ztrsm(k,0 .. (descB->mt-1))
 BODY
 {
@@ -163,18 +154,15 @@ zgemm(k,m,n) [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEAN_N
   m = 0 .. (descB->mt-1)
   n = (k+1) .. (descB->nt-1)
 
-loc_D = %{ return LOC(descA, (k), (n)); %}
-loc_C = %{ return LOC(descB, (m),(k)); %}
-loc_E = %{ return LOC(descB, m,n); %}
 
 
   : descB(m,n)
 
-  READ  C <- B ztrsm(k, m)                         [ type_remote = %{ return ADTT_DC(ddescB, loc_C, B_SHAPE, TILED); %} ]
-  READ  D <- D zgemm_in_A0(k,n)                         [ type_remote = %{ return ADTT_DC(ddescA, loc_D, A_SHAPE, TILED); %} ]
+  READ  C <- B ztrsm(k, m)                         [ type_remote = %{ return ADTT_REMOTE(B, (m), (k)); %} ]
+  READ  D <- D zgemm_in_A0(k,n)                         [ type_remote = %{ return ADTT_REMOTE(A, (k), (n)); %} ]
 
-  RW    E <- (0==k) ? ddescB(m,n)                         [ type        = %{ return ADTT_READ(ddescB, loc_E, B_SHAPE, TILED); %}
-                                                                     type_data   = %{ return ADTT_READ(ddescB, loc_E, B_SHAPE, LAPACK); %} ]
+  RW    E <- (0==k) ? ddescB(m,n)                         [ type        = %{ return ADTT_MEM_IN(B, m, n); %}
+                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
           <- (k>=1) ? E zgemm(k-1, m, n)
           -> ((1+k)==n) ? B ztrsm(n, m)
           -> (n>=(2+k)) ? E zgemm(k+1, m, n)
@@ -271,13 +259,12 @@ zgemm_in_A0(k,n) [profile = off]
   k = 0 .. (descB->nt-2)
   n = (k+1) .. (descB->nt-1)
 
-loc_D = %{ return LOC(descA, k, n); %}
 
 
 : descA(k, n)
 
-    READ D <- ddescA(k, n)                         [ type        = %{ return ADTT_READ(ddescA, loc_D, A_SHAPE, TILED); %}
-                                                          type_data   = %{ return ADTT_READ(ddescA, loc_D, A_SHAPE, LAPACK); %} ]
+    READ D <- ddescA(k, n)                         [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
+                                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
        -> D zgemm(k,0 .. (descB->mt-1),n)
 BODY
 {

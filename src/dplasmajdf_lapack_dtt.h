@@ -109,6 +109,61 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
     return adt;
 }
 
+/* Datatype used by a memory input dep for the `type` / `type_data` attributes.
+ * With DPLASMA_FULL_CONVERSION (CMake option, ON by default) the tiles read
+ * from a LAPACK-layout collection are converted to the tiled layout; without
+ * it they stay in LAPACK layout. This is a project-wide setting, the JDFs
+ * must not override it.
+ */
+#if defined(DPLASMA_FULL_CONVERSION)
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
+#else
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
+#endif
+
+/* Shorthands for the type attributes of a flow, so that the JDF does not have
+ * to carry a loc_<FLOW> variable per flow.
+ *
+ * They all take the matrix NAME M (as in descM / ddescM / M_SHAPE) and the
+ * coordinates (i, j) of the tile in M where the data originates. These are
+ * the coordinates of the memory reference for a flow that touches the data
+ * collection, and the coordinates of the tile the producer read for a flow
+ * that comes from another task, which is not necessarily the tile the task
+ * is bound to.
+ *
+ *   ADTT_REMOTE(M, i, j)            type_remote of an input dep from a task
+ *   ADTT_MEM_IN(M, i, j)            type of a memory input dep
+ *   ADTT_MEM_IN_DATA(M, i, j)       type_data of a memory input dep
+ *   ADTT_MEM_OUT(F, M, i, j)        type of a memory output dep of flow F
+ *   ADTT_MEM_OUT_DATA(M, i, j)      type_data of a memory output dep
+ *
+ * The JDF must define M_SHAPE for each matrix. A matrix that is used with
+ * several shapes in the same JDF (e.g. the LOWER and UPPER parts of A in
+ * GEQRF) uses the _S flavors, that take the shape explicitly:
+ *
+ *   ADTT_REMOTE_S(M, S, i, j)
+ *   ADTT_MEM_IN_S(M, S, i, j)
+ *   ADTT_MEM_IN_DATA_S(M, S, i, j)
+ *   ADTT_MEM_OUT_S(F, M, S, i, j)
+ *   ADTT_MEM_OUT_DATA_S(M, S, i, j)
+ */
+#define ADTT_REMOTE_S(M, S, i, j) \
+    ADTT_DC(ddesc##M, LOC(desc##M, i, j), S, TILED)
+#define ADTT_MEM_IN_S(M, S, i, j) \
+    ADTT_READ(ddesc##M, LOC(desc##M, i, j), S, TILED)
+#define ADTT_MEM_IN_DATA_S(M, S, i, j) \
+    ADTT_READ(ddesc##M, LOC(desc##M, i, j), S, LAPACK)
+#define ADTT_MEM_OUT_S(F, M, S, i, j) \
+    ADTT_CP(_f_##F, ddesc##M, LOC(desc##M, i, j), S)
+#define ADTT_MEM_OUT_DATA_S(M, S, i, j) \
+    ADTT_DC(ddesc##M, LOC(desc##M, i, j), S, LAPACK)
+
+#define ADTT_REMOTE(M, i, j)         ADTT_REMOTE_S(M, M##_SHAPE, i, j)
+#define ADTT_MEM_IN(M, i, j)         ADTT_MEM_IN_S(M, M##_SHAPE, i, j)
+#define ADTT_MEM_IN_DATA(M, i, j)    ADTT_MEM_IN_DATA_S(M, M##_SHAPE, i, j)
+#define ADTT_MEM_OUT(F, M, i, j)     ADTT_MEM_OUT_S(F, M, M##_SHAPE, i, j)
+#define ADTT_MEM_OUT_DATA(M, i, j)   ADTT_MEM_OUT_DATA_S(M, M##_SHAPE, i, j)
+
 /* Obtain number of rows give datacopy and datacollection */
 static inline
 void ADTT_INFO_internal(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int *lda, int *rows, int *cols)
