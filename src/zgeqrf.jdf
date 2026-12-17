@@ -76,6 +76,7 @@ smallnb [type = "int" hidden = on default = "descA->nb" ]
 
 cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
 hip_handles_infokey     [type = "int" hidden = on default = -1 ]
+gpu_workspaces_infokey  [type = "int" hidden = on default = -1 ]
 
 zgeqrt_typechange(k)  [profile = off]
   /* Execution space */
@@ -486,7 +487,6 @@ BODY [type=CUDA device=%{ return n; %}
       stage_out=dplasma_cuda_lapack_stage_out]
 {
     dplasma_complex64_t *WORK, *WORKC;
-    size_t wsize;
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : descA->mb;
     int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : descA->nb;
     int ldak_A1 = descA->mb;
@@ -499,12 +499,12 @@ BODY [type=CUDA device=%{ return n; %}
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
 
-    /* Every buffer of the stream's workspace stack gets the size of the
-     * first request made on that stream, so ask for the larger of the two
-     * needs each time: WORK is ib x nb, WORKC is mb x ib. */
-    wsize = (size_t)dplasma_imax(descA->mb, descA->nb) * ib * sizeof(dplasma_complex64_t);
-    WORK  = parsec_device_pop_workspace(gpu_device, gpu_stream, wsize);
-    WORKC = parsec_device_pop_workspace(gpu_device, gpu_stream, wsize);
+    /* WORK (ib x nb) and WORKC (mb x ib) share the buffer that this
+     * factorization owns on this stream, sized by zgeqrf_create_gpu_workspaces.
+     * If it cannot be allocated now, try again later. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+    WORKC = WORK + (size_t)dplasma_imax(descA->mb, descA->nb) * ib;
 
     rc = dplasma_cuda_ztsmqr( dplasmaLeft, dplasmaConjTrans,
                               descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
@@ -516,10 +516,6 @@ BODY [type=CUDA device=%{ return n; %}
                               WORKC, descA->mb,
                               handles->cublas_handle, parsec_body.stream );
 
-    /* One push for each pop: the stream's workspace stack holds only
-     * PARSEC_GPU_MAX_WORKSPACE (2) buffers. */
-    parsec_device_push_workspace(gpu_device, gpu_stream);
-    parsec_device_push_workspace(gpu_device, gpu_stream);
     if( DPLASMA_SUCCESS != rc ) {
         return PARSEC_HOOK_RETURN_ERROR;
     }
@@ -536,7 +532,6 @@ BODY [type=HIP device=%{ return n; %}
       stage_out=dplasma_hip_lapack_stage_out]
 {
     dplasma_complex64_t *WORK, *WORKC;
-    size_t wsize;
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : descA->mb;
     int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : descA->nb;
     int ldak_A1 = descA->mb;
@@ -549,10 +544,10 @@ BODY [type=HIP device=%{ return n; %}
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
 
-    /* One size for both, see the CUDA body. */
-    wsize = (size_t)dplasma_imax(descA->mb, descA->nb) * ib * sizeof(dplasma_complex64_t);
-    WORK  = parsec_device_pop_workspace(gpu_device, gpu_stream, wsize);
-    WORKC = parsec_device_pop_workspace(gpu_device, gpu_stream, wsize);
+    /* Same buffer layout as the CUDA body. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+    WORKC = WORK + (size_t)dplasma_imax(descA->mb, descA->nb) * ib;
 
     rc = dplasma_hip_ztsmqr( dplasmaLeft, dplasmaConjTrans,
                              descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
@@ -564,9 +559,6 @@ BODY [type=HIP device=%{ return n; %}
                              WORKC, descA->mb,
                              handles->hipblas_handle, parsec_body.stream );
 
-    /* One push for each pop, see the CUDA body. */
-    parsec_device_push_workspace(gpu_device, gpu_stream);
-    parsec_device_push_workspace(gpu_device, gpu_stream);
     if( DPLASMA_SUCCESS != rc ) {
         return PARSEC_HOOK_RETURN_ERROR;
     }

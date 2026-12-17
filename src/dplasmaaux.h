@@ -176,6 +176,56 @@ int dplasma_advise_data_on_device( parsec_context_t *parsec,
         parsec_tiled_matrix_t *A,
         parsec_tiled_matrix_unary_op_t operation,
         void *op_args );
+
+/* Device scratch that one taskpool owns on one GPU: one buffer per execution
+ * stream, so that tasks running on different streams never share it. The
+ * buffers that parsec_device_pop_workspace() hands out keep the size of the
+ * first request made on a stream until the device memory is released, so a
+ * later taskpool that needs more would overrun them; these are sized by the
+ * taskpool that uses them and freed with it. The taskpool registers a
+ * per-device info whose constructor returns this record (size and nb_streams
+ * set, every buffer NULL) and whose destructor is
+ * dplasma_gpu_stream_workspaces_destroy(). */
+typedef struct dplasma_gpu_stream_workspaces_s {
+    parsec_device_gpu_module_t *gpu_device;  /* owner of the buffers */
+    size_t                      size;        /* bytes in the buffer of each stream */
+    int                         nb_streams;  /* entries in buffers */
+    void                       *buffers[];   /* per execution stream, NULL until first used */
+} dplasma_gpu_stream_workspaces_t;
+
+/* The buffer of gpu_stream, allocated outside the zone PaRSEC manages for
+ * tiles the first time the stream asks for it. Only the thread that manages
+ * a device runs the bodies of its tasks, so this needs no lock. Returns NULL
+ * when the buffer cannot be allocated now. */
+static inline void *
+dplasma_gpu_stream_workspace( parsec_device_gpu_module_t *gpu_device,
+                              parsec_gpu_exec_stream_t *gpu_stream,
+                              int infokey )
+{
+    dplasma_gpu_stream_workspaces_t *ws = parsec_info_get(&gpu_device->super.infos, infokey);
+    if( NULL == ws ) return NULL;
+    for( int i = 0; i < ws->nb_streams; i++ ) {
+        if( gpu_device->exec_stream[i] != gpu_stream ) continue;
+        if( (NULL == ws->buffers[i]) &&
+            (PARSEC_SUCCESS != gpu_device->memory_allocate(gpu_device, ws->size, &ws->buffers[i])) ) {
+            ws->buffers[i] = NULL;
+        }
+        return ws->buffers[i];
+    }
+    return NULL;
+}
+
+static inline void
+dplasma_gpu_stream_workspaces_destroy( void *elt, void *cb_data )
+{
+    dplasma_gpu_stream_workspaces_t *ws = (dplasma_gpu_stream_workspaces_t *)elt;
+    for( int i = 0; i < ws->nb_streams; i++ ) {
+        if( NULL != ws->buffers[i] )
+            ws->gpu_device->memory_free(ws->gpu_device, ws->buffers[i]);
+    }
+    free(ws);
+    (void)cb_data;
+}
 #endif
 
 #endif /* _DPLASMAAUX_H_INCLUDED */
