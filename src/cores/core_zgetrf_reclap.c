@@ -51,6 +51,9 @@ CORE_zgetrf_reclap_rec(CORE_zgetrf_data_t *data,
                        PLASMA_Complex64_t *A, int LDA,
                        int *IPIV, int *info,
                        int thidx, int thcnt, int column);
+static inline void
+CORE_zbarrier_thread(CORE_zgetrf_data_t *data,
+                     int thidx, int thcnt);
 
 /***************************************************************************//**
  *
@@ -176,6 +179,14 @@ int CORE_zgetrf_reclap(CORE_zgetrf_data_t *data,
                                   A, LDA, IPIV,
                                   thidx, thcnt);
     }
+
+    /*
+     * Only the caller with thidx 0 publishes the panel to the rest of the
+     * factorization, but every thread writes its own part until the end
+     * (the last swap to the left comes after the last rendezvous). Do not
+     * return before all of them are done.
+     */
+    CORE_zbarrier_thread( data, thidx, thcnt );
 
     return info[0];
 }

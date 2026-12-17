@@ -76,6 +76,7 @@ smallnb [type = "int" hidden = on default = "descA->nb" ]
 
 cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
 hip_handles_infokey     [type = "int" hidden = on default = -1 ]
+gpu_workspaces_infokey  [type = "int" hidden = on default = -1 ]
 
 zgeqrt_typechange(k)  [profile = off]
   /* Execution space */
@@ -498,8 +499,12 @@ BODY [type=CUDA device=%{ return n; %}
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
 
-    WORK  = parsec_device_pop_workspace(gpu_device, gpu_stream, descA->nb * ib * sizeof(dplasma_complex64_t));
-    WORKC = parsec_device_pop_workspace(gpu_device, gpu_stream, descA->mb * ib * sizeof(dplasma_complex64_t));
+    /* WORK (ib x nb) and WORKC (mb x ib) share the buffer that this
+     * factorization owns on this stream, sized by zgeqrf_create_gpu_workspaces.
+     * If it cannot be allocated now, try again later. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+    WORKC = WORK + (size_t)dplasma_imax(descA->mb, descA->nb) * ib;
 
     rc = dplasma_cuda_ztsmqr( dplasmaLeft, dplasmaConjTrans,
                               descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
@@ -511,7 +516,6 @@ BODY [type=CUDA device=%{ return n; %}
                               WORKC, descA->mb,
                               handles->cublas_handle, parsec_body.stream );
 
-    parsec_device_push_workspace(gpu_device, gpu_stream);
     if( DPLASMA_SUCCESS != rc ) {
         return PARSEC_HOOK_RETURN_ERROR;
     }
@@ -540,8 +544,10 @@ BODY [type=HIP device=%{ return n; %}
     handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
 
-    WORK  = parsec_device_pop_workspace(gpu_device, gpu_stream, descA->nb * ib * sizeof(dplasma_complex64_t));
-    WORKC = parsec_device_pop_workspace(gpu_device, gpu_stream, descA->mb * ib * sizeof(dplasma_complex64_t));
+    /* Same buffer layout as the CUDA body. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+    WORKC = WORK + (size_t)dplasma_imax(descA->mb, descA->nb) * ib;
 
     rc = dplasma_hip_ztsmqr( dplasmaLeft, dplasmaConjTrans,
                              descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
@@ -553,7 +559,6 @@ BODY [type=HIP device=%{ return n; %}
                              WORKC, descA->mb,
                              handles->hipblas_handle, parsec_body.stream );
 
-    parsec_device_push_workspace(gpu_device, gpu_stream);
     if( DPLASMA_SUCCESS != rc ) {
         return PARSEC_HOOK_RETURN_ERROR;
     }

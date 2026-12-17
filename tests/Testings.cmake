@@ -157,6 +157,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(getrf_ptgpanel     gemm    shm -N 378 -t 93       ${OPTIONS})
     dplasma_add_test(getrf_incpiv       gemm    shm -N 378 -t 93 -i 17 ${OPTIONS})
     dplasma_add_test(getrf_qrf          gemm    shm -N 378 -t 93 -i 17 ${OPTIONS})
+    # Four threads on one core: the threads that share a panel then finish far
+    # apart, and the panel must not be used before the last one is done.
+    dplasma_add_test(getrf_1d           gemm    onecore_shm -N 20 -t 2 -c 4 ${OPTIONS} -- --mca bind_map 0,0,0,0)
+    dplasma_add_test(getrf_qrf          gemm    onecore_shm -N 20 -t 2 -c 4 ${OPTIONS} -- --mca bind_map 0,0,0,0)
 
     #dplasma_add_test(gesv_incpiv        gemm    shm -N 874 -K 367 -t 76       ${OPTIONS})
     dplasma_add_test(gesv_incpiv        gemm    shm -N 874 -K 367 -t 76 -i 23 ${OPTIONS})
@@ -217,6 +221,11 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # that exercises those transfers. Same shape as the 1gpu trsm above, so the
     # parameter is the only difference between the two.
     dplasma_add_test(trsm               trsm    1gpu_cuda_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
+    # QR on a device. Its trailing update (ztsmqr) needs device scratch on every
+    # stream that runs it, and each stream runs many of them. M and N are not
+    # tile multiples, so the partial tiles take the device path too.
+    dplasma_add_test(geqrf              geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf              geqrf   2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -239,6 +248,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(gemm_dtd           gemm_dtd 1gpu_hip_shm -M 1300 -N 970 -K 650 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(gemm_dtd           gemm_dtd 2gpu_hip_shm -M 1300 -N 970 -K 650 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
+    dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_HIP)
 
 
