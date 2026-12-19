@@ -110,7 +110,7 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
 }
 
 /* Datatype used by a memory input dep for the `type` / `type_data` attributes.
- * With DPLASMA_FULL_CONVERSION (CMake option, ON by default) the tiles read
+ * With DPLASMA_FULL_CONVERSION (CMake option, OFF by default) the tiles read
  * from a LAPACK-layout collection are converted to the tiled layout; without
  * it they stay in LAPACK layout. This is a project-wide setting, the JDFs
  * must not override it.
