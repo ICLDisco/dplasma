@@ -68,7 +68,9 @@ m = 0 .. descY->mt-1
 
 : descY(m)
 
-READ Y <- descY(m)                   [type = VECTOR type_data = VECTOR]
+/* No type here: VECTOR has X->mb elements and a tile of Y has A->nb, so
+ * reshaping Y to VECTOR truncates it when mb < nb. */
+READ Y <- descY(m)                   /*[type = VECTOR type_data = VECTOR]*/
        -> Y GER(0..descA->mt-1, m)   [type_remote = VECTOR]
 BODY
 {
