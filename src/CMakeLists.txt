@@ -121,7 +121,9 @@ set(JDF
   zhbrdt.jdf
   zhebut.jdf
   zherbt_L.jdf
+  zherbt_U.jdf
   zhetrd_h2b_L.jdf
+  zhetrd_h2b_U.jdf
   zhetrd_b2s.jdf
   ztrdsm.jdf
   ztrmdm.jdf

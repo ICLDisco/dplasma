@@ -25,81 +25,9 @@
 #include "zgebmm.h"
 #include <lapacke.h>
 
-#if (PARSEC_zhebut_ADT_IDX_MAX != 1) || (PARSEC_zgebut_ADT_IDX_MAX != 1) || (PARSEC_zgebmm_ADT_IDX_MAX != 1)
-#warning Current zhebut can work only if not using named types.
-#endif
-
 #define CREATE_N_ENQUEUE 0x0
 #define DESTRUCT         0x1
 
-
-static uint32_t parsec_rbt_rank_of(parsec_data_collection_t *desc, ...){
-    int m_seg, n_seg, m_tile, n_tile;
-    uintptr_t offset;
-    va_list ap;
-    parsec_seg_dc_t *segA;
-    parsec_data_collection_t *A;
-
-    va_start(ap, desc);
-    m_seg = va_arg(ap, int);
-    n_seg = va_arg(ap, int);
-    va_end(ap);
-
-    segA = (parsec_seg_dc_t *)desc;
-    A = (parsec_data_collection_t *)(segA->A_org);
-
-    segment_to_tile(segA, m_seg, n_seg, &m_tile, &n_tile, &offset);
-
-    /* TODO: if not distributed, return 0 */
-
-    return A->rank_of(A, m_tile, n_tile);
-}
-
-
-/*
- * Segments can be handled in two ways:
- * Case 1: The MPI datatype starts from the beginning of the tile (of the original dc) and
- *         uses an offset to get to the beginning of the data of the segment (and a stride).
- * Case 2: The MPI datatype starts from the beginning of the data of the segment (and uses a
- *         stride so it has mb as lda).
- *
- * In case 1, parsec_rbt_data_of() should return a pointer to the beginning of the original tile,
- * i.e., it should return the same thing as data_of() of the original dc for the tile that
- * the given segment falls in.
- * In case 2, parsec_rbt_data_of() should return a pointer to the beginning of the segment,
- * i.e. add the offset to the return value of data_of() of the original dc.
- * The choice between case 1 and case 2 is made in dplasma_datatype_define_subarray(), so
- * these two functions must always correspond.
- *
- * Currently we are using Case 2.
- */
-static parsec_data_t *parsec_rbt_data_of(parsec_data_collection_t *desc, ...){
-    int m_seg, n_seg, m_tile, n_tile;
-    uintptr_t offset, data_start;
-    va_list ap;
-    parsec_seg_dc_t *segA;
-    parsec_data_collection_t *A;
-
-    va_start(ap, desc);
-    m_seg = va_arg(ap, int);
-    n_seg = va_arg(ap, int);
-    va_end(ap);
-
-    segA = (parsec_seg_dc_t *)desc;
-    A = &segA->A_org->super;
-
-    segment_to_tile(segA, m_seg, n_seg, &m_tile, &n_tile, &offset);
-
-    data_start = offset*sizeof(dplasma_complex64_t) + (uintptr_t)A->data_of(A, m_tile, n_tile);
-
-    /*
-    fprintf(stderr, "Dataof (%d, %d) -> (%d, %d): %p + %llu * %u = %p\n",
-            m_seg, n_seg, m_tile, n_tile,
-            A->data_of(A, m_tile, n_tile), offset, sizeof(dplasma_complex64_t), data_start);
-    */
-
-    return (void *)data_start;
-}
 
 /* HE for Hermitian */
 
@@ -113,23 +41,13 @@ dplasma_zhebut_New( parsec_tiled_matrix_t *A, dplasma_complex64_t *U_but_vec, in
     parsec_seg_dc_t *seg_descA;
     parsec_memory_pool_t* pool_0;
     dplasma_complex64_t *U_before, *U_after;
-    int i, mt, nt, N;
+    int mt, nt, N;
 
     (void)info;
 
-    seg_descA = (parsec_seg_dc_t *)calloc(1, sizeof(parsec_seg_dc_t));
-
-    /* copy the parsec_tiled_matrix_t part of A into seg_descA */
-    memcpy(seg_descA, A, sizeof(parsec_tiled_matrix_t));
-    /* overwrite the rank_of() and data_of() */
-    seg_descA->super.super.rank_of = parsec_rbt_rank_of;
-    seg_descA->super.super.data_of = parsec_rbt_data_of;
-    /* store a pointer to A itself */
-    seg_descA->A_org = A;
-    /* store the level */
-    seg_descA->level = level;
-    /* store the segment info */
-    seg_descA->seg_info = parsec_rbt_calculate_constants(A, level, i_block, j_block);
+    seg_descA = parsec_seg_dc_new(A, level, i_block, j_block,
+                                  parsec_datatype_double_complex_t, sizeof(dplasma_complex64_t));
+    if( NULL == seg_descA ) return NULL;
 
     N  = A->lm;
     mt = seg_descA->seg_info.tot_seg_cnt_m;
@@ -143,33 +61,22 @@ dplasma_zhebut_New( parsec_tiled_matrix_t *A, dplasma_complex64_t *U_but_vec, in
 
     parsec_zhebut = (parsec_taskpool_t *)parsec_zhebut_new(seg_descA,U_before, U_after, nt, mt, pool_0);
 
-    for(i=0; i<36; i++){
-        parsec_arena_datatype_t *adt;
-        int type_exists;
-        unsigned int m_sz, n_sz;
-
-        type_exists = type_index_to_sizes(&seg_descA->seg_info, i, &m_sz, &n_sz);
-
-        if( type_exists ){
-            adt = &((parsec_zhebut_taskpool_t*)parsec_zhebut)->arenas_datatypes[i];
-            dplasma_add2arena_rectangle( adt, m_sz*A->nb*sizeof(dplasma_complex64_t), PARSEC_ARENA_ALIGNMENT_SSE, parsec_datatype_double_complex_t, A->mb, A->nb, -1 );
-        }
-    }
-
     return parsec_zhebut;
 }
 
 void
 dplasma_zhebut_Destruct( parsec_taskpool_t *tp )
 {
-    int i;
     parsec_zhebut_taskpool_t *obut = (parsec_zhebut_taskpool_t *)tp;
-
-    for(i=0; i<36; i++){
-        dplasma_matrix_del2arena( &obut->arenas_datatypes[i] );
-    }
+    parsec_seg_dc_t *seg_descA = obut->_g_descA;
+    parsec_memory_pool_t *pool_0 = obut->_g_pool_0;
 
     parsec_taskpool_free(tp);
+
+    /* The datatypes of the segments and the pool are not used anymore */
+    parsec_seg_dc_free(seg_descA);
+    parsec_private_memory_fini(pool_0);
+    free(pool_0);
 }
 
 /* GE for General */
@@ -183,24 +90,14 @@ dplasma_zgebut_New( parsec_tiled_matrix_t *A, dplasma_complex64_t *U_but_vec, in
     parsec_taskpool_t *parsec_zgebut = NULL;
     parsec_seg_dc_t *seg_descA;
     parsec_memory_pool_t *pool_0;
-    int i, mt, nt, N;
+    int mt, nt, N;
     dplasma_complex64_t *U_before, *U_after;
 
     (void)info;
 
-    seg_descA = (parsec_seg_dc_t *)calloc(1, sizeof(parsec_seg_dc_t));
-
-    /* copy the parsec_tiled_matrix_t part of A into seg_descA */
-    memcpy(seg_descA, A, sizeof(parsec_tiled_matrix_t));
-    /* overwrite the rank_of() and data_of() */
-    seg_descA->super.super.rank_of = parsec_rbt_rank_of;
-    seg_descA->super.super.data_of = parsec_rbt_data_of;
-    /* store a pointer to A itself */
-    seg_descA->A_org = A;
-    /* store the level */
-    seg_descA->level = level;
-    /* store the segment info */
-    seg_descA->seg_info = parsec_rbt_calculate_constants(A, level, i_block, j_block);
+    seg_descA = parsec_seg_dc_new(A, level, i_block, j_block,
+                                  parsec_datatype_double_complex_t, sizeof(dplasma_complex64_t));
+    if( NULL == seg_descA ) return NULL;
 
     N  = A->lm;
     mt = seg_descA->seg_info.tot_seg_cnt_m;
@@ -214,33 +111,22 @@ dplasma_zgebut_New( parsec_tiled_matrix_t *A, dplasma_complex64_t *U_but_vec, in
 
     parsec_zgebut = (parsec_taskpool_t *)parsec_zgebut_new(seg_descA, U_before, U_after, nt, mt, pool_0);
 
-    for(i=0; i<36; i++){
-        parsec_arena_datatype_t *adt;
-        int type_exists;
-        unsigned int m_sz, n_sz;
-
-        type_exists = type_index_to_sizes(&seg_descA->seg_info, i, &m_sz, &n_sz);
-
-        if( type_exists ){
-            adt = &((parsec_zgebut_taskpool_t*)parsec_zgebut)->arenas_datatypes[i];
-            dplasma_add2arena_rectangle( adt, m_sz*A->nb*sizeof(dplasma_complex64_t), PARSEC_ARENA_ALIGNMENT_SSE, parsec_datatype_double_complex_t, A->mb, A->nb, -1 );
-        }
-    }
-
     return parsec_zgebut;
 }
 
 void
 dplasma_zgebut_Destruct( parsec_taskpool_t *tp )
 {
-    int i;
     parsec_zgebut_taskpool_t *obut = (parsec_zgebut_taskpool_t *)tp;
-
-    for(i=0; i<36; i++){
-        dplasma_matrix_del2arena( &obut->arenas_datatypes[i] );
-    }
+    parsec_seg_dc_t *seg_descA = obut->_g_descA;
+    parsec_memory_pool_t *pool_0 = obut->_g_pool_0;
 
     parsec_taskpool_free(tp);
+
+    /* The datatypes of the segments and the pool are not used anymore */
+    parsec_seg_dc_free(seg_descA);
+    parsec_private_memory_fini(pool_0);
+    free(pool_0);
 }
 
 /*
@@ -252,51 +138,24 @@ dplasma_zgebmm_New( parsec_tiled_matrix_t *A, dplasma_complex64_t *U_but_vec, in
     parsec_taskpool_t *parsec_zgebmm = NULL;
     parsec_seg_dc_t *seg_descA;
     parsec_memory_pool_t *pool_0;
-    int i, mt, nt, N;
+    int mt, nt, N;
 
     (void)info;
 
-    seg_descA = (parsec_seg_dc_t *)calloc(1, sizeof(parsec_seg_dc_t));
-
-    /* copy the parsec_tiled_matrix_t part of A into seg_descA */
-    memcpy(seg_descA, A, sizeof(parsec_tiled_matrix_t));
-    /* overwrite the rank_of() and data_of() */
-    seg_descA->super.super.rank_of = parsec_rbt_rank_of;
-    seg_descA->super.super.data_of = parsec_rbt_data_of;
-    /* store a pointer to A itself */
-    seg_descA->A_org = A;
-    /* store the level */
-    seg_descA->level = level;
-    /* store the segment info */
-    seg_descA->seg_info = parsec_rbt_calculate_constants(A, level, i_block, j_block);
-
-    /*
-    printf("Apllying zgebmm() in block %d,%d\n",i_block, j_block);
-    */
+    seg_descA = parsec_seg_dc_new(A, level, i_block, j_block,
+                                  parsec_datatype_double_complex_t, sizeof(dplasma_complex64_t));
+    if( NULL == seg_descA ) return NULL;
 
     N  = A->lm;
-    U_but_vec = &U_but_vec[level*N];
-
     mt = seg_descA->seg_info.tot_seg_cnt_m;
     nt = seg_descA->seg_info.tot_seg_cnt_n;
+
+    U_but_vec = &U_but_vec[level*N];
 
     pool_0 = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( pool_0, A->mb * A->nb * sizeof(dplasma_complex64_t) );
 
     parsec_zgebmm = (parsec_taskpool_t *)parsec_zgebmm_new(seg_descA, U_but_vec, nt, mt, trans, pool_0);
-
-    for(i=0; i<36; i++){
-        parsec_arena_datatype_t *adt;
-        int type_exists;
-        unsigned int m_sz, n_sz;
-
-        type_exists = type_index_to_sizes(&seg_descA->seg_info, i, &m_sz, &n_sz);
-
-        if( type_exists ){
-            adt = &((parsec_zgebmm_taskpool_t*)parsec_zgebmm)->arenas_datatypes[i];
-            dplasma_add2arena_rectangle( adt, m_sz*A->nb*sizeof(dplasma_complex64_t), PARSEC_ARENA_ALIGNMENT_SSE, parsec_datatype_double_complex_t, A->mb, A->nb, -1 );
-        }
-    }
 
     return parsec_zgebmm;
 }
@@ -304,14 +163,16 @@ dplasma_zgebmm_New( parsec_tiled_matrix_t *A, dplasma_complex64_t *U_but_vec, in
 void
 dplasma_zgebmm_Destruct( parsec_taskpool_t *tp )
 {
-    int i;
     parsec_zgebmm_taskpool_t *obmm = (parsec_zgebmm_taskpool_t *)tp;
-
-    for(i=0; i<36; i++){
-        dplasma_matrix_del2arena( &obmm->arenas_datatypes[i] );
-    }
+    parsec_seg_dc_t *seg_descA = obmm->_g_descA;
+    parsec_memory_pool_t *pool_0 = obmm->_g_pool_0;
 
     parsec_taskpool_free(tp);
+
+    /* The datatypes of the segments and the pool are not used anymore */
+    parsec_seg_dc_free(seg_descA);
+    parsec_private_memory_fini(pool_0);
+    free(pool_0);
 }
 
 
@@ -386,6 +247,10 @@ int dplasma_zhebut(parsec_context_t *parsec, parsec_tiled_matrix_t *A, dplasma_c
 #endif
     nbge = (levels>0) ? (1<<(levels-1))*((1<<levels)-1) : 0;
 
+    if( PARSEC_MATRIX_TILE != A->storage ){
+        fprintf(stderr,"The butterfly transformation requires a matrix stored by tiles\n");
+        return -1;
+    }
     if( final_nt == 0 ){
         fprintf(stderr,"Too many butterflies. Death by starvation.\n");
         return -1;

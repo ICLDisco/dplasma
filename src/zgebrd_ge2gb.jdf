@@ -8,19 +8,46 @@ extern "C" %{
  * @precisions normal z -> s d c
  *
  */
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include <lapacke.h>
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define A_LOWER_NU 1
+#define A_LOWER_U 2
+#define A_UPPER_NU 3
+#define A_UPPER_U 4
+#define Band_SHAPE 5
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
-descA    [type = "parsec_tiled_matrix_t *"]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 descTS0  [type = "parsec_tiled_matrix_t *" aligned=descA]
 descTT0  [type = "parsec_tiled_matrix_t *" aligned=descA]
 descTS   [type = "parsec_tiled_matrix_t *" aligned=descA]
 descTT   [type = "parsec_tiled_matrix_t *" aligned=descA]
 
-descBand [type = "parsec_tiled_matrix_t *"]
+ddescBand [type = "dplasma_data_collection_t*"]
+descBand  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescBand)->dc_original"]
 
 qrtre0   [type = "dplasma_qrtree_t *"]
 qrtree   [type = "dplasma_qrtree_t *"]
@@ -72,14 +99,15 @@ geqrf_zgeqrt(k, i)
           -> collectT ? descTS0(m, k)                                       [type = LITTLE_T type_data = LITTLE_T]
           -> (k < descA->nt-1) ? T geqrf_zunmqr(k, i, (k+1)..(descA->nt-1)) [type_remote = LITTLE_T]
 
-  RW    A <- (k == 0) ? descA(m, k)
-          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, k )
+  RW    A <- (k == 0) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                                        type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, k )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
           -> A geqrf_zgeqrt_typechange(k, i)
 
-          -> (k == descA->mt-1) ? A collectA(m, k)                                  [type_remote = UPPER_NON_UNIT]
-          -> (k <  descA->mt-1) & (nextm != descA->mt) ?  A1 geqrf_zttqrt(k, nextm) [type_remote = UPPER_NON_UNIT]
-          -> (k <  descA->mt-1) & (nextm == descA->mt) ?  A2 geqrf_zttqrt(k, m)     [type_remote = UPPER_NON_UNIT]
+          -> (k == descA->mt-1) ? A collectA(m, k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k); %} ]
+          -> (k <  descA->mt-1) & (nextm != descA->mt) ? A1 geqrf_zttqrt(k, nextm)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k); %} ]
+          -> (k <  descA->mt-1) & (nextm == descA->mt) ? A2 geqrf_zttqrt(k, m)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k); %} ]
 
 ; ((1+rbidiag)*NT-k)
 
@@ -87,7 +115,7 @@ BODY
 {
     int tempmm = (m==(descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam   = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
 
     printlog("CORE_zgeqrt(%d, %d)\n"
              "\t(tempmm, tempkn, ib, descA(%d,%d)[%p], ldam, descTS0(%d,%d)[%p], TS0.mb, p_elem_A, p_elem_B)\n",
@@ -120,9 +148,9 @@ geqrf_zgeqrt_typechange(k, i) [profile = off]
 
   : descA(m, k)
 
-  RW A <- A geqrf_zgeqrt(k, i)
+  RW A <- A geqrf_zgeqrt(k, i)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
        -> B collectA( m, k )
-       -> ( k < (descA->nt-1) ) ? A geqrf_zunmqr(k, i, (k+1)..(NT-1)) [type_remote = LOWER_UNIT]
+       -> ( k < (descA->nt-1) ) ? A geqrf_zunmqr(k, i, (k+1)..(NT-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k); %} ]
        //       -> descA(m, k)                                                [type = LOWER_UNIT type_data = LOWER_UNIT]
 
 ; ((1+rbidiag)*NT-k)
@@ -151,11 +179,12 @@ geqrf_zunmqr(k, i, n)
   /* Locality */
   : descA(m, n)
 
-  READ  A <- A geqrf_zgeqrt_typechange(k, i)                              [type_remote = LOWER_UNIT]
+  READ  A <- A geqrf_zgeqrt_typechange(k, i)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_U, m, k); %} ]
   READ  T <- T geqrf_zgeqrt(k, i)                                         [type_remote = LITTLE_T]
 
-  RW    C <- (0 == k) ? descA(m, n)
-          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, n)
+  RW    C <- (0 == k) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                                        type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
           //-> (k == (descA->mt-1)) ? B collectA(m, n)
           -> (k <  (descA->mt-1)) & (nextm != descA->mt) ? A1 geqrf_zttmqr(k, nextm, n)
           -> (k <  (descA->mt-1)) & (nextm == descA->mt) ? A2 geqrf_zttmqr(k, m,     n)
@@ -166,7 +195,8 @@ BODY
 {
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldam   = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
 
     printlog("CORE_zunmqr(%d, %d, %d)\n"
              "\t(dplasmaLeft, dplasmaConjTrans, tempmm, tempnn, min(tempmm, tempnn), ib, \n"
@@ -180,7 +210,7 @@ BODY
         tempmm, tempnn, tempmm, ib,
         A /* descA(  m, k) */, ldam,
         T /* descTS0(m, k) */, ib,
-        C /* descA(  m, n) */, ldam,
+        C /* descA(  m, n) */, ldam_C,
         p_elem_A, descA->nb );
 
     parsec_private_memory_push( p_work, p_elem_A );
@@ -217,26 +247,28 @@ geqrf_zttqrt(k, m)
 
   : descA(m, k)
 
-  RW   A2 <- (type == 0) && (k     == 0       ) ? descA(m, k)                              /* TS case */
-          <- (type == 0) && (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, k )              /* TS case */
-          <- (type != 0) && (prevm == descA->mt) ? A  geqrf_zgeqrt(k, im )                 [type_remote = UPPER_NON_UNIT] /* TT case */
-          <- (type != 0) && (prevm != descA->mt) ? A1 geqrf_zttqrt(k, prevm )              [type_remote = UPPER_NON_UNIT] /* TT case */
+  RW   A2 <- (type == 0) && (k     == 0       ) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                                                                  type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ] /* TS case */
+          <- (type == 0) && (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, k )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ] /* TS case */
+          <- (type != 0) && (prevm == descA->mt) ? A  geqrf_zgeqrt(k, im )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, m, k); %} ] /* TT case */
+          <- (type != 0) && (prevm != descA->mt) ? A1 geqrf_zttqrt(k, prevm )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, m, k); %} ] /* TT case */
 
           -> (type == 0) ? B collectA(m, k)
-          -> (type != 0) ? A collectA(m, k)                                                [type_remote = UPPER_NON_UNIT]
+          -> (type != 0) ? A collectA(m, k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k); %} ]
 
           -> (type == 0) && (descA->nt-1 > k) ? V geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))
-          -> (type != 0) && (descA->nt-1 > k) ? V geqrf_zttmqr(k, m, (k+1)..(descA->nt-1)) [type_remote = UPPER_NON_UNIT]
+          -> (type != 0) && (descA->nt-1 > k) ? V geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k); %} ]
 
   RW   T  <- collectT ? descTT0(m, k)                                                      /*[type = LITTLE_T type_data = LITTLE_T]*/
           <- !collectT ? NEW                                                               [type = LITTLE_T]
           -> collectT ? descTT0(m, k)                                                      [type = LITTLE_T type_data = LITTLE_T]
           -> (descA->nt-1 > k)? T geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))                 [type_remote = LITTLE_T]
 
-  RW   A1 <- (prevp == descA->mt) ? A  geqrf_zgeqrt(k, ip ) : A1 geqrf_zttqrt(k, prevp )   [type_remote = UPPER_NON_UNIT]
-          -> (nextp != descA->mt) ? A1 geqrf_zttqrt(k, nextp )                             [type_remote = UPPER_NON_UNIT]
-          -> (nextp == descA->mt) & (p == k) ? A  collectA(k, k)                           [type_remote = UPPER_NON_UNIT]
-          -> (nextp == descA->mt) & (p != k) ? A2 geqrf_zttqrt(k, p)                       [type_remote = UPPER_NON_UNIT]
+  RW   A1 <- (prevp == descA->mt) ? A  geqrf_zgeqrt(k, ip )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k); %} ]
+          <- !(prevp == descA->mt) ? A1 geqrf_zttqrt(k, prevp )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k); %} ]
+          -> (nextp != descA->mt) ? A1 geqrf_zttqrt(k, nextp )  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k); %} ]
+          -> (nextp == descA->mt) & (p == k) ? A  collectA(k, k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k); %} ]
+          -> (nextp == descA->mt) & (p != k) ? A2 geqrf_zttqrt(k, p)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k); %} ]
 
 ; ((1+rbidiag)*NT-k)
 
@@ -244,8 +276,8 @@ BODY
 {
     int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
     int tempkn = ((k)==((descA->nt)-1)) ? ((descA->n)-(k*(descA->nb))) : (descA->nb);
-    int ldap = BLKLDD( descA, p );
-    int ldam = BLKLDD( descA, m );
+    int ldap = LDA(ddescA, A1);
+    int ldam = LDA(ddescA, A2);
 
     printlog("CORE_zttqrt(%d, %d)\n"
              "\t(tempmm, tempkn, ib, descA(%d,%d)[%p], A.mb, descA(%d,%d)[%p], ldam, descTT0(%d,%d)[%p], descTT0->mb, p_elem_A, p_elem_B)\n",
@@ -304,10 +336,11 @@ geqrf_zttmqr(k, m, n)
 
   : descA(m, n)
 
-  RW   A2 <- (type  == 0) & (k     == 0       ) ? descA(m, n)
-          <- (type  == 0) & (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, n )
-          <- (type  != 0) & (prevm == descA->mt) ? C  geqrf_zunmqr(k, im, n)
-          <- (type  != 0) & (prevm != descA->mt) ? A1 geqrf_zttmqr(k, prevm, n )
+  RW   A2 <- (type  == 0) & (k     == 0       ) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                                                                  type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+          <- (type  == 0) & (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, n )  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (type  != 0) & (prevm == descA->mt) ? C  geqrf_zunmqr(k, im, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (type  != 0) & (prevm != descA->mt) ? A1 geqrf_zttmqr(k, prevm, n )  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
           -> (k <  KT-1) & (type1 != 0) & (n==(k+1)) ? A  geqrf_zgeqrt( k+1, im1 )
           -> (k <  KT-1) & (type1 != 0) & (n> (k+1)) ? C  geqrf_zunmqr( k+1, im1, n )
@@ -315,12 +348,13 @@ geqrf_zttmqr(k, m, n)
           -> (k <  KT-1) & (type1 == 0) & (n> (k+1)) ? A2 geqrf_zttmqr( k+1, m, n )
           -> (k == KT-1) ? B collectA(m, n)
 
-  READ  V <- (type == 0) ? A2 geqrf_zttqrt(k, m)
-          <- (type != 0) ? A2 geqrf_zttqrt(k, m) [type_remote = UPPER_NON_UNIT]
+  READ  V <- (type == 0) ? A2 geqrf_zttqrt(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+          <- (type != 0) ? A2 geqrf_zttqrt(k, m)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, m, k); %} ]
 
   READ  T <- T geqrf_zttqrt(k, m)                [type_remote = LITTLE_T]
 
-  RW   A1 <- (prevp == descA->mt) ? C  geqrf_zunmqr( k, ip, n ) : A1 geqrf_zttmqr(k, prevp, n )
+  RW   A1 <- (prevp == descA->mt) ? C  geqrf_zunmqr( k, ip, n )  [ type_remote = %{ return ADTT_REMOTE(A, qrtre0->getm(qrtre0, k, ip), n); %} ]
+          <- !(prevp == descA->mt) ? A1 geqrf_zttmqr(k, prevp, n )  [ type_remote = %{ return ADTT_REMOTE(A, qrtre0->getm(qrtre0, k, ip), n); %} ]
           -> (nextp != descA->mt) ? A1 geqrf_zttmqr( k, nextp, n)
           -> (nextp == descA->mt) & (p == k) ? B  collectA(k, n)
           -> (nextp == descA->mt) & (p != k) ? A2 geqrf_zttmqr( k, p, n )
@@ -331,8 +365,9 @@ BODY
 {
     int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
     int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
-    int ldap = BLKLDD( descA, p );
-    int ldam = BLKLDD( descA, m );
+    int ldap = LDA(ddescA, A1);
+    int ldam = LDA(ddescA, A2);
+    int ldam_V = LDA(ddescA, V);
     int ldwork = ib;
 
     printlog("CORE_zttmqr(%d, %d, %d)\n"
@@ -348,7 +383,7 @@ BODY
             descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
             A1 /* descA( p, n) */, ldap,
             A2 /* descA( m, n) */, ldam,
-            V  /* descA( m, k) */, ldam,
+            V  /* descA( m, k) */, ldam_V,
             T  /* descTT(m, k) */, ib,
             p_elem_A, ldwork );
     } else {
@@ -357,7 +392,7 @@ BODY
             descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
             A1 /* descA( p, n) */, ldap,
             A2 /* descA( m, n) */, ldam,
-            V  /* descA( m, k) */, ldam,
+            V  /* descA( m, k) */, ldam_V,
             T  /* descTT(m, k) */, ib,
             p_elem_A, ldwork );
     }
@@ -387,26 +422,28 @@ inq   = %{ return rbidiag & (n > 0) & (m >= n); %}
 
     : descA(m, n)
 
-    READ A <- (m == n) & (KT == descA->mt) & (m == KT-1) ? A  geqrf_zgeqrt(n, im)    [type_remote = UPPER_NON_UNIT]
-           <- (m == n) & (KT == descA->mt) & (m <  KT-1) ? A1 geqrf_zttqrt(n, prevn) [type_remote = UPPER_NON_UNIT]
-           <- (m == n) & (KT != descA->mt) & (m <= KT-1) ? A1 geqrf_zttqrt(n, prevn) [type_remote = UPPER_NON_UNIT]
-           <- (m >  n) & (n <  KT) & (typem != 0) ? A2 geqrf_zttqrt(n, m)            [type_remote = UPPER_NON_UNIT]
+    READ A <- (m == n) & (KT == descA->mt) & (m == KT-1) ? A  geqrf_zgeqrt(n, im)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n); %} ]
+           <- (m == n) & (KT == descA->mt) & (m <  KT-1) ? A1 geqrf_zttqrt(n, prevn)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n); %} ]
+           <- (m == n) & (KT != descA->mt) & (m <= KT-1) ? A1 geqrf_zttqrt(n, prevn)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n); %} ]
+           <- (m >  n) & (n <  KT) & (typem != 0) ? A2 geqrf_zttqrt(n, m)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n); %} ]
            <- NULL
-           -> (m == 0) & (n == 0) ? A gebrdR_zttqrt_out_A1(0)                        [type_remote = UPPER_NON_UNIT]
+           -> (m == 0) & (n == 0) ? A gebrdR_zttqrt_out_A1(0)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n); %} ]
 
-    RW   B <- (m >=  n) & (n <  KT) & (typem == 0) ? A2 geqrf_zttqrt(n, m)
-           <- (m >=  n) & (n <  KT) & (typem != 0) ? A  geqrf_zgeqrt_typechange(n, im)
-           <- (m <   n) & (m <  KT) ? A1 geqrf_zttmqr(m, prevm, n)
-           <- (n >= KT) & (m >= KT) ? A2 geqrf_zttmqr(KT-1, m, n)
+    RW   B <- (m >=  n) & (n <  KT) & (typem == 0) ? A2 geqrf_zttqrt(n, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+           <- (m >=  n) & (n <  KT) & (typem != 0) ? A  geqrf_zgeqrt_typechange(n, im)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+           <- (m <   n) & (m <  KT) ? A1 geqrf_zttmqr(m, prevm, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+           <- (n >= KT) & (m >= KT) ? A2 geqrf_zttmqr(KT-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
-           -> (n == 0) |  inq ? descA(m, n)
+           -> (n == 0) |  inq ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(B, A, m, n); %}
+                                                type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
            -> (n >  0) & !inq & (m == 0) & (typen != 0) ? A  gebrdL_zgelqt(1, in)
            -> (n >  0) & !inq & (m == 0) & (typen == 0) ? A2 gebrdL_zttlqt(1, n)
            -> (n >  0) & !inq & (m != 0) & (typen != 0) ? C  gebrdL_zunmlq(1, in, m)
            -> (n >  0) & !inq & (m != 0) & (typen == 0) ? A2 gebrdL_zttmlq(1, m, n)
 
     /* If we perform R-bidiagonalisation, everything below the diagonal must be set to 0 */
-    RW C   <- inq ? NEW : NULL
+    RW C   <- inq ? NEW  [ type = %{ return ADTT_REMOTE(A, m, n); %} ]
+           <- !(inq) ? NULL
            -> inq & (typen != 0) ? C  gebrdL_zunmlq(1, in, m)
            -> inq & (typen == 0) ? A2 gebrdL_zttmlq(1, m, n)
 
@@ -416,20 +453,23 @@ BODY
 {
     int tempmm = (m ==(descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempnn = (n ==(descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldam = BLKLDD( descA, m );
+    /* A and C may be NULL */
+    int ldam   = (NULL != A) ? LDA(ddescA, A) : 0;
+    int ldam_B = LDA(ddescA, B);
+    int ldam_C = (NULL != C) ? LDA(ddescA, C) : 0;
 
     if (A != NULL && A != B) {
         LAPACKE_zlacpy_work( LAPACK_COL_MAJOR, 'U', tempmm, tempnn,
-                             A, ldam, B, ldam );
+                             A, ldam, B, ldam_B );
     }
 
     if (inq) {
         LAPACKE_zlaset_work( LAPACK_COL_MAJOR, 'A', tempmm, tempnn,
-                             0., 0., C, ldam );
+                             0., 0., C, ldam_C );
         if (m == n) {
             assert(A != NULL);
             LAPACKE_zlacpy_work( LAPACK_COL_MAJOR, 'U', tempmm, tempnn,
-                                 A, ldam, C, ldam );
+                                 A, ldam, C, ldam_C );
         }
     }
 }
@@ -471,19 +511,20 @@ gebrdR_zgeqrt(k, i)
           -> collectT ? descTS(m, k)                                  [type = LITTLE_T type_data = LITTLE_T]
           -> (k < NT-1) ? T gebrdR_zunmqr(k, i, (k+1)..(NT-1))        [type_remote = LITTLE_T]
 
-  RW    A <- (k == 0) ? descA(m, k)
+  RW    A <- (k == 0) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                                        type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
           /**
            * Come necessarily from the top column of LQ, so it should always be
            * ttmlq, except for the last iteration
            */
-          <- (k >  0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m)
-          <- (k >  0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )
+          <- (k >  0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+          <- (k >  0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
 
           -> A gebrdR_zgeqrt_typechange(k, i)
 
-          -> (k == MT-1) ? A gebrdR_zttqrt_out_A1(k)                  [type_remote = UPPER_NON_UNIT]
-          -> (k <  MT-1) & (nextm != MT) ? A1 gebrdR_zttqrt(k, nextm) [type_remote = UPPER_NON_UNIT]
-          -> (k <  MT-1) & (nextm == MT) ? A2 gebrdR_zttqrt(k, m)     [type_remote = UPPER_NON_UNIT]
+          -> (k == MT-1) ? A gebrdR_zttqrt_out_A1(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k); %} ]
+          -> (k <  MT-1) & (nextm != MT) ? A1 gebrdR_zttqrt(k, nextm)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k); %} ]
+          -> (k <  MT-1) & (nextm == MT) ? A2 gebrdR_zttqrt(k, m)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k); %} ]
 
 ; (NT-k)
 
@@ -491,7 +532,7 @@ BODY
 {
     int tempmm = (m==(descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam   = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
 
     printlog("CORE_zgeqrt(%d, %d)\n"
              "\t(tempmm, tempkn, ib, descA(%d,%d)[%p], ldam, descTS(%d,%d)[%p], TS.mb, p_elem_A, p_elem_B)\n",
@@ -522,9 +563,10 @@ gebrdR_zgeqrt_typechange(k, i) [profile = off]
 
   : descA(m, k)
 
-  RW A <- A gebrdR_zgeqrt(k, i)
-       -> ( k <  (NT-1) ) ? A gebrdR_zunmqr(k, i, (k+1)..(NT-1)) [type_remote = LOWER_UNIT]
-       -> descA(m, k)                                            [type = LOWER_UNIT type_data = LOWER_UNIT]
+  RW A <- A gebrdR_zgeqrt(k, i)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+       -> ( k <  (NT-1) ) ? A gebrdR_zunmqr(k, i, (k+1)..(NT-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k); %} ]
+       -> ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k); %}
+                          type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER_U, m, k); %} ]
 
 ; (NT-k)
 
@@ -552,13 +594,15 @@ gebrdR_zunmqr(k, i, n)
   /* Locality */
   : descA(m, n)
 
-  READ  A <- A gebrdR_zgeqrt_typechange(k, i)                              [type_remote = LOWER_UNIT]
+  READ  A <- A gebrdR_zgeqrt_typechange(k, i)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_U, m, k); %} ]
   READ  T <- T gebrdR_zgeqrt(k, i)                                         [type_remote = LITTLE_T]
 
-  RW    C <- (k == 0) ? descA(m, n)
-          <- (k >  0) ? A2 gebrdL_zttmlq(k, m, n)
+  RW    C <- (k == 0) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                                        type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+          <- (k >  0) ? A2 gebrdL_zttmlq(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
-          -> (k == (MT-1)) ? descA(m, n)
+          -> (k == (MT-1)) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(C, A, m, n); %}
+                                             type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
           -> (k <  (MT-1)) & (nextm != MT) ? A1 gebrdR_zttmqr(k, nextm, n)
           -> (k <  (MT-1)) & (nextm == MT) ? A2 gebrdR_zttmqr(k, m,     n)
 
@@ -568,7 +612,8 @@ BODY
 {
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldam   = BLKLDD( descA, m );
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
 
     printlog("CORE_zunmqr(%d, %d, %d)\n"
              "\t(dplasmaLeft, dplasmaConjTrans, tempmm, tempnn, min(tempmm, tempnn), ib, \n"
@@ -582,7 +627,7 @@ BODY
         tempmm, tempnn, tempmm, ib,
         A /* descA( m, k) */, ldam,
         T /* descTS(m, k) */, ib,
-        C /* descA( m, n) */, ldam,
+        C /* descA( m, n) */, ldam_C,
         p_elem_A, descA->nb );
 
     parsec_private_memory_push( p_work, p_elem_A );
@@ -622,28 +667,32 @@ gebrdR_zttqrt(k, m)
 
   : descA(m, k)
 
-  RW   A2 <- (type == 0) && (k == 0) ? descA(m, k)                                                         /* TS case */
-          <- (type == 0) && (k != 0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m )                        /* TS case */
-          <- (type == 0) && (k != 0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )                     /* TS case */
+  RW   A2 <- (type == 0) && (k == 0) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                                                       type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ] /* TS case */
+          <- (type == 0) && (k != 0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ] /* TS case */
+          <- (type == 0) && (k != 0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ] /* TS case */
 
-          <- (type != 0) && (prevm == MT) ? A  gebrdR_zgeqrt(k, im )                   [type_remote = UPPER_NON_UNIT] /* TT case */
-          <- (type != 0) && (prevm != MT) ? A1 gebrdR_zttqrt(k, prevm )                [type_remote = UPPER_NON_UNIT] /* TT case */
+          <- (type != 0) && (prevm == MT) ? A  gebrdR_zgeqrt(k, im )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, m, k); %} ] /* TT case */
+          <- (type != 0) && (prevm != MT) ? A1 gebrdR_zttqrt(k, prevm )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, m, k); %} ] /* TT case */
 
-          -> (type == 0) ? descA(m, k)
-          -> (type != 0) ? descA(m, k)                                                 [type = UPPER_NON_UNIT type_data = UPPER_NON_UNIT]
+          -> (type == 0) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT(A2, A, m, k); %}
+                                           type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+          -> (type != 0) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k); %}
+                                           type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_UPPER_NU, m, k); %} ]
 
           -> (type == 0) && (k < NT-1) ? V gebrdR_zttmqr(k, m, (k+1)..(NT-1))
-          -> (type != 0) && (k < NT-1) ? V gebrdR_zttmqr(k, m, (k+1)..(NT-1))          [type_remote = UPPER_NON_UNIT]
+          -> (type != 0) && (k < NT-1) ? V gebrdR_zttmqr(k, m, (k+1)..(NT-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k); %} ]
 
   RW   T  <- collectT ? descTT(m, k)                                                   /*[type = LITTLE_T type_data = LITTLE_T]]*/
           <- !collectT ? NEW                                                           [type = LITTLE_T]
           -> collectT ? descTT(m, k)                                                   [type = LITTLE_T type_data = LITTLE_T]
           -> (k < NT-1)? T gebrdR_zttmqr(k, m, (k+1)..(NT-1))                          [type_remote = LITTLE_T]
 
-  RW   A1 <- (prevp == MT) ? A  gebrdR_zgeqrt(k, ip) : A1 gebrdR_zttqrt(k, prevp)      [type_remote = UPPER_NON_UNIT]
-          -> (nextp != MT) ? A1 gebrdR_zttqrt(k, nextp)                                [type_remote = UPPER_NON_UNIT]
-          -> (nextp == MT) & (p == k) ? A  gebrdR_zttqrt_out_A1(k)                     [type_remote = UPPER_NON_UNIT]
-          -> (nextp == MT) & (p != k) ? A2 gebrdR_zttqrt(k, p)                         [type_remote = UPPER_NON_UNIT]
+  RW   A1 <- (prevp == MT) ? A  gebrdR_zgeqrt(k, ip)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k); %} ]
+          <- !(prevp == MT) ? A1 gebrdR_zttqrt(k, prevp)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k); %} ]
+          -> (nextp != MT) ? A1 gebrdR_zttqrt(k, nextp)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k); %} ]
+          -> (nextp == MT) & (p == k) ? A  gebrdR_zttqrt_out_A1(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k); %} ]
+          -> (nextp == MT) & (p != k) ? A2 gebrdR_zttqrt(k, p)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k); %} ]
 
 ; (NT-k)
 
@@ -651,8 +700,8 @@ BODY
 {
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldap = BLKLDD( descA, p );
-    int ldam = BLKLDD( descA, m );
+    int ldap = LDA(ddescA, A1);
+    int ldam = LDA(ddescA, A2);
 
     printlog("CORE_zttqrt(%d, %d)\n"
              "\t(tempmm, tempkn, ib, descA(%d,%d)[%p], A.mb, descA(%d,%d)[%p], ldam, descTT(%d,%d)[%p], descTT->mb, p_elem_A, p_elem_B)\n",
@@ -713,20 +762,22 @@ gebrdR_zttmqr(k, m, n)
 
   : descA(m, n)
 
-  RW   A2 <- (typem == 0) && (k     == 0 ) ? descA(m, n)
-          <- (typem == 0) && (k     != 0 ) ? A2 gebrdL_zttmlq(k, m, n )
-          <- (typem != 0) && (prevm == MT) ? C  gebrdR_zunmqr(k, im, n)
-          <- (typem != 0) && (prevm != MT) ? A1 gebrdR_zttmqr(k, prevm, n )
+  RW   A2 <- (typem == 0) && (k     == 0 ) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
+                                                             type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+          <- (typem == 0) && (k     != 0 ) ? A2 gebrdL_zttmlq(k, m, n )  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (typem != 0) && (prevm == MT) ? C  gebrdR_zunmqr(k, im, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (typem != 0) && (prevm != MT) ? A1 gebrdR_zttmqr(k, prevm, n )  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
           -> (typen != 0) ? C  gebrdL_zunmlq( k+1, in, m )
           -> (typen == 0) ? A2 gebrdL_zttmlq( k+1, m,  n )
 
-  READ  V <- (typem == 0) ? A2 gebrdR_zttqrt(k, m)
-          <- (typem != 0) ? A2 gebrdR_zttqrt(k, m) [type_remote = UPPER_NON_UNIT]
+  READ  V <- (typem == 0) ? A2 gebrdR_zttqrt(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+          <- (typem != 0) ? A2 gebrdR_zttqrt(k, m)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, m, k); %} ]
 
   READ  T <- T gebrdR_zttqrt(k, m)                 [type_remote = LITTLE_T]
 
-  RW   A1 <- (prevp == MT) ? C  gebrdR_zunmqr( k, ip, n ) : A1 gebrdR_zttmqr(k, prevp, n )
+  RW   A1 <- (prevp == MT) ? C  gebrdR_zunmqr( k, ip, n )  [ type_remote = %{ return ADTT_REMOTE(A, qrtree->getm(qrtree, k, ip), n); %} ]
+          <- !(prevp == MT) ? A1 gebrdR_zttmqr(k, prevp, n )  [ type_remote = %{ return ADTT_REMOTE(A, qrtree->getm(qrtree, k, ip), n); %} ]
           -> (nextp != MT) ? A1 gebrdR_zttmqr( k, nextp, n)
           -> (nextp == MT) & (p != k) ? A2 gebrdR_zttmqr( k, p, n )
               /* Goes back to LQ next panel GELQF or TTLQT */
@@ -739,8 +790,9 @@ BODY
 {
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
-    int ldap = BLKLDD( descA, p );
-    int ldam = BLKLDD( descA, m );
+    int ldap = LDA(ddescA, A1);
+    int ldam = LDA(ddescA, A2);
+    int ldam_V = LDA(ddescA, V);
     int ldwork = ib;
 
     printlog("CORE_zttmqr(%d, %d, %d)\n"
@@ -756,7 +808,7 @@ BODY
             descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
             A1 /* descA( p, n) */, ldap,
             A2 /* descA( m, n) */, ldam,
-            V  /* descA( m, k) */, ldam,
+            V  /* descA( m, k) */, ldam_V,
             T  /* descTT(m, k) */, ib,
             p_elem_A, ldwork );
     } else {
@@ -765,7 +817,7 @@ BODY
             descA->mb, tempnn, tempmm, tempnn, descA->nb, ib,
             A1 /* descA( p, n) */, ldap,
             A2 /* descA( m, n) */, ldam,
-            V  /* descA( m, k) */, ldam,
+            V  /* descA( m, k) */, ldam_V,
             T  /* descTT(m, k) */, ib,
             p_elem_A, ldwork );
     }
@@ -801,14 +853,14 @@ gebrdL_zgelqt(k, i)
           -> collectT ? descTS(k-1, n)                                [type = LITTLE_T type_data = LITTLE_T]
           -> (k < MT) ? T gebrdL_zunmlq(k, i, k..(MT-1))              [type_remote = LITTLE_T]
 
-  RW    A <- (k == 1) ? B collectA(k-1, n)
-          <- (k >  1) & (prevk != MT) ? A1 gebrdR_zttmqr(k, prevk, n )
+  RW    A <- (k == 1) ? B collectA(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ]
+          <- (k >  1) & (prevk != MT) ? A1 gebrdR_zttmqr(k, prevk, n )  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ]
 
           -> A gebrdL_zgelqt_typechange(k, i)
 
-          -> (k == NT-1) ? A gebrdL_zttlqt_out_A1(k)                  [type_remote = LOWER_NON_UNIT]
-          -> (k <  NT-1) & (nextn != NT) ? A1 gebrdL_zttlqt(k, nextn) [type_remote = LOWER_NON_UNIT]
-          -> (k <  NT-1) & (nextn == NT) ? A2 gebrdL_zttlqt(k, n)     [type_remote = LOWER_NON_UNIT]
+          -> (k == NT-1) ? A gebrdL_zttlqt_out_A1(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n); %} ]
+          -> (k <  NT-1) & (nextn != NT) ? A1 gebrdL_zttlqt(k, nextn)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n); %} ]
+          -> (k <  NT-1) & (nextn == NT) ? A2 gebrdL_zttlqt(k, n)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n); %} ]
 
 ; (NT-k)
 
@@ -817,7 +869,7 @@ BODY
     int lk = k-1;
     int tempkm = (lk == (descA->mt-1)) ? (descA->m - lk * descA->mb) : descA->mb;
     int tempnn = (n  == (descA->nt-1)) ? (descA->n -  n * descA->nb) : descA->nb;
-    int ldak   = BLKLDD( descA, lk );
+    int ldak = LDA(ddescA, A);
     (void)lk;
 
     printlog("VP %d CORE_zgelqt(%d, %d)\n"
@@ -851,9 +903,10 @@ gebrdL_zgelqt_typechange(k, i) [profile = off]
 
   : descA(k-1, n)
 
-  RW A <- A gebrdL_zgelqt(k, i)
-       -> ( k < MT ) ? A gebrdL_zunmlq(k, i, k..(MT-1)) [type_remote = UPPER_UNIT]
-       -> descA(k-1, n)                                 [type = UPPER_UNIT type_data = UPPER_UNIT]
+  RW A <- A gebrdL_zgelqt(k, i)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ]
+       -> ( k < MT ) ? A gebrdL_zunmlq(k, i, k..(MT-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_U, k-1, n); %} ]
+       -> ddescA(k-1, n)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER_U, k-1, n); %}
+                            type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_UPPER_U, k-1, n); %} ]
 
 ; (NT-k)
 
@@ -884,12 +937,12 @@ gebrdL_zunmlq(k, i, m)
   /* Locality */
   : descA(m, n)
 
-  READ  A <- A gebrdL_zgelqt_typechange(k, i)                              [type_remote = UPPER_UNIT]
+  READ  A <- A gebrdL_zgelqt_typechange(k, i)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_U, k-1, n); %} ]
   READ  T <- T gebrdL_zgelqt(k, i)                                         [type_remote = LITTLE_T]
 
-  RW    C <- (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)
-          <- (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)
-          <- (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)
+  RW    C <- (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
           -> (k == (NT-1)) & (typem != 0 ) ? A  gebrdR_zgeqrt(k, im)
           -> (k == (NT-1)) & (typem == 0 ) ? A2 gebrdR_zttqrt(k, m)
@@ -903,8 +956,8 @@ BODY
     int lk = k-1;
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldak   = BLKLDD( descA, lk );
-    int ldam   = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, C);
     (void)lk;
 
     printlog("CORE_zunmlq(%d, %d, %d)\n"
@@ -959,27 +1012,30 @@ gebrdL_zttlqt(k, n)
 
   : descA(k-1, n)
 
-  RW   A2 <- (type == 0) && (k == 1) ? B collectA(k-1, n)                                                   /* TS case */
-          <- (type == 0) && (k != 1) && (prevk != MT) ? A1 gebrdR_zttmqr(k-1, prevk, n)                     /* TS case */
+  RW   A2 <- (type == 0) && (k == 1) ? B collectA(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ] /* TS case */
+          <- (type == 0) && (k != 1) && (prevk != MT) ? A1 gebrdR_zttmqr(k-1, prevk, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ] /* TS case */
 
-          <- (type != 0) && (prevn == NT) ? A  gebrdL_zgelqt(k, in )                [type_remote = LOWER_NON_UNIT] /* TT case */
-          <- (type != 0) && (prevn != NT) ? A1 gebrdL_zttlqt(k, prevn )             [type_remote = LOWER_NON_UNIT] /* TT case */
+          <- (type != 0) && (prevn == NT) ? A  gebrdL_zgelqt(k, in )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n); %} ] /* TT case */
+          <- (type != 0) && (prevn != NT) ? A1 gebrdL_zttlqt(k, prevn )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n); %} ] /* TT case */
 
-          -> (type == 0) ? descA(k-1, n)
-          -> (type != 0) ? descA(k-1, n)                                            [type = LOWER_NON_UNIT type_data = LOWER_NON_UNIT]
+          -> (type == 0) ? ddescA(k-1, n)  [ type = %{ return ADTT_MEM_OUT(A2, A, k-1, n); %}
+                                             type_data = %{ return ADTT_MEM_OUT_DATA(A, k-1, n); %} ]
+          -> (type != 0) ? ddescA(k-1, n)  [ type = %{ return ADTT_MEM_OUT_S(A2, A, A_LOWER_NU, k-1, n); %}
+                                             type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER_NU, k-1, n); %} ]
 
           -> (type == 0) && (k < MT) ? V gebrdL_zttmlq(k, k..(MT-1), n)
-          -> (type != 0) && (k < MT) ? V gebrdL_zttmlq(k, k..(MT-1), n)             [type_remote = LOWER_NON_UNIT]
+          -> (type != 0) && (k < MT) ? V gebrdL_zttmlq(k, k..(MT-1), n)  [ type_remote = %{ return ADTT_MEM_OUT_S(A2, A, A_LOWER_NU, k-1, n); %} ]
 
   RW   T  <- collectT ? descTT(k-1, n)                                              /*[type = LITTLE_T type_data = LITTLE_T]*/
           <- !collectT ? NEW                                                        [type = LITTLE_T]
           -> collectT ? descTT(k-1, n)                                              [type = LITTLE_T type_data = LITTLE_T]
           -> (k < MT) ? T gebrdL_zttmlq(k, k .. (MT-1), n)                          [type_remote = LITTLE_T]
 
-  RW   A1 <- (prevp == NT) ? A  gebrdL_zgelqt(k, ip) : A1 gebrdL_zttlqt(k, prevp)   [type_remote = LOWER_NON_UNIT]
-          -> (nextp != NT) ? A1 gebrdL_zttlqt(k, nextp)                             [type_remote = LOWER_NON_UNIT]
-          -> (nextp == NT) & (p == k) ? A  gebrdL_zttlqt_out_A1(k)                  [type_remote = LOWER_NON_UNIT]
-          -> (nextp == NT) & (p != k) ? A2 gebrdL_zttlqt(k, p)                      [type_remote = LOWER_NON_UNIT]
+  RW   A1 <- (prevp == NT) ? A  gebrdL_zgelqt(k, ip)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip)); %} ]
+          <- !(prevp == NT) ? A1 gebrdL_zttlqt(k, prevp)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip)); %} ]
+          -> (nextp != NT) ? A1 gebrdL_zttlqt(k, nextp)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip)); %} ]
+          -> (nextp == NT) & (p == k) ? A  gebrdL_zttlqt_out_A1(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip)); %} ]
+          -> (nextp == NT) & (p != k) ? A2 gebrdL_zttlqt(k, p)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip)); %} ]
 
 ; (NT-k)
 
@@ -988,7 +1044,8 @@ BODY
     int lk = k-1;
     int tempkm = (lk == (descA->mt-1)) ? (descA->m - lk * descA->mb) : descA->mb;
     int tempnn = (n  == (descA->nt-1)) ? (descA->n - n  * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, lk );
+    int ldak = LDA(ddescA, A2);
+    int ldak_A1 = LDA(ddescA, A1);
     (void)lk;
 
     printlog("CORE_zttlqt(%d, %d)\n"
@@ -1001,14 +1058,14 @@ BODY
     if ( type == DPLASMA_QR_KILLED_BY_TS ) {
         CORE_ztslqt(
             tempkm, tempnn, ib,
-            A1 /* descA( k, p) */, ldak,
+            A1 /* descA( k, p) */, ldak_A1,
             A2 /* descA( k, n) */, ldak,
             T  /* descTT(k, n) */, ib,
             p_elem_A, p_elem_B );
     } else {
         CORE_zttlqt(
             tempkm, tempnn, ib,
-            A1 /* descA( k, p) */, ldak,
+            A1 /* descA( k, p) */, ldak_A1,
             A2 /* descA( k, n) */, ldak,
             T  /* descTT(k, n) */, ib,
             p_elem_A, p_elem_B );
@@ -1051,21 +1108,22 @@ gebrdL_zttmlq(k, m, n)
 
   : descA(m, n)
 
-  RW   A2 <- (typen == 0) && (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)
-          <- (typen == 0) && (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)
-          <- (typen == 0) && (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)
-          <- (typen != 0) && (prevn == NT) ? C  gebrdL_zunmlq(k, in, m)
-          <- (typen != 0) && (prevn != NT) ? A1 gebrdL_zttmlq(k, m, prevn)
+  RW   A2 <- (typen == 0) && (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (typen == 0) && (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (typen == 0) && (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (typen != 0) && (prevn == NT) ? C  gebrdL_zunmlq(k, in, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+          <- (typen != 0) && (prevn != NT) ? A1 gebrdL_zttmlq(k, m, prevn)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
 
           -> (typem != 0) ? C  gebrdR_zunmqr(k, im, n)
           -> (typem == 0) ? A2 gebrdR_zttmqr(k, m, n)
 
-  READ  V <- (typen == 0) ? A2 gebrdL_zttlqt(k, n)
-          <- (typen != 0) ? A2 gebrdL_zttlqt(k, n) [type_remote = LOWER_NON_UNIT]
+  READ  V <- (typen == 0) ? A2 gebrdL_zttlqt(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k-1, n); %} ]
+          <- (typen != 0) ? A2 gebrdL_zttlqt(k, n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n); %} ]
 
   READ  T <- T gebrdL_zttlqt(k, n)                 [type_remote = LITTLE_T]
 
-  RW   A1 <- (prevp == NT) ? C  gebrdL_zunmlq(k, ip, m) : A1 gebrdL_zttmlq(k, m, prevp)
+  RW   A1 <- (prevp == NT) ? C  gebrdL_zunmlq(k, ip, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, lqtree->getm(lqtree, k, ip)); %} ]
+          <- !(prevp == NT) ? A1 gebrdL_zttmlq(k, m, prevp)  [ type_remote = %{ return ADTT_REMOTE(A, m, lqtree->getm(lqtree, k, ip)); %} ]
           -> (nextp != NT) ? A1 gebrdL_zttmlq(k, m, nextp)
           -> (nextp == NT) & (p != k) ? A2 gebrdL_zttmlq(k, m, p)
           -> (nextp == NT) & (p == k) & (typem != 0) ? A  gebrdR_zgeqrt(k, im)
@@ -1078,8 +1136,9 @@ BODY
     int lk = k-1;
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, lk );
-    int ldam = BLKLDD( descA, m );
+    int ldak = LDA(ddescA, V);
+    int ldam = LDA(ddescA, A2);
+    int ldam_A1 = LDA(ddescA, A1);
     int ldwork = descA->nb;
     (void)lk;
 
@@ -1094,7 +1153,7 @@ BODY
         CORE_ztsmlq(
             dplasmaRight, dplasmaConjTrans,
             tempmm, descA->nb, tempmm, tempnn, descA->mb, ib,
-            A1 /* descA( m, p) */, ldam,
+            A1 /* descA( m, p) */, ldam_A1,
             A2 /* descA( m, n) */, ldam,
             V  /* descA( k, n) */, ldak,
             T  /* descTT(k, n) */, ib,
@@ -1103,7 +1162,7 @@ BODY
         CORE_zttmlq(
             dplasmaRight, dplasmaConjTrans,
             tempmm, descA->nb, tempmm, tempnn, descA->mb, ib,
-            A1 /* descA( m, p) */, ldam,
+            A1 /* descA( m, p) */, ldam_A1,
             A2 /* descA( m, n) */, ldam,
             V  /* descA( k, n) */, ldak,
             T  /* descTT(k, n) */, ib,
@@ -1128,14 +1187,16 @@ gebrdR_zttqrt_out_A1(k) [profile = off]
 
   : descBand(0, k)
 
-  READ A <- (k == 0) ? A collectA( k, k )                                        [type_remote = UPPER_NON_UNIT]
-         <- (k != 0) & ((k == NT-1) & (MT == NT)) ? A  gebrdR_zgeqrt( k, ik )    [type_remote = UPPER_NON_UNIT]
-         <- (k != 0) & ((k != NT-1) | (MT != NT)) ? A1 gebrdR_zttqrt( k, prevk ) [type_remote = UPPER_NON_UNIT]
+  READ A <- (k == 0) ? A collectA( k, k )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k); %} ]
+         <- (k != 0) & ((k == NT-1) & (MT == NT)) ? A  gebrdR_zgeqrt( k, ik )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k); %} ]
+         <- (k != 0) & ((k != NT-1) | (MT != NT)) ? A1 gebrdR_zttqrt( k, prevk )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k); %} ]
          //         -> descA(k, k)                                             [type = UPPER_NON_UNIT type_data = UPPER_NON_UNIT]
 
-  RW   B <- (k >  0) ? B gebrdL_zttlqt_out_A1(k)                    [type_remote = BAND]
-         <- (k <= 0) ? descBand(0, k)                               /*[type = BAND type_data = BAND]*/
-         -> descBand(0, k)                                          [type = BAND type_data = BAND]
+  RW   B <- (k >  0) ? B gebrdL_zttlqt_out_A1(k)  [ type_remote = %{ return ADTT_REMOTE(Band, 0, k); %} ]
+         <- (k <= 0) ? ddescBand(0, k)  [ type = %{ return ADTT_MEM_IN(Band, 0, k); %}
+                                          type_data = %{ return ADTT_MEM_IN_DATA(Band, 0, k); %} ]
+         -> ddescBand(0, k)  [ type = %{ return ADTT_MEM_OUT(B, Band, 0, k); %}
+                               type_data = %{ return ADTT_MEM_OUT_DATA(Band, 0, k); %} ]
 
 ;(0)
 
@@ -1143,8 +1204,8 @@ BODY
 {
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldbd = BLKLDD( descBand, 0 );
+    int ldak = LDA(ddescA, A);
+    int ldbd = LDA(ddescBand, B);
 
     assert(descA->mb == descBand->mb-1);
     if (k == 0) {
@@ -1163,12 +1224,13 @@ gebrdL_zttlqt_out_A1(k) [profile = off]
 
   : descBand(0, k)
 
-  READ A <- (k == NT-1) ? A  gebrdL_zgelqt( k, ik )    [type_remote = LOWER_NON_UNIT]
-         <- (k != NT-1) ? A1 gebrdL_zttlqt( k, prevk ) [type_remote = LOWER_NON_UNIT]
+  READ A <- (k == NT-1) ? A  gebrdL_zgelqt( k, ik )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ik)); %} ]
+         <- (k != NT-1) ? A1 gebrdL_zttlqt( k, prevk )  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ik)); %} ]
          //         -> descA(k, k)                                             [type = LOWER_NON_UNIT type_data = LOWER_NON_UNIT][
 
-  RW   B <- descBand(0, k)                             /*[type = BAND type_data = BAND]*/
-         -> B gebrdR_zttqrt_out_A1(k)                  [type_remote = BAND]
+  RW   B <- ddescBand(0, k)  [ type = %{ return ADTT_MEM_IN(Band, 0, k); %}
+                               type_data = %{ return ADTT_MEM_IN_DATA(Band, 0, k); %} ]
+         -> B gebrdR_zttqrt_out_A1(k)
 
 ;(0)
 
@@ -1176,8 +1238,8 @@ BODY
 {
     int tempkm = (k-1 == (descA->mt-1)) ? (descA->m - (k-1) * descA->mb) : descA->mb;
     int tempkn = (k   == (descA->nt-1)) ? (descA->n -  k    * descA->nb) : descA->nb;
-    int ldak = BLKLDD( descA, k-1 );
-    int ldbd = BLKLDD( descBand, 0 );
+    int ldak = LDA(ddescA, A);
+    int ldbd = LDA(ddescBand, B);
 
     assert(descA->mb == descBand->mb-1);
     LAPACKE_zlaset_work( LAPACK_COL_MAJOR, 'A', descBand->mb, tempkn,

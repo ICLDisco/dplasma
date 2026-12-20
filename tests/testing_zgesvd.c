@@ -68,7 +68,7 @@ int main(int argc, char ** argv)
                                rank, MB, NB, LDA, N, 0, 0,
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
     PASTE_CODE_ALLOCATE_MATRIX(dcBand, 1,
-        parsec_matrix_block_cyclic, (&dcBand, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+        parsec_matrix_block_cyclic_lap, (&dcBand, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                rank, MB+1, NB, MB+1, minMN, 0, 0,
                                MB+1, minMN, 1, 1, 1, 1, IP, JQ));
 
@@ -295,7 +295,7 @@ static void warmup_zgesvd(int rank, int random_seed, parsec_context_t *parsec)
     dcA.super.super.rank_of = always_local_rank_of;
     dcA.super.super.rank_of_key = always_local_rank_of_key;
     PASTE_CODE_ALLOCATE_MATRIX(dcBand, 1,
-        parsec_matrix_block_cyclic, (&dcBand, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+        parsec_matrix_block_cyclic_lap, (&dcBand, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                rank, MB+1, NB, MB+1, M, 0, 0,
                                MB+1, M, 1, 1, 1, 1, 0, 0));
     dcBand.super.super.rank_of = always_local_rank_of;
@@ -371,4 +371,8 @@ static void warmup_zgesvd(int rank, int random_seed, parsec_context_t *parsec)
     free(s1);
     dplasma_zgebrd_ge2gb_Destruct( zgesvd );
 
+    parsec_data_free(dcA.mat); dcA.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    parsec_data_free(dcBand.mat); dcBand.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcBand );
 }

@@ -450,4 +450,8 @@ static void warmup_zgelqf(int rank, int random_seed, parsec_context_t *parsec)
 
     dplasma_zgelqf_Destruct(zgelqf);
 
+    parsec_data_free(dcA.mat); dcA.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    parsec_data_free(dcT.mat); dcT.mat = NULL;
+    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT );
 }

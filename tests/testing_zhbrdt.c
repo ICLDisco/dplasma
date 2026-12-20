@@ -108,7 +108,15 @@ int main(int argc, char *argv[])
                     MPI_Send(datain, 1, bidiagband_dtt, 0, t, MPI_COMM_WORLD);
                 }
             }
+            MPI_Type_free(&bidiagband_dtt);
         }
+
+        parsec_data_free(dcLA.mat);
+        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcLA);
+        parsec_data_free(dcLAcpy.mat);
+        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcLAcpy);
+        parsec_data_free(dcAcpy.mat);
+        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcAcpy);
 #endif  /* defined(PARSEC_HAVE_MPI) */
     }
     dplasma_zhbrdt_Destruct( PARSEC_zhbrdt );

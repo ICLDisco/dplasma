@@ -10,11 +10,16 @@
 
 #include "dplasma.h"
 #include "dplasma/types.h"
+#include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
 #include "zlange_frb_cyclic.h"
 #include "zlange_one_cyclic.h"
+
+/* Number of shapes registered in dplasma_zlantr_New(); must match the *_SHAPE
+ * defines of the JDF */
+#define MAX_SHAPES 1
 
 /**
  *******************************************************************************
@@ -152,11 +157,13 @@ dplasma_zlantr_New( dplasma_enum_t norm, dplasma_enum_t uplo, dplasma_enum_t dia
     Tdist->super.super.data_of = NULL;
     Tdist->super.super.data_of_key = NULL;
 
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+
     /* Create the DAG */
     switch( norm ) {
     case dplasmaOneNorm:
         parsec_zlantr = (parsec_taskpool_t*)parsec_zlange_one_cyclic_new(
-            P, Q, norm, uplo, diag, A, (parsec_data_collection_t*)Tdist, result);
+            P, Q, norm, uplo, diag, ddc_A, (parsec_data_collection_t*)Tdist, result);
         break;
 
     case dplasmaMaxNorm:
@@ -164,14 +171,14 @@ dplasma_zlantr_New( dplasma_enum_t norm, dplasma_enum_t uplo, dplasma_enum_t dia
     case dplasmaFrobeniusNorm:
     default:
         parsec_zlantr = (parsec_taskpool_t*)parsec_zlange_frb_cyclic_new(
-            P, Q, norm, uplo, diag, A, (parsec_data_collection_t*)Tdist, result);
+            P, Q, norm, uplo, diag, ddc_A, (parsec_data_collection_t*)Tdist, result);
     }
 
     /* Set the datatypes */
-    dplasma_add2arena_tile( &((parsec_zlange_frb_cyclic_taskpool_t*)parsec_zlantr)->arenas_datatypes[PARSEC_zlange_frb_cyclic_DEFAULT_ADT_IDX],
-                            A->mb*A->nb*sizeof(dplasma_complex64_t),
-                            PARSEC_ARENA_ALIGNMENT_SSE,
-                            parsec_datatype_double_complex_t, A->mb );
+    int shape = 0;
+    dplasma_setup_adtt_all_loc( ddc_A, parsec_datatype_double_complex_t,
+                                PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/, &shape);
+    assert(shape == MAX_SHAPES);
     dplasma_add2arena_rectangle( &((parsec_zlange_frb_cyclic_taskpool_t*)parsec_zlantr)->arenas_datatypes[PARSEC_zlange_frb_cyclic_COL_ADT_IDX],
                                  mb * nb * sizeof(double), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_t, mb, nb, -1 );
@@ -207,15 +214,18 @@ void
 dplasma_zlantr_Destruct( parsec_taskpool_t *tp )
 {
     parsec_zlange_frb_cyclic_taskpool_t *parsec_zlantr = (parsec_zlange_frb_cyclic_taskpool_t *)tp;
+    dplasma_data_collection_t *ddc_A = parsec_zlantr->_g_ddescA;
 
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)(parsec_zlantr->_g_Tdist) );
     free( parsec_zlantr->_g_Tdist );
 
-    dplasma_matrix_del2arena( &parsec_zlantr->arenas_datatypes[PARSEC_zlange_frb_cyclic_DEFAULT_ADT_IDX] );
+    dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
     dplasma_matrix_del2arena( &parsec_zlantr->arenas_datatypes[PARSEC_zlange_frb_cyclic_COL_ADT_IDX] );
     dplasma_matrix_del2arena( &parsec_zlantr->arenas_datatypes[PARSEC_zlange_frb_cyclic_ELT_ADT_IDX] );
 
     parsec_taskpool_free(tp);
+
+    dplasma_unwrap_data_collection(ddc_A);
 }
 
 /**

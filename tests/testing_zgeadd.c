@@ -64,7 +64,7 @@ int main(int argc, char ** argv)
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
 
 
-    PASTE_CODE_ALLOCATE_MATRIX(dcC0, check,
+    PASTE_CODE_ALLOCATE_MATRIX(dcC0, 1,
         parsec_matrix_block_cyclic, (&dcC0, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, MB, NB, LDC, N, 0, 0,
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
@@ -248,15 +248,15 @@ static int check_tr_solution( parsec_context_t *parsec, int loud,
     Cdplasmanorm = dplasma_zlantr( parsec, dplasmaFrobeniusNorm, uplo, dplasmaNonUnit, dcC2 );
 
     PASTE_CODE_ALLOCATE_MATRIX(localA, 1,
-                               parsec_matrix_block_cyclic, (&localA, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                               parsec_matrix_block_cyclic_lap, (&localA, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                       rank, MB, NB, LDA, An, 0, 0,
                                                       Am, An, 1, 1, 1, 1, 0, 0));
     PASTE_CODE_ALLOCATE_MATRIX(localC, 1,
-                               parsec_matrix_block_cyclic, (&localC, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                               parsec_matrix_block_cyclic_lap, (&localC, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                       rank, MB, NB, LDC, N, 0, 0,
                                                       M, N, 1, 1, 1, 1, 0, 0));
     PASTE_CODE_ALLOCATE_MATRIX(localC2, 1,
-                               parsec_matrix_block_cyclic, (&localC2, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                               parsec_matrix_block_cyclic_lap, (&localC2, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                       rank, MB, NB, LDC, N, 0, 0,
                                                       M, N, 1, 1, 1, 1, 0, 0));
 
@@ -334,15 +334,15 @@ static int check_ge_solution( parsec_context_t *parsec, int loud,
     Cdplasmanorm = dplasma_zlange( parsec, dplasmaFrobeniusNorm, dcC2 );
 
     PASTE_CODE_ALLOCATE_MATRIX(localA, 1,
-                               parsec_matrix_block_cyclic, (&localA, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                               parsec_matrix_block_cyclic_lap, (&localA, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                       rank, MB, NB, LDA, An, 0, 0,
                                                       Am, An, 1, 1, 1, 1, 0, 0));
     PASTE_CODE_ALLOCATE_MATRIX(localC, 1,
-                               parsec_matrix_block_cyclic, (&localC, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                               parsec_matrix_block_cyclic_lap, (&localC, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                       rank, MB, NB, LDC, N, 0, 0,
                                                       M, N, 1, 1, 1, 1, 0, 0));
     PASTE_CODE_ALLOCATE_MATRIX(localC2, 1,
-                               parsec_matrix_block_cyclic, (&localC2, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
+                               parsec_matrix_block_cyclic_lap, (&localC2, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_LAPACK,
                                                       rank, MB, NB, LDC, N, 0, 0,
                                                       M, N, 1, 1, 1, 1, 0, 0));
 

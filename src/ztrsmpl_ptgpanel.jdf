@@ -10,6 +10,7 @@ extern "C" %{
  *
  */
 #include <math.h>
+#include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
@@ -72,13 +73,37 @@ static inline int get_priority(int k, int n) {
     return - (k * (k+1) + 1 + n - ( ((n-k)%2) * k ));
 }
 
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+#define IPIV_SHAPE 1
+#define B_SHAPE 2
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* Note: with this approach to support LAPACK format and minimize
+ * the number of tile conversions performed, it is critical to
+ * determined the correct location on the matrix where the tile was
+ * originated from.
+ * Note that the coordinates given to ADTT_REMOTE do not correspond to the
+ * binding of the task to the matrix (although sometimes they match). They
+ * are the coordinates of the tile the data originates from (maybe it was
+ * read by another task).
+ */
+
 %}
 
 /* Globals
  */
-descA        [type = "const parsec_tiled_matrix_t*" ]
-descIPIV     [type = "const parsec_tiled_matrix_t*" ]
-descB        [type = "const parsec_tiled_matrix_t*" ]
+ddescA [type = "dplasma_data_collection_t*"]
+descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+ddescIPIV [type = "dplasma_data_collection_t*"]
+descIPIV  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescIPIV)->dc_original"]
+ddescB [type = "dplasma_data_collection_t*"]
+descB  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescB)->dc_original"]
 P            [type = "int"]
 
 minmnt       [type = "int" hidden=on default="( dplasma_imin( descA->mt, descA->nt ) - 1 )" ]
@@ -97,7 +122,8 @@ r = inline_c %{ return (k+m) % P; %}
 :descIPIV( r, k )
 
 // Parameters
-READ  IP   <- descIPIV( r, k )
+READ  IP   <- ddescIPIV( r, k )  [ type = %{ return ADTT_MEM_IN(IPIV, r, k); %}
+                                   type_data = %{ return ADTT_MEM_IN_DATA(IPIV, r, k); %} ]
 
 WRITE PERM -> PERM B_SWAP_COLLECT(k, (k+m) .. (descB->mt-1) .. P, 0 .. (descB->nt-1) )  [type = PERMUT type_remote = PERMUT]
 
@@ -129,7 +155,8 @@ m = k .. descA->mt-1
 :descA(m, k)
 
 // Parameters
-READ  A  <- descA(m, k)
+READ  A  <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
+                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
          -> (k == m) ? T B_TRSM_U(k, 0..descB->nt-1)
          -> (k != m) ? A B_GEMM(k, m, 0..descB->nt-1)
 
@@ -155,7 +182,9 @@ n = 0 .. descB->nt-1
 :descB(k, n)
 
 // Parameters
-READ      A <-  (k == 0) ? descB(k, n) : C B_GEMM(k-1, k, n)
+READ      A <-  (k == 0) ? ddescB(k, n)  [ type = %{ return ADTT_MEM_IN(B, k, n); %}
+                                           type_data = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
+            <-  !(k == 0) ? C B_GEMM(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
             ->  C B_TRSM_U(k, n)
 
 WRITE BCOPY ->  U B_SWAP_RECV(k, k+1 .. descA->mt-1, n)
@@ -167,7 +196,7 @@ BODY
 {
     int tempkm = (k == (descB->mt-1)) ? descB->m - k * descB->mb : descB->mb;
     int tempnn = (n == (descB->nt-1)) ? descB->n - n * descB->nb : descB->nb;
-    int ldbk = BLKLDD( descB, k );
+    int ldbk = LDA(ddescB, A);
 
     printlog("B_SWAP_COPY(k=%d,n=%d)\n", k, n);
 
@@ -202,7 +231,7 @@ READ      U <- BCOPY B_SWAP_COPY(k, n)
 
 READ   PERM <- PERM B_SWAP_COLLECT(k, m, n)                  [type_remote = PERMUT]
 
-RW        T <- T    B_SWAP_COLLECT(k, m, n)
+RW        T <- T    B_SWAP_COLLECT(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
             -> (m > k) ? C B_GEMM(k, m, n)
 
 ;inline_c %{ return get_priority(k, minmnt+n); %}
@@ -213,7 +242,7 @@ BODY
     int tempkn = (k == (descA->nt-1)) ? descA->n - k * descA->nb : descA->nb;
     int tempnn = (n == (descB->nt-1)) ? descB->n - n * descB->nb : descB->nb;
     int minmn = dplasma_imin( tempkm, tempkn );
-    int ldbm = BLKLDD( descB, m );
+    int ldbm = LDA(ddescB, T);
     int *invperm = (int*)PERM + descB->nb;
     int owner_index;
     int index;
@@ -254,15 +283,17 @@ lastM = inline_c %{ return descB->mt - ( descB->mt - 1 - k - i)%P - 1; %}
 :descB(m, n)
 
 // Parameters
-RW    BUF   <-  ((m-k) <  P ) ? descB(m, n)                            /* Unused */
+RW    BUF   <-  ((m-k) <  P ) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
+                                                type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ] /* Unused */
             <-  ((m-k) >= P ) ? BUFIN B_SWAP_COLLECT(k, k+i, n)
 
             ->  ((m-k) >= P) && ((descB->mt-m-1) <  P) && (i%2 == 0) ? Rtop    B_SWAP_SND(k, 1, i/2, n )
             ->  ((m-k) >= P) && ((descB->mt-m-1) <  P) && (i%2 == 1) ? Rbottom B_SWAP_SND(k, 1, i/2, n )
 
 READ  T     <-  (k == m) ? BCOPY B_SWAP_COPY(k, n)
-            <-  (k != m) && (k == 0) ? descB(m, n)
-            <-  (k != m) && (k != 0) ? C B_GEMM(k-1, m, n)
+            <-  (k != m) && (k == 0) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
+                                                       type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+            <-  (k != m) && (k != 0) ? C B_GEMM(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
             ->  (m > k) ? T B_SWAP_RECV(k,m,n)
 
 READ  PERM  <-  PERM PERM_in_TR(k, i )                                                    [type_remote = PERMUT]
@@ -273,8 +304,8 @@ WRITE BUFIN ->  ((m-k) < P) && ((descA->mt-m-1) >= P) ? BUF B_SWAP_COLLECT(k, m+
             ->  ((m-k) < P) && ((descA->mt-m-1) <  P) && (i%2 == 0) ? Rtop    B_SWAP_SND(k, 1, i/2, n )
             ->  ((m-k) < P) && ((descA->mt-m-1) <  P) && (i%2 == 1) ? Rbottom B_SWAP_SND(k, 1, i/2, n )
 
-CTL   ctl   ->   ((descB->mt-m-1) >=  P)? ctl B_SWAP_COLLECT(k, lastM, n)
-            <-  (((descB->mt-m-1) <  P) && ((descB->mt-k+i-1) >=  P))? ctl B_SWAP_COLLECT(k, k+i .. m-P .. P, n)
+CTL   ctl   ->   ((descB->mt-m-1) >=  P) ? ctl B_SWAP_COLLECT(k, lastM, n)
+            <-  (((descB->mt-m-1) <  P) && ((descB->mt-k+i-1) >=  P)) ? ctl B_SWAP_COLLECT(k, k+i .. m-P .. P, n)
 
 ;inline_c %{ return get_priority(k, minmnt+n); %}
 
@@ -286,7 +317,8 @@ BODY
     int tempkn = (k == (descA->nt-1)) ? descA->n - k * descA->nb : descA->nb;
     int tempnn = (n == (descB->nt-1)) ? descB->n - n * descB->nb : descB->nb;
     int minmn = dplasma_imin( tempkm, tempkn );
-    int ldbm = BLKLDD( descB, m );
+    /* The tile read at the diagonal is the packed copy, with a leading dimension of mb */
+    int ldbm = (k == m) ? descB->mb : LDA(ddescB, T);
     int *perm = (int*)PERM;
     int owner_index;
     int index;
@@ -351,8 +383,10 @@ RW       Rtop    <- (l == 1) && ((mT-k) <  P) ? BUFIN  B_SWAP_COLLECT( k, mT, n 
 
 READ     Rbottom <- (l == 1) && (iB <  height) && ((mB-k) <  P) ? BUFIN B_SWAP_COLLECT( k, mB, n )
                  <- (l == 1) && (iB <  height) && ((mB-k) >= P) ? BUF   B_SWAP_COLLECT( k, mB, n )
-                 <- (l == 1) && (iB >= height) ? descB(mT, n) /* Unused */
-                 <- (l != 1) && (iB >= height) ? descB(mT, n) /* Unused */
+                 <- (l == 1) && (iB >= height) ? ddescB(mT, n)  [ type = %{ return ADTT_MEM_IN(B, mT, n); %}
+                                                                  type_data = %{ return ADTT_MEM_IN_DATA(B, mT, n); %} ] /* Unused */
+                 <- (l != 1) && (iB >= height) ? ddescB(mT, n)  [ type = %{ return ADTT_MEM_IN(B, mT, n); %}
+                                                                  type_data = %{ return ADTT_MEM_IN_DATA(B, mT, n); %} ] /* Unused */
                  <- (l != 1) && (iB <  height) ? Rtop B_SWAP_SND( k, l-1, 2*i+1, n )
 
 READ     PERM    <- (l == 1) ? PERM B_SWAP_COLLECT( k, mT, n )                            [type_remote = PERMUT]
@@ -412,10 +446,11 @@ depth = inline_c %{ int height = dplasma_imax(dplasma_imin( descB->mt-k, P ),2);
 : descB(k, n)
 
 // Parameters
-READ    T <- A A_in_TR(k, k)
-RW      C <- A B_SWAP_COPY(k, n)
+READ    T <- A A_in_TR(k, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+RW      C <- A B_SWAP_COPY(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
           -> B B_GEMM(k, k+1..descA->mt-1, n)
-          -> descB(k, n)
+          -> ddescB(k, n)  [ type = %{ return ADTT_MEM_OUT(C, B, k, n); %}
+                             type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
 
 READ    B <- Rtop B_SWAP_SND(k, depth, 0, n)
 
@@ -425,8 +460,8 @@ BODY
 {
     int tempkm = (k == (descB->mt-1)) ? descB->m - k * descB->mb : descB->mb;
     int tempnn = (n == (descB->nt-1)) ? descB->n - n * descB->nb : descB->nb;
-    int ldak = BLKLDD( descA, k );
-    int ldbk = BLKLDD( descB, k );
+    int ldak = LDA(ddescA, T);
+    int ldbk = LDA(ddescB, C);
 
     printlog("B_TRSM_U(k=%d, n=%d)\n"
              "\t(M=%d, N=%d, LDA=%d, LDC=%d)\n", k, n, tempkm, tempnn, ldak, ldbk );
@@ -460,11 +495,11 @@ n = 0   .. descB->nt-1
 : descB(m, n)
 
 // Parameters
-READ  A <- A A_in_TR(k, m)
-READ  B <- C B_TRSM_U(k, n)
-RW    C <- T B_SWAP_RECV(k, m, n)
-        -> (m == k+1) ? A B_SWAP_COPY(k+1,n)       /* Swap */
-        -> (m >  k+1) ? T B_SWAP_COLLECT(k+1,m,n)  /* Everything else */
+READ  A <- A A_in_TR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+READ  B <- C B_TRSM_U(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+RW    C <- T B_SWAP_RECV(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+        -> (m == k+1) ? A B_SWAP_COPY(k+1,n) /* Swap */
+        -> (m >  k+1) ? T B_SWAP_COLLECT(k+1,m,n) /* Everything else */
 
 ;inline_c %{ return get_priority(k, minmnt+n); %}
 
@@ -473,9 +508,9 @@ BODY
     int tempkn = (k == (descA->nt-1)) ? descA->n - k * descA->nb : descA->nb;
     int tempmm = (m == (descB->mt-1)) ? descB->m - m * descB->mb : descB->mb;
     int tempnn = (n == (descB->nt-1)) ? descB->n - n * descB->nb : descB->nb;
-    int ldam = BLKLDD( descA, m );
-    int ldbk = BLKLDD( descB, k );
-    int ldbm = BLKLDD( descB, m );
+    int ldam = LDA(ddescA, A);
+    int ldbk = LDA(ddescB, B);
+    int ldbm = LDA(ddescB, C);
 
     printlog("B_GEMM(k=%d, m=%d, n=%d)"
              "\tCORE_gemm(M=%d,N=%d,K=%d,A(%d,%d),lda=%d,B(%d,%d),ldb=%d,C(%d,%d),ldc=%d)\n",
