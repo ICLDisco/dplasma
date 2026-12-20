@@ -61,8 +61,7 @@ read_A(n, k) [profile = off]
   /* Locality */
   : descA((descB->nt-1)-n, k)
 
-  READ  A    <- ddescA((descB->nt-1)-n, k)                               [ type        = %{ return ADTT_MEM_IN(A, (descB->nt-1)-n, k); %}
-                                                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, (descB->nt-1)-n, k); %} ]
+  READ  A    <- ddescA((descB->nt-1)-n, k)                               [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, (descB->nt-1)-n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, (descB->nt-1)-n, k)); %} ]
              -> (k == (descB->nt-1-n)) ? A ztrmm(n, 0..(descB->mt-1))    /* dep OUT: rely on datacopy dtt for sending */
              -> (k != (descB->nt-1-n)) ? B zgemm(n, 0..(descB->mt-1), k) /* dep OUT: rely on datacopy dtt for sending */
 
@@ -85,8 +84,7 @@ read_B(m, k) [profile = off]
    * ddescB a second time: a tile with two entry points is not something the
    * runtime can relate, and the two views then race.
    * Column nt-1 feeds no zgemm, so that output is conditional. */
-  READ  B    <- ddescB(m,k)                         [ type        = %{ return ADTT_MEM_IN(B, m, k); %}
-                                                      type_data   = %{ return ADTT_MEM_IN_DATA(B, m, k); %} ]
+  READ  B    <- ddescB(m,k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, k)); %} ]
              -> (k <= (descB->nt-2)) ? A zgemm(0 .. (descB->nt-k-2), m, k) /* dep OUT: rely on datacopy dtt for sending */
              -> B ztrmm((descB->nt-1)-k, m)         /* dep OUT: rely on datacopy dtt for sending */
 
@@ -105,13 +103,12 @@ ztrmm(n, m) [ flops = inline_c %{ return FLOPS_ZTRMM(side, CLEAN_MB(descB, m), C
   : descB(m,(descB->nt-1)-n)
 
   CTL   ctl0 <- ctl0 zgemm(0..n-1, m, descB->nt-n-1)
-  READ  A    <- A read_A(n, descB->nt-1-n)                          [ type_remote = %{ return ADTT_REMOTE(A, (descB->nt-1)-n, (descB->nt-1)-n); %} ]
+  READ  A    <- A read_A(n, descB->nt-1-n)                          [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, (descB->nt-1)-n, (descB->nt-1)-n)); %} ]
   /* B enters the DAG only through read_B, exactly as A enters only
    * through read_A. */
-  RW    B    <- B read_B(m,(descB->nt-1)-n)                         [ type_remote = %{ return ADTT_REMOTE(B, m, (descB->nt-1)-n); %} ]
+  RW    B    <- B read_B(m,(descB->nt-1)-n)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, (descB->nt-1)-n)); %} ]
              -> (n <  (descB->nt-1)) ? C zgemm(n, m, 0)             /* dep OUT: rely on datacopy dtt for sending */
-             -> (n == (descB->nt-1)) ? ddescB( m, (descB->nt-1)-n ) [ type        = %{ return ADTT_MEM_OUT(B, B, m, (descB->nt-1)-n); %}
-                                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(B, m, (descB->nt-1)-n); %} ]
+             -> (n == (descB->nt-1)) ? ddescB( m, (descB->nt-1)-n ) [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, m, (descB->nt-1)-n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, (descB->nt-1)-n)->opaque_dtt); %} ]
 
 BODY
 {
@@ -140,12 +137,11 @@ zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEA
   : descB(m,(descB->nt-1)-n)
 
   CTL   ctl0 -> ctl0 ztrmm(descB->nt-k-1, m)
-  READ  A    <- B read_B(m, k)                                       [ type_remote = %{ return ADTT_REMOTE(B, m, k); %} ]
-  READ  B    <- A read_A(n, k)                                       [ type_remote = %{ return ADTT_REMOTE(A, (descB->nt-1)-n, k); %} ]
-  RW    C    <- (k >  0) ? C zgemm(n, m, k-1)                        [ type_remote = %{ return ADTT_REMOTE(B, m, (descB->nt-1)-n); %} ]
-             <- (k == 0) ? B ztrmm(n, m)                             [ type_remote = %{ return ADTT_REMOTE(B, m, (descB->nt-1)-n); %} ]
-             -> ((n+k) == (descB->nt-2)) ? ddescB(m,(descB->nt-1)-n) [ type        = %{ return ADTT_MEM_OUT(C, B, m, (descB->nt-1)-n); %}
-                                                                       type_data   = %{ return ADTT_MEM_OUT_DATA(B, m, (descB->nt-1)-n); %} ]
+  READ  A    <- B read_B(m, k)                                       [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, k)); %} ]
+  READ  B    <- A read_A(n, k)                                       [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, (descB->nt-1)-n, k)); %} ]
+  RW    C    <- (k >  0) ? C zgemm(n, m, k-1)                        [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, (descB->nt-1)-n)); %} ]
+             <- (k == 0) ? B ztrmm(n, m)                             [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, (descB->nt-1)-n)); %} ]
+             -> ((n+k) == (descB->nt-2)) ? ddescB(m,(descB->nt-1)-n) [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, B, m, (descB->nt-1)-n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, (descB->nt-1)-n)->opaque_dtt); %} ]
              -> ((n+k) <  (descB->nt-2)) ? C zgemm(n, m, k+1)         /* dep OUT: rely on datacopy dtt for sending */
 
 BODY [type=CUDA]

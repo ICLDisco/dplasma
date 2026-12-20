@@ -51,10 +51,9 @@ zgelqt_typechange(k)  [profile = off]
 
   : descA(k,k)
 
-RW A <- A zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-     -> (k < (descA->mt-1)) ? A zunmlq(k, (k+1)..(descA->mt-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER, k, k); %} ]
-     -> ddescA(k, k)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER, k, k); %}
-                        type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_UPPER, k, k); %} ]
+RW A <- A zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+     -> (k < (descA->mt-1)) ? A zunmlq(k, (k+1)..(descA->mt-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgelqf_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER, k, k)); %} ]
+     -> ddescA(k, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A, A, A_UPPER, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_UPPER, k, k)->opaque_dtt); %} ]
 
 BODY
 {
@@ -68,18 +67,14 @@ zgelqt(k)
 
   : descA(k,k)
 
-  RW    A <- (0 == k) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
-                                        type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-          <- !(0 == k) ? A2 ztsmlq(k-1, k, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-          -> (descA->nt==(k+1)) ? ddescA(k,k)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %}
-                                                 type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k); %} ]
-          -> (descA->nt>=(k+2)) ? A1 ztslqt(k, k+1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
+  RW    A <- (0 == k) ? ddescA(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
+          <- !(0 == k) ? A2 ztsmlq(k-1, k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+          -> (descA->nt==(k+1)) ? ddescA(k,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k)->opaque_dtt); %} ]
+          -> (descA->nt>=(k+2)) ? A1 ztslqt(k, k+1)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgelqf_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
           -> A zgelqt_typechange(k)
 
-  RW    T <- ddescT(k, k)  [ type = %{ return ADTT_MEM_IN(T, k, k); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(T, k, k); %} ]
-          -> ddescT(k, k)  [ type = %{ return ADTT_MEM_OUT(T, T, k, k); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(T, k, k); %} ]
+  RW    T <- ddescT(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, k, k)); %} ]
+          -> ddescT(k, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(T, T, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(T, k, k)->opaque_dtt); %} ]
           -> (descA->mt-1 > k) ? T zunmlq(k, (k+1)..(descA->mt-1))
 
   /* Priority */
@@ -119,13 +114,11 @@ zunmlq(k,m)
 
   : descA(m,k)
 
-  READ  A <- A zgelqt_typechange(k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER, k, k); %} ]
-  READ  T <- T zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(T, k, k); %} ]
-  RW    C <- (k == 0) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                                        type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
-          <- !(k == 0) ? A2 ztsmlq(k-1, k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-          -> (k == (descA->nt-1)) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT(C, A, m, k); %}
-                                                    type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+  READ  A <- A zgelqt_typechange(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER, k, k)); %} ]
+  READ  T <- T zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, k)); %} ]
+  RW    C <- (k == 0) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
+          <- !(k == 0) ? A2 ztsmlq(k-1, k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+          -> (k == (descA->nt-1)) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
           -> (k <  (descA->nt-1)) ? A1 ztsmlq(k, k+1, m)
 
 BODY
@@ -161,9 +154,8 @@ ztslqt_out_A0(k) [profile = off]
 
   : descA(k, k)
 
-  RW A1 <- A1 ztslqt(k, descA->nt-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-        -> ddescA(k, k)  [ type = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k); %}
-                           type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k); %} ]
+  RW A1 <- A1 ztslqt(k, descA->nt-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+        -> ddescA(k, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k)->opaque_dtt); %} ]
 BODY
 {
     /* nothing */
@@ -177,22 +169,18 @@ ztslqt(k,n)
 
   : descA(k, n)
 
-  RW   A1 <- ( n == (k+1)       ) ? A zgelqt(n-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-          <- !( n == (k+1)       ) ? A1 ztslqt(k, n-1)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-          -> ( n == (descA->nt-1)) ? A1 ztslqt_out_A0(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k); %} ]
-          -> !( n == (descA->nt-1)) ? A1 ztslqt(k, n+1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k); %} ]
+  RW   A1 <- ( n == (k+1)       ) ? A zgelqt(n-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+          <- !( n == (k+1)       ) ? A1 ztslqt(k, n-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+          -> ( n == (descA->nt-1)) ? A1 ztslqt_out_A0(k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgelqf_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k)); %} ]
+          -> !( n == (descA->nt-1)) ? A1 ztslqt(k, n+1)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgelqf_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_LOWER, k, k)); %} ]
 
-  RW   A2 <- (k == 0) ? ddescA(k, n)  [ type = %{ return ADTT_MEM_IN(A, k, n); %}
-                                        type_data = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-          <- !(k == 0) ? A2 ztsmlq(k-1, n, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-          -> ddescA(k, n)  [ type = %{ return ADTT_MEM_OUT(A2, A, k, n); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
+  RW   A2 <- (k == 0) ? ddescA(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, n)); %} ]
+          <- !(k == 0) ? A2 ztsmlq(k-1, n, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
+          -> ddescA(k, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A2, A, k, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, n)->opaque_dtt); %} ]
           -> (k < (descA->mt-1)) ? V ztsmlq(k, n, (k+1)..(descA->mt-1))
 
-  RW   T  <- ddescT(k, n)  [ type = %{ return ADTT_MEM_IN(T, k, n); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(T, k, n); %} ]
-          -> ddescT(k, n)  [ type = %{ return ADTT_MEM_OUT(T, T, k, n); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(T, k, n); %} ]
+  RW   T  <- ddescT(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, k, n)); %} ]
+          -> ddescT(k, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(T, T, k, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(T, k, n)->opaque_dtt); %} ]
           -> (k < (descA->mt-1)) ? T ztsmlq(k, n, (k+1)..(descA->mt-1))
 
     /* Priority */
@@ -233,9 +221,8 @@ ztsmlq_out_A1(k, m) [profile = off]
 
   : descA(m, k)
 
-  RW A1 <- A1 ztsmlq(k, descA->nt-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-        -> ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT(A1, A, m, k); %}
-                           type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+  RW A1 <- A1 ztsmlq(k, descA->nt-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+        -> ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A1, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
 BODY
 {
     /* nothing */
@@ -251,21 +238,20 @@ ztsmlq(k,n,m)
 
   : descA(m, n)
 
-  RW   A1 <- ( (k+1) == n ) ? C zunmlq(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-          <- !( (k+1) == n ) ? A1 ztsmlq(k, n-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  RW   A1 <- ( (k+1) == n ) ? C zunmlq(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+          <- !( (k+1) == n ) ? A1 ztsmlq(k, n-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
           -> ( n == (descA->nt-1) ) ? A1 ztsmlq_out_A1(k, m)
           -> !( n == (descA->nt-1) ) ? A1 ztsmlq(k, n+1, m)
 
-  RW   A2 <- (0==k) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                                      type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-          <- !(0==k) ? A2 ztsmlq(k-1, n, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+  RW   A2 <- (0==k) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
+          <- !(0==k) ? A2 ztsmlq(k-1, n, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
           -> (((k+1) == n) & ((k+1) == m)) ? A  zgelqt(m) /* Diagonal */
           -> (((k+1) == m) & (    n > m )) ? A2 ztslqt(m, n) /* Next column */
           -> (((k+1) == n) & (    m > n )) ? C  zunmlq(k+1, m) /* Next row */
           -> (((k+1) <  n) & ((1+k) < m )) ? A2 ztsmlq(k+1, n, m) /* trailing submatrix */
 
-  READ V  <- A2 ztslqt(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  READ T  <- T  ztslqt(k, n)  [ type_remote = %{ return ADTT_REMOTE(T, k, n); %} ]
+  READ V  <- A2 ztslqt(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
+  READ T  <- T  ztslqt(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, n)); %} ]
 
     /* Priority */
 ; (descA->nt-k)*(descA->nt-m)*(descA->nt-m)

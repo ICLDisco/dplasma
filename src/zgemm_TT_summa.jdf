@@ -88,8 +88,7 @@ m = 0 .. descA->nt-1
 
 : descA(k, m)
 
-READ A <- ddescA(k, m)        [ type        = %{ return ADTT_MEM_IN(A, k, m); %}
-                                type_data   = %{ return ADTT_MEM_IN_DATA(A, k, m); %} ]
+READ A <- ddescA(k, m)        [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, m)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, m)); %} ]
        -> A RING_A(k, m, k%Q) /* dep OUT: rely on datacopy dtt for sending */
 BODY
 {
@@ -107,7 +106,7 @@ nextq = (q+1)%Q
 
 : Cdist(m, q)
 
-READ A <- (k%Q == q) ? A READ_A(k, m) : A RING_A(k, m, prevq) [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+READ A <- (k%Q == q) ? A READ_A(k, m) : A RING_A(k, m, prevq) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, m)); %} ]
        -> A GEMM(m, q .. descC->nt-1 .. Q, k)                 /* dep OUT: rely on datacopy dtt for sending */
        -> (nextq != (k%Q)) ? A RING_A(k, m, nextq)            /* dep OUT: rely on datacopy dtt for sending */
 
@@ -129,8 +128,7 @@ k = 0 .. descB->nt-1
 
 : descB(n, k)
 
-READ B <- ddescB(n, k)        [ type        = %{ return ADTT_MEM_IN(B, n, k); %}
-                                type_data   = %{ return ADTT_MEM_IN_DATA(B, n, k); %} ]
+READ B <- ddescB(n, k)        [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, n, k)); %} ]
        -> B RING_B(n, k, k%P) /* dep OUT: rely on datacopy dtt for sending */
 BODY
 {
@@ -148,7 +146,7 @@ nextp = (p+1)%P
 
 : Cdist(p, n)
 
-READ B <- (k%P == p) ? B READ_B(n, k) : B RING_B(n, k, prevp) [ type_remote = %{ return ADTT_REMOTE(B, n, k); %} ]
+READ B <- (k%P == p) ? B READ_B(n, k) : B RING_B(n, k, prevp) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, n, k)); %} ]
        -> B GEMM(p .. descC->mt-1 .. P, n, k)                 /* dep OUT: rely on datacopy dtt for sending */
        -> (nextp != (k%P)) ? B RING_B(n, k, nextp)            /* dep OUT: rely on datacopy dtt for sending */
 
@@ -174,13 +172,11 @@ k = 0 .. descA->mt-1
 : descC(m, n)
 
 // Parameters
-READ A <- A RING_A(k, m, n%Q)                         [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-READ B <- B RING_B(n, k, m%P)                         [ type_remote = %{ return ADTT_REMOTE(B, n, k); %} ]
-RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
-                                                        type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
-       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
-       -> (k == (descA->mt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
-                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
+READ A <- A RING_A(k, m, n%Q)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, m)); %} ]
+READ B <- B RING_B(n, k, m%P)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, n, k)); %} ]
+RW   C <- (k == 0)             ? ddescC(m, n)         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(C, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(C, m, n)); %} ]
+       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(C, m, n)); %} ]
+       -> (k == (descA->mt-1)) ? ddescC(m, n)         [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, C, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(C, m, n)->opaque_dtt); %} ]
        -> (k != (descA->mt-1)) ? C GEMM( m, n, k+1 )  /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla -> (k < (descA->mt-lookQ)) ? ctla RING_A(k+lookQ, m, n%Q)

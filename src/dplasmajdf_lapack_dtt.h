@@ -110,7 +110,7 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
     return adt;
 }
 
-/* Datatype used by a memory input dep for the `type` / `type_data` attributes.
+/* Datatype used by a memory input dep, for the two sides of its shape.
  * With DPLASMA_FULL_CONVERSION (CMake option, OFF by default) the tiles read
  * from a LAPACK-layout collection are converted to the tiled layout; without
  * it they stay in LAPACK layout. This is a project-wide setting, the JDFs
@@ -125,8 +125,9 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
 #define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
 #endif
 
-/* Shorthands for the type attributes of a flow, so that the JDF does not have
- * to carry a loc_<FLOW> variable per flow.
+/* Shorthands for the arena datatypes that the shape of a dependency
+ * ([ shape = %{ ... %} ]) names, so that the JDF does not have to carry a
+ * loc_<FLOW> variable per flow.
  *
  * They all take the matrix NAME M (as in descM / ddescM / M_SHAPE) and the
  * coordinates (i, j) of the tile in M where the data originates. These are
@@ -135,11 +136,16 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
  * that comes from another task, which is not necessarily the tile the task
  * is bound to.
  *
- *   ADTT_REMOTE(M, i, j)            type_remote of an input dep from a task
- *   ADTT_MEM_IN(M, i, j)            type of a memory input dep
- *   ADTT_MEM_IN_DATA(M, i, j)       type_data of a memory input dep
- *   ADTT_MEM_OUT(F, M, i, j)        type of a memory output dep of flow F
- *   ADTT_MEM_OUT_DATA(M, i, j)      type_data of a memory output dep
+ *   ADTT_REMOTE(M, i, j)            what an input dep from a task receives (spec->data)
+ *   ADTT_MEM_IN(M, i, j)            what a memory input dep hands to the task (spec->task)
+ *   ADTT_MEM_IN_DATA(M, i, j)       the tile a memory input dep reads (spec->data)
+ *   ADTT_MEM_OUT(F, M, i, j)        the data of flow F a memory output dep writes back (spec->task)
+ *   ADTT_MEM_OUT_DATA(M, i, j)      the tile a memory output dep writes to (spec->data)
+ *
+ * Two dependencies that describe the same data must write their shape with
+ * the same text, white space included: parsec-ptgpp compares the text to
+ * decide whether they share a datatype, and with it one payload when they
+ * send to the same process.
  *
  * The JDF must define M_SHAPE for each matrix. A matrix that is used with
  * several shapes in the same JDF (e.g. the LOWER and UPPER parts of A in

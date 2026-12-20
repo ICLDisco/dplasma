@@ -64,20 +64,16 @@ zgelqt(k)
   /* M == descA(k+1,i) */
   /* V == descA(k+1,n1) */
 
-  RW    A <- (descA->nt>=(k+3)) & (k>=1) ? M ztsmlq_hetra1(k+1-2, descA->nt-1, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k, k+1); %} ]
-          <- (0==k) ? ddescA(k,k+1)  [ type = %{ return ADTT_MEM_IN(A, k, k+1); %}
-                                       type_data = %{ return ADTT_MEM_IN_DATA(A, k, k+1); %} ]
-          <- ((2+k)==descA->nt) & (k>=1) ? V ztsmlq_corner(descA->nt-1-2, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k, k+1); %} ]
+  RW    A <- (descA->nt>=(k+3)) & (k>=1) ? M ztsmlq_hetra1(k+1-2, descA->nt-1, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k+1)); %} ]
+          <- (0==k) ? ddescA(k,k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k+1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k+1)); %} ]
+          <- ((2+k)==descA->nt) & (k>=1) ? V ztsmlq_corner(descA->nt-1-2, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k+1)); %} ]
           -> C zherfb(k)
           -> (descA->nt>=(3+k)) ? J ztslqt(k, k+2)
-          -> (descA->nt==(2+k)) ? ddescA(k,k+1)  [ type = %{ return ADTT_MEM_OUT(A, A, k, k+1); %}
-                                                   type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k+1); %} ]
+          -> (descA->nt==(2+k)) ? ddescA(k,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A, A, k, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, k+1)->opaque_dtt); %} ]
           -> (descA->nt>=(k+3)) ? F zunmlq(k, (k+2)..(descA->nt-1))
-  RW    B <- ddescT(k,k+1)  [ type = %{ return ADTT_MEM_IN(T, k, k+1); %}
-                              type_data = %{ return ADTT_MEM_IN_DATA(T, k, k+1); %} ]
+  RW    B <- ddescT(k,k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, k, k+1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, k, k+1)); %} ]
           -> D zherfb(k)
-          -> ddescT(k,k+1)  [ type = %{ return ADTT_MEM_OUT(B, T, k, k+1); %}
-                              type_data = %{ return ADTT_MEM_OUT_DATA(T, k, k+1); %} ]
+          -> ddescT(k,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, T, k, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(T, k, k+1)->opaque_dtt); %} ]
           -> (descA->nt>=(k+3)) ? G zunmlq(k, (k+2)..(descA->nt-1))
 
   /*
@@ -121,13 +117,11 @@ zherfb(k)
   /* U == descA(k+1,k+1) */
   /* W == descA(n1,n1) */
 
-  READ  C <- A zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k+1); %} ]
-  READ  D <- B zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(T, k, k+1); %} ]
-  RW    E <- (k>=1) ? W ztsmlq_corner(k+1-2, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
-          <- (0==k) ? ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_IN(A, k+1, k+1); %}
-                                         type_data = %{ return ADTT_MEM_IN_DATA(A, k+1, k+1); %} ]
-          -> (descA->nt==(k+2)) ? ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_OUT(E, A, k+1, k+1); %}
-                                                     type_data = %{ return ADTT_MEM_OUT_DATA(A, k+1, k+1); %} ]
+  READ  C <- A zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k+1)); %} ]
+  READ  D <- B zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, k+1)); %} ]
+  RW    E <- (k>=1) ? W ztsmlq_corner(k+1-2, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
+          <- (0==k) ? ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k+1, k+1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k+1, k+1)); %} ]
+          -> (descA->nt==(k+2)) ? ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(E, A, k+1, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k+1, k+1)->opaque_dtt); %} ]
           -> (descA->nt>=(3+k)) ? U ztsmlq_corner(k, k+2)
 
   /*
@@ -174,11 +168,10 @@ zunmlq(k,n)
   /* Q == descA(k+1,j) */
   /* V == descA(k+1,n1) */
 
-  READ  F <- A zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k+1); %} ]
-  READ  G <- B zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(T, k, k+1); %} ]
-  RW    H <- (0==k) ? ddescA(k+1,n)  [ type = %{ return ADTT_MEM_IN(A, k+1, n); %}
-                                       type_data = %{ return ADTT_MEM_IN_DATA(A, k+1, n); %} ]
-          <- (k>=1) ? N ztsmlq_hetra1(k+1-2, n, k+1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, n); %} ]
+  READ  F <- A zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k+1)); %} ]
+  READ  G <- B zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, k+1)); %} ]
+  RW    H <- (0==k) ? ddescA(k+1,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k+1, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k+1, n)); %} ]
+          <- (k>=1) ? N ztsmlq_hetra1(k+1-2, n, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, n)); %} ]
           -> ((2+k)==n) ? V ztsmlq_corner(n-2, n)
           -> (n>=(3+k)) ? Q ztsmlq(k, k+2, n)
 
@@ -231,24 +224,19 @@ ztslqt(k,n1)
   /* X == descA(k,n1) */
   /* Y == descT(k,n1) */
 
-  RW    J <- (n1>=(k+3)) ? J ztslqt(k, n1-1)  [ type_remote = %{ return ADTT_REMOTE(A, k, k+1); %} ]
-          <- ((2+k)==n1) ? A zgelqt(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k+1); %} ]
+  RW    J <- (n1>=(k+3)) ? J ztslqt(k, n1-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k+1)); %} ]
+          <- ((2+k)==n1) ? A zgelqt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k+1)); %} ]
           -> (descA->nt>=(n1+2)) ? J ztslqt(k, n1+1)
-          -> (descA->nt==(n1+1)) ? ddescA(k,k+1)  [ type = %{ return ADTT_MEM_OUT(J, A, k, k+1); %}
-                                                    type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k+1); %} ]
-  RW    K <- ((n1+1)==descA->nt) & (k>=1) ? V ztsmlq_corner(k-1, descA->nt-1)  [ type_remote = %{ return ADTT_REMOTE(A, k, n1); %} ]
-          <- (descA->nt>=(n1+2)) & (k>=1) ? M ztsmlq_hetra1(k-1, descA->nt-1, n1)  [ type_remote = %{ return ADTT_REMOTE(A, k, n1); %} ]
-          <- (0==k) ? ddescA(k,n1)  [ type = %{ return ADTT_MEM_IN(A, k, n1); %}
-                                      type_data = %{ return ADTT_MEM_IN_DATA(A, k, n1); %} ]
+          -> (descA->nt==(n1+1)) ? ddescA(k,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(J, A, k, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, k+1)->opaque_dtt); %} ]
+  RW    K <- ((n1+1)==descA->nt) & (k>=1) ? V ztsmlq_corner(k-1, descA->nt-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n1)); %} ]
+          <- (descA->nt>=(n1+2)) & (k>=1) ? M ztsmlq_hetra1(k-1, descA->nt-1, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n1)); %} ]
+          <- (0==k) ? ddescA(k,n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, n1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, n1)); %} ]
           -> (n1>=(k+3)) ? O ztsmlq_hetra1(k, n1, (k+2)..(n1-1))
           -> (descA->nt>=(n1+2)) ? S ztsmlq(k, n1, (n1+1)..(descA->nt-1))
-          -> ddescA(k,n1)  [ type = %{ return ADTT_MEM_OUT(K, A, k, n1); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n1); %} ]
+          -> ddescA(k,n1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(K, A, k, n1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, n1)->opaque_dtt); %} ]
           -> X ztsmlq_corner(k, n1)
-  RW    L <- ddescT(k,n1)  [ type = %{ return ADTT_MEM_IN(T, k, n1); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(T, k, n1); %} ]
-          -> ddescT(k,n1)  [ type = %{ return ADTT_MEM_OUT(L, T, k, n1); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(T, k, n1); %} ]
+  RW    L <- ddescT(k,n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, k, n1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, k, n1)); %} ]
+          -> ddescT(k,n1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(L, T, k, n1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(T, k, n1)->opaque_dtt); %} ]
           -> (n1>=(k+3)) ? P ztsmlq_hetra1(k, n1, (k+2)..(n1-1))
           -> (descA->nt>=(n1+2)) ? T ztsmlq(k, n1, (n1+1)..(descA->nt-1))
           -> Y ztsmlq_corner(k, n1)
@@ -301,16 +289,16 @@ ztsmlq_hetra1(k,n1,i)
   /* R == descA(n1,j) */
   /* V == descA(k+1,n1) */
 
-  RW    M <- (n1>=(i+2)) ? M ztsmlq_hetra1(k, n1-1, i)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, i); %} ]
-          <- ((i+1)==n1) ? V ztsmlq_corner(k, n1-1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, i); %} ]
+  RW    M <- (n1>=(i+2)) ? M ztsmlq_hetra1(k, n1-1, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, i)); %} ]
+          <- ((i+1)==n1) ? V ztsmlq_corner(k, n1-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, i)); %} ]
           -> (descA->nt>=(n1+2)) ? M ztsmlq_hetra1(k, n1+1, i)
           -> ((1+n1)==descA->nt) & ((k+2)==i) ? A zgelqt(i-1)
           -> (descA->nt==(n1+1)) & (i>=(k+3)) ? K ztslqt(k+1, i)
-  RW    N <- R ztsmlq(k, i, n1)  [ type_remote = %{ return ADTT_REMOTE(A, i, n1); %} ]
+  RW    N <- R ztsmlq(k, i, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, i, n1)); %} ]
           -> (i>=(3+k)) ? R ztsmlq(k+1, i, n1)
           -> ((k+2)==i) ? H zunmlq(i-1, n1)
-  READ  O <- K ztslqt(k, n1)  [ type_remote = %{ return ADTT_REMOTE(A, k, n1); %} ]
-  READ  P <- L ztslqt(k, n1)  [ type_remote = %{ return ADTT_REMOTE(T, k, n1); %} ]
+  READ  O <- K ztslqt(k, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n1)); %} ]
+  READ  P <- L ztslqt(k, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, n1)); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -360,16 +348,15 @@ ztsmlq(k,n1,j)
   /* T == descT(k,n1) */
   /* V == descA(k+1,n1) */
 
-  RW    Q <- (n1>=(3+k)) ? Q ztsmlq(k, n1-1, j)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, j); %} ]
-          <- ((k+2)==n1) ? H zunmlq(k, j)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, j); %} ]
+  RW    Q <- (n1>=(3+k)) ? Q ztsmlq(k, n1-1, j)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, j)); %} ]
+          <- ((k+2)==n1) ? H zunmlq(k, j)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, j)); %} ]
           -> ((1+n1)==j) ? V ztsmlq_corner(k, j)
           -> (j>=(2+n1)) ? Q ztsmlq(k, n1+1, j)
-  RW    R <- (0==k) ? ddescA(n1,j)  [ type = %{ return ADTT_MEM_IN(A, n1, j); %}
-                                      type_data = %{ return ADTT_MEM_IN_DATA(A, n1, j); %} ]
-          <- (k>=1) ? N ztsmlq_hetra1(k-1, j, n1)  [ type_remote = %{ return ADTT_REMOTE(A, n1, j); %} ]
+  RW    R <- (0==k) ? ddescA(n1,j)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, n1, j)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, n1, j)); %} ]
+          <- (k>=1) ? N ztsmlq_hetra1(k-1, j, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n1, j)); %} ]
           -> N ztsmlq_hetra1(k, j, n1)
-  READ  S <- K ztslqt(k, n1)  [ type_remote = %{ return ADTT_REMOTE(A, k, n1); %} ]
-  READ  T <- L ztslqt(k, n1)  [ type_remote = %{ return ADTT_REMOTE(T, k, n1); %} ]
+  READ  S <- K ztslqt(k, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n1)); %} ]
+  READ  T <- L ztslqt(k, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, n1)); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -422,23 +409,21 @@ ztsmlq_corner(k,n1)
   /* X == descA(k,n1) */
   /* Y == descT(k,n1) */
 
-  RW    U <- (n1>=(3+k)) ? U ztsmlq_corner(k, n1-1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
-          <- ((2+k)==n1) ? E zherfb(k)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, k+1); %} ]
+  RW    U <- (n1>=(3+k)) ? U ztsmlq_corner(k, n1-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
+          <- ((2+k)==n1) ? E zherfb(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
           -> (descA->nt>=(n1+2)) ? U ztsmlq_corner(k, n1+1)
-          -> (descA->nt==(n1+1)) ? ddescA(k+1,k+1)  [ type = %{ return ADTT_MEM_OUT(U, A, k+1, k+1); %}
-                                                      type_data = %{ return ADTT_MEM_OUT_DATA(A, k+1, k+1); %} ]
-  RW    V <- (n1==(k+2)) ? H zunmlq(k+2-2, k+2)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, n1); %} ]
-          <- (n1>=(k+3)) ? Q ztsmlq(k, n1-1, n1)  [ type_remote = %{ return ADTT_REMOTE(A, k+1, n1); %} ]
+          -> (descA->nt==(n1+1)) ? ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(U, A, k+1, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k+1, k+1)->opaque_dtt); %} ]
+  RW    V <- (n1==(k+2)) ? H zunmlq(k+2-2, k+2)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, n1)); %} ]
+          <- (n1>=(k+3)) ? Q ztsmlq(k, n1-1, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, n1)); %} ]
           -> (descA->nt>=(2+n1)) ? M ztsmlq_hetra1(k, n1+1, n1)
           -> (descA->nt==(n1+1)) & (descA->nt==(3+k)) ? A zgelqt(n1-1)
           -> (descA->nt==(n1+1)) & (descA->nt>=(4+k)) ? K ztslqt(k+1, n1)
-  RW    W <- (0==k) ? ddescA(n1,n1)  [ type = %{ return ADTT_MEM_IN(A, n1, n1); %}
-                                       type_data = %{ return ADTT_MEM_IN_DATA(A, n1, n1); %} ]
-          <- (k>=1) ? W ztsmlq_corner(k-1, n1)  [ type_remote = %{ return ADTT_REMOTE(A, n1, n1); %} ]
+  RW    W <- (0==k) ? ddescA(n1,n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, n1, n1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, n1, n1)); %} ]
+          <- (k>=1) ? W ztsmlq_corner(k-1, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n1, n1)); %} ]
           -> ((k+2)==n1) ? E zherfb(n1-1)
           -> (n1>=(k+3)) ? W ztsmlq_corner(k+1, n1)
-  READ  X <- K ztslqt(k, n1)  [ type_remote = %{ return ADTT_REMOTE(A, k, n1); %} ]
-  READ  Y <- L ztslqt(k, n1)  [ type_remote = %{ return ADTT_REMOTE(T, k, n1); %} ]
+  READ  X <- K ztslqt(k, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n1)); %} ]
+  READ  Y <- L ztslqt(k, n1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, n1)); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:

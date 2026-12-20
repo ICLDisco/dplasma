@@ -98,12 +98,10 @@ info = 0  /* For the info in the case of recursive calls */
 
 // Parameters
 
-RW T <- (k == 0) ? ddescA(k, k)            [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
-                                             type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-     <- (k != 0) ? T potrf_zherk(k-1, k)   [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+RW T <- (k == 0) ? ddescA(k, k)            [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
+     <- (k != 0) ? T potrf_zherk(k-1, k)   [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
      -> T potrf_ztrsm(k+1..descA->mt-1, k) /* dep OUT: rely on datacopy dtt for sending */
-     -> ddescA(k, k)                       [ type        = %{ return ADTT_MEM_OUT(T, A, k, k); %}
-                                             type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
+     -> ddescA(k, k)                       [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(T, A, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, k)->opaque_dtt); %} ]
 
 ; (k >= (descA->mt - PRI_CHANGE)) ? (descA->mt - k) * (descA->mt - k) * (descA->mt - k) : PRI_MAX
 
@@ -222,15 +220,13 @@ k = 0 .. m-1
 : descA(m, k)
 
 // Parameters
-READ  T <- T potrf_zpotrf(k)                     [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-RW    C <- (k == 0) ? ddescA(m, k)               [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
-                                                   type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
-        <- (k != 0) ? C potrf_zgemm(m, k, k-1)   [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+READ  T <- T potrf_zpotrf(k)                     [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+RW    C <- (k == 0) ? ddescA(m, k)               [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
+        <- (k != 0) ? C potrf_zgemm(m, k, k-1)   [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
         -> A potrf_zherk(k, m)                   /* dep OUT: rely on datacopy dtt for sending */
         -> A potrf_zgemm(m, k+1..m-1, k)         /* dep OUT: rely on datacopy dtt for sending */
         -> B potrf_zgemm(m+1..descA->mt-1, m, k) /* dep OUT: rely on datacopy dtt for sending */
-        -> ddescA(m, k)                          [ type        = %{ return ADTT_MEM_OUT(C, A, m, k); %}
-                                                   type_data   = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+        -> ddescA(m, k)                          [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
 
 ; (m >= (descA->mt - PRI_CHANGE)) ? (descA->mt - m) * (descA->mt - m) * (descA->mt - m) + 3 * ((2 * descA->mt) - k - m - 1) * (m - k) : PRI_MAX
 
@@ -355,10 +351,9 @@ m = k+1 .. descA->mt-1
 : descA(m, m)
 
 //Parameters
-READ  A <- C potrf_ztrsm(m, k)                [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-RW    T <- (k == 0)   ? ddescA(m, m)          [ type        = %{ return ADTT_MEM_IN(A, m, m); %}
-                                                type_data   = %{ return ADTT_MEM_IN_DATA(A, m, m); %} ]
-        <- (k != 0)   ? T potrf_zherk(k-1, m) [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
+READ  A <- C potrf_ztrsm(m, k)                [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+RW    T <- (k == 0)   ? ddescA(m, m)          [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, m)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, m)); %} ]
+        <- (k != 0)   ? T potrf_zherk(k-1, m) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, m)); %} ]
         -> (m == k+1) ? T potrf_zpotrf(m)  : T potrf_zherk(k+1, m) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (m >= (descA->mt - PRI_CHANGE)) ? (descA->mt - m) * (descA->mt - m) * (descA->mt - m) + 3 * (m - k) : PRI_MAX
@@ -474,11 +469,10 @@ n = k+1 .. m-1
 : descA(m, n)
 
 // Parameters
-READ  A <- C potrf_ztrsm(m, k)                   [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-READ  B <- C potrf_ztrsm(n, k)                   [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
-RW    C <- (k == 0)   ? ddescA(m, n)             [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
-                                                   type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-        <- (k != 0)   ? C potrf_zgemm(m, n, k-1) [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+READ  A <- C potrf_ztrsm(m, k)                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+READ  B <- C potrf_ztrsm(n, k)                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, k)); %} ]
+RW    C <- (k == 0)   ? ddescA(m, n)             [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
+        <- (k != 0)   ? C potrf_zgemm(m, n, k-1) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
         -> (n == k+1) ? C potrf_ztrsm(m, n) : C potrf_zgemm(m, n, k+1) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (m >= (descA->mt - PRI_CHANGE)) ? (descA->mt - m) * (descA->mt - m) * (descA->mt - m) + 3 * ((2 * descA->mt) - m - n - 3) * (m - n) + 6 * (m - k) : PRI_MAX

@@ -49,8 +49,8 @@ m = 0 .. descA->mt-1
 
 : descA(m, m)
 
-    WRITE R -> R1 PLRNT(m, 0..descA->nt-1)  [type = VECTOR type_remote = VECTOR]
-            -> R2 PLRNT(0..descA->mt-1, m)  [type = VECTOR type_remote = VECTOR]
+    WRITE R -> R1 PLRNT(m, 0..descA->nt-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zpltmg_fiedler_VECTOR_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_fiedler_VECTOR_ADT); %} ]
+            -> R2 PLRNT(0..descA->mt-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zpltmg_fiedler_VECTOR_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_fiedler_VECTOR_ADT); %} ]
 BODY
 {
     CORE_zplrnt( descA->mb, 1, R, descA->mb,
@@ -71,13 +71,11 @@ n = 0 .. descA->nt-1
 : descA(m, n)
 
 // Parameters
-READ R1 <- R GEN_RANDOM(m)                 [type_remote = VECTOR]
-READ R2 <- R GEN_RANDOM(n)                 [type_remote = VECTOR]
+READ R1 <- R GEN_RANDOM(m)                 [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_fiedler_VECTOR_ADT); %} ]
+READ R2 <- R GEN_RANDOM(n)                 [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_fiedler_VECTOR_ADT); %} ]
 
-RW   A <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-       -> ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(A, A, m, n); %}
-                          type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
+RW   A <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
+       -> ddescA(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A, A, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, n)->opaque_dtt); %} ]
 
 BODY
 {
