@@ -46,10 +46,8 @@ ztrmdm(k)
 
   /* A == descA(k,k) */
 
-  RW  A <- ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-        -> ddescA(k,k)  [ type = %{ return ADTT_MEM_OUT(A, A, k, k); %}
-                          type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
+  RW  A <- ddescA(k,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
+        -> ddescA(k,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A, A, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, k)->opaque_dtt); %} ]
 
 BODY
 

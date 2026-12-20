@@ -64,15 +64,15 @@ HEBUT_Diag(i)
   : descA(i,i)
 
   /* Atl: A from Top Left */
-  RW  Atl <- A HEBUT_Reader_TL(i,i) [ type_remote = %{ return SEG_ADT(descA, i, i); %}]
+  RW  Atl <- A HEBUT_Reader_TL(i,i) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, i)); %} ]
           -> A HEBUT_Writer_TL(i,i)
 
   /* Abl: A from Bottom Left */
-  RW  Abl <- A HEBUT_Reader_BL(i,i) [ type_remote = %{ return SEG_ADT(descA, i, i); %}]
+  RW  Abl <- A HEBUT_Reader_BL(i,i) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, i)); %} ]
           -> A HEBUT_Writer_BL(i,i)
 
   /* Abr: A from Bottom Right */
-  RW  Abr <- A HEBUT_Reader_BR(i,i) [ type_remote = %{ return SEG_ADT(descA, i, i); %}]
+  RW  Abr <- A HEBUT_Reader_BR(i,i) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, i)); %} ]
           -> A HEBUT_Writer_BR(i,i)
 
 /* Priority */
@@ -162,19 +162,19 @@ HEBUT_Lower(i,j)
   : descA(i,j)
 
   /* Atl: A from Top Left */
-  RW  Atl <- A HEBUT_Reader_TL(i,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Atl <- A HEBUT_Reader_TL(i,j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
           -> A HEBUT_Writer_TL(i,j)
 
   /* Abl: A from Bottom Left */
-  RW  Abl <- A HEBUT_Reader_BL(i,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Abl <- A HEBUT_Reader_BL(i,j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
           -> A HEBUT_Writer_BL(i,j)
 
   /* Atr: A from Top Right */
-  RW  Atr <- A HEBUT_Reader_BL(j,i) [ type_remote = %{ return SEG_ADT(descA, j, i); %}]
+  RW  Atr <- A HEBUT_Reader_BL(j,i) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, j, i)); %} ]
           -> A HEBUT_Writer_BL(j,i)
 
   /* Abr: A from Bottom Right */
-  RW  Abr <- A HEBUT_Reader_BR(i,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Abr <- A HEBUT_Reader_BR(i,j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
           -> A HEBUT_Writer_BR(i,j)
 
 /* Priority */
@@ -279,7 +279,7 @@ HEBUT_Reader_TL(i,j)
 
   : descA(i,j)
 
-READ A <- descA(i, j)                                     [ type = %{ return SEG_ADT(descA, i, j); %} type_data = %{ return SEG_ADT(descA, i, j); %}]
+READ A <- descA(i, j)                                     [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); parsec_dep_type_set_adt(&spec->task, SEG_ADT(descA, i, j)); %} ]
        -> (i==j) ? Atl HEBUT_Diag(i) : Atl HEBUT_Lower(i,j)
 
 /* Priority */
@@ -333,7 +333,7 @@ HEBUT_Reader_BL(i,j)
 
   : descA(i+mt/2,j)
 
-READ A <- descA(i+mt/2, j)            [ type = %{ return SEG_ADT(descA, i+mt/2, j); %} type_data = %{ return SEG_ADT(descA, i+mt/2, j); %}]
+READ A <- descA(i+mt/2, j)            [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i+mt/2, j)); parsec_dep_type_set_adt(&spec->task, SEG_ADT(descA, i+mt/2, j)); %} ]
        -> (i>j)  ? Abl HEBUT_Lower(i,j)
        -> (i==j) ? Abl HEBUT_Diag(i)
        -> (i<j)  ? Atr HEBUT_Lower(j,i)
@@ -389,7 +389,7 @@ HEBUT_Reader_BR(i,j)
 
   : descA(i+mt/2,j+nt/2)
 
-READ A <- descA(i+mt/2, j+nt/2)                           [ type = %{ return SEG_ADT(descA, i+mt/2, j+nt/2); %} type_data = %{ return SEG_ADT(descA, i+mt/2, j+nt/2); %}]
+READ A <- descA(i+mt/2, j+nt/2)                           [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i+mt/2, j+nt/2)); parsec_dep_type_set_adt(&spec->task, SEG_ADT(descA, i+mt/2, j+nt/2)); %} ]
        -> (i==j) ? Abr HEBUT_Diag(i) : Abr HEBUT_Lower(i,j)
 
 /* Priority */
@@ -443,8 +443,8 @@ HEBUT_Writer_TL(i,j)
 
   : descA(i,j)
 
-RW A <- (i==j) ? Atl HEBUT_Diag(i) : Atl HEBUT_Lower(i, j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-     -> descA(i, j)                                        [ type = %{ return SEG_ADT(descA, i, j); %} type_data = %{ return SEG_ADT(descA, i, j); %}]
+RW A <- (i==j) ? Atl HEBUT_Diag(i) : Atl HEBUT_Lower(i, j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+     -> descA(i, j)                                        [ shape = %{ parsec_dep_type_set_datatype(&spec->task, SEG_ADT(descA, i, j)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, SEG_ADT(descA, i, j)->opaque_dtt); %} ]
 
 BODY
 #if defined(DEBUG_BUTTERFLY)
@@ -494,10 +494,10 @@ HEBUT_Writer_BL(i,j)
 
   : descA(i+mt/2,j)
 
-RW A <- (i==j) ? Abl HEBUT_Diag(i)     [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-     <- (i>j)  ? Abl HEBUT_Lower(i, j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-     <- (i<j)  ? Atr HEBUT_Lower(j, i) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-     -> descA(i+mt/2, j)               [ type = %{ return SEG_ADT(descA, i+mt/2, j); %} type_data = %{ return SEG_ADT(descA, i+mt/2, j); %}]
+RW A <- (i==j) ? Abl HEBUT_Diag(i)     [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+     <- (i>j)  ? Abl HEBUT_Lower(i, j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+     <- (i<j)  ? Atr HEBUT_Lower(j, i) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+     -> descA(i+mt/2, j)               [ shape = %{ parsec_dep_type_set_datatype(&spec->task, SEG_ADT(descA, i+mt/2, j)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, SEG_ADT(descA, i+mt/2, j)->opaque_dtt); %} ]
 
 BODY
 #if defined(DEBUG_BUTTERFLY)
@@ -547,8 +547,8 @@ HEBUT_Writer_BR(i,j)
 
   : descA(i+mt/2,j+nt/2)
 
-RW A <- (i==j) ? Abr HEBUT_Diag(i) : Abr HEBUT_Lower(i, j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-     -> descA(i+mt/2, j+nt/2)                              [ type = %{ return SEG_ADT(descA, i+mt/2, j+nt/2); %} type_data = %{ return SEG_ADT(descA, i+mt/2, j+nt/2); %}]
+RW A <- (i==j) ? Abr HEBUT_Diag(i) : Abr HEBUT_Lower(i, j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+     -> descA(i+mt/2, j+nt/2)                              [ shape = %{ parsec_dep_type_set_datatype(&spec->task, SEG_ADT(descA, i+mt/2, j+nt/2)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, SEG_ADT(descA, i+mt/2, j+nt/2)->opaque_dtt); %} ]
 
 BODY
 #if defined(DEBUG_BUTTERFLY)

@@ -89,8 +89,7 @@ k = 0 .. descA->nt-1
 
 : descA(m, k)
 
-READ A <- ddescA(m, k)                   [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
-                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+READ A <- ddescA(m, k)                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
        -> A GEMM(m, 0 .. descC->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla <- (k >= lookQ) ? ctla GEMM(m, 0 .. descC->nt-1, k-lookQ)
@@ -111,8 +110,7 @@ k = 0 .. descB->nt-1
 
 : descB(n, k)
 
-READ B <- ddescB(n, k)                   [ type        = %{ return ADTT_MEM_IN(B, n, k); %}
-                                           type_data   = %{ return ADTT_MEM_IN_DATA(B, n, k); %} ]
+READ B <- ddescB(n, k)                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, n, k)); %} ]
        -> B GEMM(0 .. descC->mt-1, n, k) /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctlb <- (k >= lookP) ? ctlb GEMM(0 .. descC->mt-1, n, k-lookP)
@@ -137,13 +135,11 @@ k = 0 .. descA->nt-1
 : descC(m, n)
 
 // Parameters
-READ A <- A READ_A(m, k)                              [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-READ B <- B READ_B(n, k)                              [ type_remote = %{ return ADTT_REMOTE(B, n, k); %} ]
-RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
-                                                        type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
-       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
-       -> (k == (descA->nt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
-                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
+READ A <- A READ_A(m, k)                              [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+READ B <- B READ_B(n, k)                              [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, n, k)); %} ]
+RW   C <- (k == 0)             ? ddescC(m, n)         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(C, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(C, m, n)); %} ]
+       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(C, m, n)); %} ]
+       -> (k == (descA->nt-1)) ? ddescC(m, n)         [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, C, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(C, m, n)->opaque_dtt); %} ]
        -> (k != (descA->nt-1)) ? C GEMM( m, n, k+1 )  /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla -> (k < (descA->nt-lookQ)) ? ctla READ_A(m, k+lookQ)

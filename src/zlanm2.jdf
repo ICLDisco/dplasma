@@ -82,11 +82,10 @@ STEP1(m,n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                              type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-    RW   W <- ( m <  (MT-P)) ? W STEP1( m+P, n )                   [type_remote = DROW]
-           <- ( m >= (MT-P)) ? NEW                                 [type = DROW]
-           -> ( m >  (P -1)) ? W STEP1( m-P, n ) : W STEP2( m, n ) [type_remote = DROW]
+    READ A <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
+    RW   W <- ( m <  (MT-P)) ? W STEP1( m+P, n )                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
+           <- ( m >= (MT-P)) ? NEW                                 [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_DROW_ADT); %} ]
+           -> ( m >  (P -1)) ? W STEP1( m-P, n ) : W STEP2( m, n ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
 
 BODY
 {
@@ -124,10 +123,10 @@ STEP2(m, n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- (m == 0)      ? NULL : W STEP2(m-1, n)               [type_remote = DROW]
-    RW   W <- (m >  (MT-1)) ? NEW                                  [type = DROW]
-           <- (m <= (MT-1)) ? W STEP1(m, n)                        [type_remote = DROW]
-           -> (m == (P -1)) ? A STEP3(0..P-1, n) : A STEP2(m+1, n) [type_remote = DROW]
+    READ A <- (m == 0)      ? NULL : W STEP2(m-1, n)               [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
+    RW   W <- (m >  (MT-1)) ? NEW                                  [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_DROW_ADT); %} ]
+           <- (m <= (MT-1)) ? W STEP1(m, n)                        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
+           -> (m == (P -1)) ? A STEP3(0..P-1, n) : A STEP2(m+1, n) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
 
 BODY
 {
@@ -166,11 +165,11 @@ STEP3(m, n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- W STEP2(P-1, n)                                       [type_remote = DROW]
-           -> (m <  MT)     ? DX SCALEX(1, m, n)                    [type_remote = DROW]
-    RW   W <- (n <  (NT-Q)) ? W STEP3( m, n+Q )                     [type_remote = ELT]
-           <- (n >= (NT-Q)) ? NEW                                   [type = ELT]
-           -> (n <  Q     ) ? W STEP4( m, n   ) : W STEP3( m, n-Q ) [type_remote = ELT]
+    READ A <- W STEP2(P-1, n)                                       [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
+           -> (m <  MT)     ? DX SCALEX(1, m, n)                    [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
+    RW   W <- (n <  (NT-Q)) ? W STEP3( m, n+Q )                     [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+           <- (n >= (NT-Q)) ? NEW                                   [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ELT_ADT); %} ]
+           -> (n <  Q     ) ? W STEP4( m, n   ) : W STEP3( m, n-Q ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
 BODY
 {
@@ -203,10 +202,10 @@ STEP4(m,n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- (n ==  0    ) ? NULL                          : W STEP4(m, n-1) [type_remote = ELT]
-    RW   W <- (n >  (NT-1)) ? NEW                                             [type = ELT]
-           <- (n <= (NT-1)) ? W STEP3(m, n  )                                 [type_remote = ELT]
-           -> (n == (Q-1) ) ? X WRITE_RES(0, m, 0 .. (Q-1)) : A STEP4(m, n+1) [type_remote = ELT]
+    READ A <- (n ==  0    ) ? NULL                          : W STEP4(m, n-1) [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+    RW   W <- (n >  (NT-1)) ? NEW                                             [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ELT_ADT); %} ]
+           <- (n <= (NT-1)) ? W STEP3(m, n  )                                 [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+           -> (n == (Q-1) ) ? X WRITE_RES(0, m, 0 .. (Q-1)) : A STEP4(m, n+1) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
 BODY
 {
@@ -240,8 +239,8 @@ WRITE_RES(i, m, n)
     :Tdist(m, n)
 
     // Parameters
-    READ X  <- (i == 0) ? W STEP4( m, Q-1 ) : W NORM_X_STEP2(i, 0)  [type_remote = ELT]
-    READ SX <- (i == 0) ? NULL              : W NORM_SX_STEP2(i, 0) [type_remote = ELT]
+    READ X  <- (i == 0) ? W STEP4( m, Q-1 ) : W NORM_X_STEP2(i, 0)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+    READ SX <- (i == 0) ? NULL              : W NORM_SX_STEP2(i, 0) [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
     CTL newiter -> (m < MT) ? newiter SCALEX(i+1, m, n .. NT-1 .. Q)
 
@@ -331,10 +330,10 @@ SCALEX(i, m, n)
     // Parallel partitioning
     :Tdist(m, n)
 
-    READ  DX <- (i == 1) ? A STEP3(m, n)              : NULL    [type_remote = DROW]
-    READ  ZX <- (i != 1) ? W GEMV_X_REDUCE(i-1, n, 0) : NULL    [type_remote = ZROW]
+    READ  DX <- (i == 1) ? A STEP3(m, n)              : NULL    [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_DROW_ADT); %} ]
+    READ  ZX <- (i != 1) ? W GEMV_X_REDUCE(i-1, n, 0) : NULL    [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
-    WRITE ZXO -> loop ? B GEMV_SX_PARTIAL(i, m .. MT-1 .. P, n) [type = ZROW type_remote = ZROW]
+    WRITE ZXO -> loop ? B GEMV_SX_PARTIAL(i, m .. MT-1 .. P, n) [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ZROW_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
     CTL newiter <- newiter WRITE_RES(i-1, m, n%Q)
 BODY
@@ -387,15 +386,14 @@ k = 0 .. NT-1
 : Tdist(m, k)
 
 // Parameters
-READ  A  <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
-READ  B  <- ZXO SCALEX(i, m%P, k)                               [type_remote = ZROW]
+READ  A  <- ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
+READ  B  <- ZXO SCALEX(i, m%P, k)                               [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
-RW    C  <- (k >= (NT-Q)) ? NEW                                 [type = ZCOL]
-         <- (k <  (NT-Q)) ? C GEMV_SX_PARTIAL(i, m, k+Q)        [type_remote = ZCOL]
+RW    C  <- (k >= (NT-Q)) ? NEW                                 [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ZCOL_ADT); %} ]
+         <- (k <  (NT-Q)) ? C GEMV_SX_PARTIAL(i, m, k+Q)        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 
-         -> (k >= Q)             ? C GEMV_SX_PARTIAL(i, m, k-Q) [type_remote = ZCOL]
-         -> (k <  Q) && (k < NT) ? W GEMV_SX_REDUCE( i, m, k  ) [type_remote = ZCOL]
+         -> (k >= Q)             ? C GEMV_SX_PARTIAL(i, m, k-Q) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
+         -> (k <  Q) && (k < NT) ? W GEMV_SX_REDUCE( i, m, k  ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 BODY
 {
     dplasma_complex64_t zbeta = (k >= (NT-Q)) ? 0. : (dplasma_complex64_t)1.0;
@@ -426,13 +424,13 @@ k = 0 .. kmax
 : Tdist(m, k)
 
 // Parameters
-READ A <- ( k == kmax ) ? NULL : W GEMV_SX_REDUCE(i, m, k+1) [type_remote = ZCOL]
+READ A <- ( k == kmax ) ? NULL : W GEMV_SX_REDUCE(i, m, k+1) [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 
-RW   W <- C GEMV_SX_PARTIAL(i, m, k)                         [type_remote = ZCOL]
+RW   W <- C GEMV_SX_PARTIAL(i, m, k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 
-       -> ( k != 0 ) ? A GEMV_SX_REDUCE(i, m, k-1)           [type_remote = ZCOL]
-       -> ( k == 0 ) ? B GEMV_X_PARTIAL(i, 0..NT-1, m)       [type_remote = ZCOL]
-       -> ( k == 0 ) ? A NORM_SX_STEP1(i, m)                 [type_remote = ZCOL]
+       -> ( k != 0 ) ? A GEMV_SX_REDUCE(i, m, k-1)           [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
+       -> ( k == 0 ) ? B GEMV_X_PARTIAL(i, 0..NT-1, m)       [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
+       -> ( k == 0 ) ? A NORM_SX_STEP1(i, m)                 [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 
 
 BODY
@@ -475,15 +473,14 @@ k = 0 .. MT-1
 : Tdist(k, n)
 
 // Parameters
-READ  A <- ddescA(k, n)  [ type = %{ return ADTT_MEM_IN(A, k, n); %}
-                           type_data = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-READ  B <- W GEMV_SX_REDUCE(i, k, 0)                          [type_remote = ZCOL]
+READ  A <- ddescA(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, n)); %} ]
+READ  B <- W GEMV_SX_REDUCE(i, k, 0)                          [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 
-RW    C <- (k >= (MT-P)) ? NEW                                [type = ZROW]
-        <- (k <  (MT-P)) ? C GEMV_X_PARTIAL(i, n, k+P)        [type_remote = ZROW]
+RW    C <- (k >= (MT-P)) ? NEW                                [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ZROW_ADT); %} ]
+        <- (k <  (MT-P)) ? C GEMV_X_PARTIAL(i, n, k+P)        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
-        -> (k >= P)             ? C GEMV_X_PARTIAL(i, n, k-P) [type_remote = ZROW]
-        -> (k <  P) && (k < MT) ? W GEMV_X_REDUCE( i, n, k)   [type_remote = ZROW]
+        -> (k >= P)             ? C GEMV_X_PARTIAL(i, n, k-P) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
+        -> (k <  P) && (k < MT) ? W GEMV_X_REDUCE( i, n, k)   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 BODY
 {
     dplasma_complex64_t zbeta = (k >= (MT-P)) ? 0. : (dplasma_complex64_t)1.0;
@@ -514,13 +511,13 @@ k = 0 .. kmax
 : Tdist(k, n)
 
 // Parameters
-READ A <- ( k == kmax ) ? NULL : W GEMV_X_REDUCE(i, n, k+1)       [type_remote = ZROW]
+READ A <- ( k == kmax ) ? NULL : W GEMV_X_REDUCE(i, n, k+1)       [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
-RW   W <- C GEMV_X_PARTIAL(i, n, k)                               [type_remote = ZROW]
+RW   W <- C GEMV_X_PARTIAL(i, n, k)                               [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
-       -> ( k != 0 ) ? A GEMV_X_REDUCE(i, n, k-1)                 [type_remote = ZROW]
-       -> ( k == 0 ) ? A NORM_X_STEP1(i, n)                       [type_remote = ZROW]
-       -> ( k == 0 ) && (i < maxiter) ? ZX SCALEX(i+1, 0..P-1, n) [type_remote = ZROW]
+       -> ( k != 0 ) ? A GEMV_X_REDUCE(i, n, k-1)                 [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
+       -> ( k == 0 ) ? A NORM_X_STEP1(i, n)                       [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
+       -> ( k == 0 ) && (i < maxiter) ? ZX SCALEX(i+1, 0..P-1, n) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
 BODY
 {
@@ -550,13 +547,13 @@ NORM_SX_STEP1(i, m)
     :Tdist(m, 0)
 
     // Parameters
-    READ  A  <- W GEMV_SX_REDUCE(i, m, 0)               [type_remote = ZCOL]
+    READ  A  <- W GEMV_SX_REDUCE(i, m, 0)               [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZCOL_ADT); %} ]
 
-    RW    W  <- (m >= (MT-P)) ? NEW                     [type = ELT]
-             <- (m <  (MT-P)) ? W NORM_SX_STEP1(i, m+P) [type_remote = ELT]
+    RW    W  <- (m >= (MT-P)) ? NEW                     [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ELT_ADT); %} ]
+             <- (m <  (MT-P)) ? W NORM_SX_STEP1(i, m+P) [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
-             -> (m >= P) ? W NORM_SX_STEP1(i, m-P)      [type_remote = ELT]
-             -> (m <  P) ? A NORM_SX_STEP2(i, m)        [type_remote = ELT]
+             -> (m >= P) ? W NORM_SX_STEP1(i, m-P)      [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+             -> (m <  P) ? A NORM_SX_STEP2(i, m)        [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
 BODY
 {
@@ -589,12 +586,12 @@ NORM_SX_STEP2(i, m)
     :Tdist(m, 0)
 
     // Parameters
-    READ A <- W NORM_SX_STEP1(i, m)                        [type_remote = ELT]
+    READ A <- W NORM_SX_STEP1(i, m)                        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
-    RW   W <- (m == mmax) ? NEW                            [type = ELT]
-           <- (m != mmax) ? W NORM_SX_STEP2(i, m+1)        [type_remote = ELT]
-           -> (m == 0) ? SX WRITE_RES(i, 0..P-1, 0..Q-1)   [type_remote = ELT]
-           -> (m != 0) ? W NORM_SX_STEP2(i, m-1)           [type_remote = ELT]
+    RW   W <- (m == mmax) ? NEW                            [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ELT_ADT); %} ]
+           <- (m != mmax) ? W NORM_SX_STEP2(i, m+1)        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+           -> (m == 0) ? SX WRITE_RES(i, 0..P-1, 0..Q-1)   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+           -> (m != 0) ? W NORM_SX_STEP2(i, m-1)           [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
 BODY
 {
@@ -627,13 +624,13 @@ NORM_X_STEP1(i, n)
     :Tdist(0, n)
 
     // Parameters
-    READ  A  <- W GEMV_X_REDUCE(i, n, 0)                [type_remote = ZROW]
+    READ  A  <- W GEMV_X_REDUCE(i, n, 0)                [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ZROW_ADT); %} ]
 
-    RW    W  <- (n >= (NT-Q)) ? NEW                     [type = ELT]
-             <- (n <  (NT-Q)) ? W NORM_X_STEP1(i, n+Q)  [type_remote = ELT]
+    RW    W  <- (n >= (NT-Q)) ? NEW                     [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ELT_ADT); %} ]
+             <- (n <  (NT-Q)) ? W NORM_X_STEP1(i, n+Q)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
-             -> (n >= Q) ? W NORM_X_STEP1(i, n-Q)       [type_remote = ELT]
-             -> (n <  Q) ? A NORM_X_STEP2(i, n)         [type_remote = ELT]
+             -> (n >= Q) ? W NORM_X_STEP1(i, n-Q)       [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+             -> (n <  Q) ? A NORM_X_STEP2(i, n)         [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
 BODY
 {
@@ -666,12 +663,12 @@ NORM_X_STEP2(i, n)
     :Tdist(0, n)
 
     // Parameters
-    READ A <- W NORM_X_STEP1(i, n)                        [type_remote = ELT]
+    READ A <- W NORM_X_STEP1(i, n)                        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
-    RW   W <- (n == nmax) ? NEW                           [type = ELT]
-           <- (n != nmax) ? W NORM_X_STEP2(i, n+1)        [type_remote = ELT]
-           -> (n == 0) ? X WRITE_RES(i, 0..P-1, 0..Q-1)   [type_remote = ELT]
-           -> (n != 0) ? W NORM_X_STEP2(i, n-1)           [type_remote = ELT]
+    RW   W <- (n == nmax) ? NEW                           [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlanm2_ELT_ADT); %} ]
+           <- (n != nmax) ? W NORM_X_STEP2(i, n+1)        [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+           -> (n == 0) ? X WRITE_RES(i, 0..P-1, 0..Q-1)   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
+           -> (n != 0) ? W NORM_X_STEP2(i, n-1)           [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlanm2_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlanm2_ELT_ADT); %} ]
 
 BODY
 {

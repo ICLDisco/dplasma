@@ -92,8 +92,7 @@ PRINT_F(k) [profile = off]
   : descA(m, n)
 
   // Parameters
-READ A   <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+READ A   <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
 CTL  ctl <- (k > 0) ? ctl PRINT_F(k-1)
          -> (k < sizef-1) ? ctl PRINT_F(k+1)
 BODY
@@ -116,8 +115,7 @@ PRINT_L(k) [profile = off]
   : descA(m, n)
 
   // Parameters
-READ  A   <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+READ  A   <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
 CTL   ctl <- (k > 0) ? ctl PRINT_L(k-1)
           -> (k < sizel-1) ? ctl PRINT_L(k+1)
 BODY
@@ -139,8 +137,7 @@ PRINT_U(k) [profile = off]
   : descA(m, n)
 
   // Parameters
-READ  A   <- ddescA(m, n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+READ  A   <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
 CTL   ctl <- (k > 0) ? ctl PRINT_U(k-1)
           -> (k < sizeu-1) ? ctl PRINT_U(k+1)
 BODY

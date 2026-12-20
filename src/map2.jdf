@@ -59,8 +59,7 @@ map_l_in_Amn(m, n)   [profile = off]
 
   : descA(m, n)
 
-  READ A <- ddescA(m, n)  [ type      = %{ return ADTT_MEM_IN(A, m, n); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+  READ A <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
          -> (trans == plasma_notrans) ? A MAP_L(m, n)
          -> (trans != plasma_notrans) ? A MAP_U(n, m)
 
@@ -79,12 +78,10 @@ MAP_L(m, n)  [profile = off]
   : descB(m, n)
 
   // Parameters
-  READ  A <- (trans == plasma_notrans) ? A map_l_in_Amn(m, n) [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-          <- (trans != plasma_notrans) ? A map_u_in_Amn(n, m) [ type_remote = %{ return ADTT_REMOTE(A, n, m); %} ]
-  RW    B <- ddescB(m, n)  [ type      = %{ return ADTT_MEM_IN(B, m, n); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
-          -> ddescB(m, n)  [ type      = %{ return ADTT_MEM_OUT(B, B, m, n); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
+  READ  A <- (trans == plasma_notrans) ? A map_l_in_Amn(m, n) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+          <- (trans != plasma_notrans) ? A map_u_in_Amn(n, m) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, m)); %} ]
+  RW    B <- ddescB(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, n)); %} ]
+          -> ddescB(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, n)->opaque_dtt); %} ]
 
 BODY
 {
@@ -103,8 +100,7 @@ map_u_in_Amn(m, n)  [profile = off]
 
   : descA(m, n)
 
-  READ A <- ddescA(m, n)  [ type      = %{ return ADTT_MEM_IN(A, m, n); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+  READ A <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
          -> (trans == plasma_notrans) ? A MAP_U(m, n)
          -> (trans != plasma_notrans) ? A MAP_L(n, m)
 
@@ -123,12 +119,10 @@ MAP_U(m, n)  [profile = off]
   : descB(m, n)
 
   // Parameters
-  READ  A <- (trans == plasma_notrans) ? A map_u_in_Amn(m, n) [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-          <- (trans != plasma_notrans) ? A map_l_in_Amn(n, m) [ type_remote = %{ return ADTT_REMOTE(A, n, m); %} ]
-  RW    B <- ddescB(m, n)  [ type      = %{ return ADTT_MEM_IN(B, m, n); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
-          -> ddescB(m, n)  [ type      = %{ return ADTT_MEM_OUT(B, B, m, n); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
+  READ  A <- (trans == plasma_notrans) ? A map_u_in_Amn(m, n) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+          <- (trans != plasma_notrans) ? A map_l_in_Amn(n, m) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, m)); %} ]
+  RW    B <- ddescB(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, n)); %} ]
+          -> ddescB(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, n)->opaque_dtt); %} ]
 
 BODY
 {
@@ -146,8 +140,7 @@ map_diag_in_Akk(k)  [profile = off]
 
   : descA(k, k)
 
-  READ A <- ddescA(k, k)  [ type      = %{ return ADTT_MEM_IN(A, k, k); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+  READ A <- ddescA(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
          -> A MAP_DIAG(k)
 
 BODY
@@ -164,11 +157,9 @@ MAP_DIAG(k) [profile = off]
   : descB(k, k)
 
   // Parameters
-  READ  A <- A map_diag_in_Akk(k) [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  RW    B <- ddescB(k, k)  [ type      = %{ return ADTT_MEM_IN(B, k, k); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(B, k, k); %} ]
-          -> ddescB(k, k)  [ type      = %{ return ADTT_MEM_OUT(B, B, k, k); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(B, k, k); %} ]
+  READ  A <- A map_diag_in_Akk(k) [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+  RW    B <- ddescB(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, k, k)); %} ]
+          -> ddescB(k, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, k, k)->opaque_dtt); %} ]
 
 BODY
 {

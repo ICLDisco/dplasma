@@ -51,13 +51,11 @@ zherk(n, k) [flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descC, n), CLEAN_NB
   /* Locality */
   : descC(n,n)
 
-  READ  A    <- A zherk_in_data_A0(n, k)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
-  RW    C    <- ((k>=1)) ? C zherk(n, k-1)  [ type_remote = %{ return ADTT_REMOTE(C, n, n); %} ]
-             <- ((0==k)) ? ddescC(n,n)  [ type        = %{ return ADTT_MEM_IN(C, n, n); %}
-                                          type_data   = %{ return ADTT_MEM_IN_DATA(C, n, n); %} ]
+  READ  A    <- A zherk_in_data_A0(n, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, k)); %} ]
+  RW    C    <- ((k>=1)) ? C zherk(n, k-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(C, n, n)); %} ]
+             <- ((0==k)) ? ddescC(n,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(C, n, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(C, n, n)); %} ]
              -> ((descA->nt>=(k+2))) ? C zherk(n, k+1)
-             -> ((descA->nt==(k+1))) ? ddescC(n,n)  [ type        = %{ return ADTT_MEM_OUT(C, C, n, n); %}
-                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(C, n, n); %} ]
+             -> ((descA->nt==(k+1))) ? ddescC(n,n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, C, n, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(C, n, n)->opaque_dtt); %} ]
 
 BODY
 {
@@ -85,8 +83,7 @@ zherk_in_data_A0(n, k) [profile = off]
   /* Locality */
   : descA(n,k)
 
-  READ  A    <- ddescA(n,k)  [ type        = %{ return ADTT_MEM_IN(A, n, k); %}
-                               type_data   = %{ return ADTT_MEM_IN_DATA(A, n, k); %} ]
+  READ  A    <- ddescA(n,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, n, k)); %} ]
              -> A zherk(n, k)
 
 BODY
@@ -104,13 +101,11 @@ zgemm(n, m, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_
   /* Locality */
   : descC(m,n)
 
-  READ  A    <- A zgemm_in_data_A0(m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-  READ  B    <- B zgemm_in_data_A1(n, k)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
-  RW    C    <- ((0==k)) ? ddescC(m,n)  [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
-                                          type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
-             <- ((k>=1)) ? C zgemm(n, m, k-1)  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
-             -> ((descA->nt==(k+1))) ? ddescC(m,n)  [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
-                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
+  READ  A    <- A zgemm_in_data_A0(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+  READ  B    <- B zgemm_in_data_A1(n, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, k)); %} ]
+  RW    C    <- ((0==k)) ? ddescC(m,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(C, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(C, m, n)); %} ]
+             <- ((k>=1)) ? C zgemm(n, m, k-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(C, m, n)); %} ]
+             -> ((descA->nt==(k+1))) ? ddescC(m,n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, C, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(C, m, n)->opaque_dtt); %} ]
              -> ((descA->nt>=(k+2))) ? C zgemm(n, m, k+1)
 
 BODY
@@ -143,8 +138,7 @@ zgemm_in_data_A1(n, k) [profile = off]
   /* Locality */
   : descA(n,k)
 
-  READ  B    <- ddescA(n,k)  [ type        = %{ return ADTT_MEM_IN(A, n, k); %}
-                               type_data   = %{ return ADTT_MEM_IN_DATA(A, n, k); %} ]
+  READ  B    <- ddescA(n,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, n, k)); %} ]
              -> B zgemm(n, (n+1)..(descC->mt-1), k)
 
 BODY
@@ -161,8 +155,7 @@ zgemm_in_data_A0(m, k) [profile = off]
   /* Locality */
   : descA(m,k)
 
-  READ  A    <- ddescA(m,k)  [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
-                               type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+  READ  A    <- ddescA(m,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
              -> A zgemm(0..(descC->mt-2), m, k)
 
 BODY
