@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  */
@@ -17,6 +18,56 @@
 #include "parsec/utils/show_help.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+
+int dplasma_register_gpu_handles(void)
+{
+    int gpu_count = 0;
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    for( unsigned int index = 0; index < parsec_nb_devices; index++ ) {
+        parsec_device_module_t *device = parsec_mca_device_get(index);
+        if( NULL == device ) continue;
+#if defined(DPLASMA_HAVE_CUDA)
+        if( PARSEC_DEV_CUDA == device->type ) {
+            if( PARSEC_INFO_ID_UNDEFINED == dplasma_dtd_cuda_infoid ) {
+                dplasma_dtd_cuda_infoid = parsec_info_register(&parsec_per_stream_infos,
+                    "DPLASMA::CUDA::HANDLES", dplasma_destroy_cuda_handles, NULL,
+                    dplasma_create_cuda_handles, NULL, NULL);
+                PARSEC_CHECK_ERROR(dplasma_dtd_cuda_infoid, "register CUDA handles");
+            }
+            gpu_count++;
+        }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+        if( PARSEC_DEV_HIP == device->type ) {
+            if( PARSEC_INFO_ID_UNDEFINED == dplasma_dtd_hip_infoid ) {
+                dplasma_dtd_hip_infoid = parsec_info_register(&parsec_per_stream_infos,
+                    "DPLASMA::HIP::HANDLES", dplasma_destroy_hip_handles, NULL,
+                    dplasma_create_hip_handles, NULL, NULL);
+                PARSEC_CHECK_ERROR(dplasma_dtd_hip_infoid, "register HIP handles");
+            }
+            gpu_count++;
+        }
+#endif
+    }
+#endif
+    return gpu_count;
+}
+
+void dplasma_unregister_gpu_handles(void)
+{
+#if defined(DPLASMA_HAVE_CUDA)
+    if( PARSEC_INFO_ID_UNDEFINED != dplasma_dtd_cuda_infoid ) {
+        parsec_info_unregister(&parsec_per_stream_infos, dplasma_dtd_cuda_infoid, NULL);
+        dplasma_dtd_cuda_infoid = PARSEC_INFO_ID_UNDEFINED;
+    }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_INFO_ID_UNDEFINED != dplasma_dtd_hip_infoid ) {
+        parsec_info_unregister(&parsec_per_stream_infos, dplasma_dtd_hip_infoid, NULL);
+        dplasma_dtd_hip_infoid = PARSEC_INFO_ID_UNDEFINED;
+    }
+#endif
+}
 
 #if defined(PARSEC_HAVE_MPI)
 /*

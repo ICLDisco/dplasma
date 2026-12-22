@@ -205,7 +205,7 @@ parsec_matrix_block_cyclic_lap_init(parsec_matrix_block_cyclic_t *dc,
                                            m, n, P, Q, kp, kq, ip, jq, lm, ln);
 }
 
-/* Paste code to allocate a matrix in desc if cond_init is true */
+/* Register the allocation once, before any PTG or DTD taskpool uses it. */
 #define PASTE_CODE_ALLOCATE_MATRIX(DC, COND, TYPE, INIT_PARAMS)      \
     TYPE##_t DC;                                                     \
     if(COND) {                                                          \
@@ -214,7 +214,20 @@ parsec_matrix_block_cyclic_lap_init(parsec_matrix_block_cyclic_t *dc,
                                         (size_t)DC.super.bsiz *      \
                                         (size_t)parsec_datadist_getsizeoftype(DC.super.mtype)); \
         parsec_data_collection_set_key((parsec_data_collection_t*)&DC, #DC);          \
+        int register_rc = parsec_data_collection_register_memory(      \
+            &DC.super.super, PARSEC_DEVICES_ALL);                      \
+        PARSEC_CHECK_ERROR(register_rc, "register " #DC);              \
     }
+
+/* Destroy the taskpools first: a retained registration cannot be removed. */
+#define PASTE_CODE_FREE_MATRIX(DC) do {                                \
+    int unregister_rc = parsec_data_collection_unregister_memory(      \
+        &(DC).super.super, PARSEC_DEVICES_ALL);                         \
+    PARSEC_CHECK_ERROR(unregister_rc, "unregister " #DC);               \
+    parsec_data_free((DC).mat);                                        \
+    (DC).mat = NULL;                                                   \
+    parsec_tiled_matrix_destroy(&(DC).super);                          \
+} while (0)
 
 #define PASTE_CODE_ENQUEUE_KERNEL(PARSEC, KERNEL, PARAMS)               \
     SYNC_TIME_START();                                                   \

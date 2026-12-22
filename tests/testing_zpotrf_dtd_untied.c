@@ -470,18 +470,14 @@ int main(int argc, char **argv)
                             (parsec_tiled_matrix_t *)&dcX);
 
         /* Cleanup */
-        parsec_data_free(dcA0.mat); dcA0.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0 );
-        parsec_data_free(dcB.mat); dcB.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB );
-        parsec_data_free(dcX.mat); dcX.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX );
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
     }
 
     parsec_dtd_free_arena_datatype(parsec, TILE_FULL);
     parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcA );
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+    PASTE_CODE_FREE_MATRIX(dcA);
 
     cleanup_parsec(parsec, iparam);
     return ret;
@@ -550,6 +546,5 @@ static void warmup_zpotrf(int rank, dplasma_enum_t uplo, int random_seed, parsec
         parsec_devices_release_memory();
     }
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
+    PASTE_CODE_FREE_MATRIX(dcA);
 }

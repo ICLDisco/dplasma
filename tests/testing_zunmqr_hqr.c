@@ -2,6 +2,7 @@
  * Copyright (c) 2009-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -59,8 +60,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
         info_ortho=0;
     }
 
-    parsec_data_free(Id.mat);
-    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&Id);
+    PASTE_CODE_FREE_MATRIX(Id);
     return info_ortho;
 }
 
@@ -218,22 +218,16 @@ int main(int argc, char ** argv)
             }
         }
 
-        parsec_data_free(dcC0.mat);
-        parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcC0);
-        parsec_data_free(dcC.mat);
-        parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcC);
+        PASTE_CODE_FREE_MATRIX(dcC0);
+        PASTE_CODE_FREE_MATRIX(dcC);
     }
 
     dplasma_hqr_finalize( &qrtree );
 
-    parsec_data_free(dcA.mat);
-    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcA);
-    parsec_data_free(dcTS.mat);
-    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcTS);
-    parsec_data_free(dcTT.mat);
-    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcTT);
-    parsec_data_free(dcQ.mat);
-    parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&dcQ);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcTS);
+    PASTE_CODE_FREE_MATRIX(dcTT);
+    PASTE_CODE_FREE_MATRIX(dcQ);
 
     cleanup_parsec(parsec, iparam);
 

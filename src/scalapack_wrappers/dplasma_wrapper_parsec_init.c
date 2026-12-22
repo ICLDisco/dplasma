@@ -6,6 +6,7 @@
  */
 
 #include "common.h"
+#include "dplasmaaux.h"
 
 
 static void parsec_init_wrapper_internal(){
@@ -35,6 +36,7 @@ static void parsec_init_wrapper_internal(){
 #endif
 
     parsec_ctx = parsec_init(ncores, NULL, NULL);
+    dplasma_register_gpu_handles();
 
 #ifdef MEASURE_INTERNAL_TIMES
     SYNC_TIME_PRINT(rank, ("PaRSEC initialized\n"));
@@ -55,6 +57,7 @@ static void parsec_fini_wrapper_internal(){
 #endif
 
 	if( parsec_ctx != NULL ){
+	    dplasma_unregister_gpu_handles();
 	    parsec_fini(&parsec_ctx);
 	}
 }

@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -111,18 +112,14 @@ int main(int argc, char *argv[])
             MPI_Type_free(&bidiagband_dtt);
         }
 
-        parsec_data_free(dcLA.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcLA);
-        parsec_data_free(dcLAcpy.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcLAcpy);
-        parsec_data_free(dcAcpy.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcAcpy);
+        PASTE_CODE_FREE_MATRIX(dcLA);
+        PASTE_CODE_FREE_MATRIX(dcLAcpy);
+        PASTE_CODE_FREE_MATRIX(dcAcpy);
 #endif  /* defined(PARSEC_HAVE_MPI) */
     }
     dplasma_zhbrdt_Destruct( PARSEC_zhbrdt );
 
-    parsec_data_free(dcA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+    PASTE_CODE_FREE_MATRIX(dcA);
 
     cleanup_parsec(parsec, iparam);
 

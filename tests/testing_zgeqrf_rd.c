@@ -2,6 +2,7 @@
  * Copyright (c) 2009-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -131,14 +132,10 @@ int main(int argc, char ** argv)
                                    (parsec_tiled_matrix_t *)&dcB,
                                    (parsec_tiled_matrix_t *)&dcX);
 
-        parsec_data_free(dcA0.mat);
-        parsec_data_free(dcQ.mat);
-        parsec_data_free(dcB.mat);
-        parsec_data_free(dcX.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcQ);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX);
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcQ);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
     }
 
     parsec_matrix_tabular_destroy( &dcA );
@@ -199,8 +196,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
         info_ortho=0;
     }
 
-    parsec_data_free(Id.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Id);
+    PASTE_CODE_FREE_MATRIX(Id);
     return info_ortho;
 }
 
@@ -248,8 +244,7 @@ check_factorization(parsec_context_t *parsec, int loud,
                    1.0, (parsec_tiled_matrix_t *)&Residual);
 
     /* Free R */
-    parsec_data_free(R.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&R);
+    PASTE_CODE_FREE_MATRIX(R);
 
     Rnorm = dplasma_zlange(parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&Residual);
     Anorm = dplasma_zlange(parsec, dplasmaInfNorm, Aorig);
@@ -271,8 +266,7 @@ check_factorization(parsec_context_t *parsec, int loud,
         info_factorization = 0;
     }
 
-    parsec_data_free(Residual.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Residual);
+    PASTE_CODE_FREE_MATRIX(Residual);
     return info_factorization;
 }
 

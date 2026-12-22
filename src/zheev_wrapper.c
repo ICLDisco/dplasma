@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -30,6 +31,7 @@ typedef struct zheev_ctx_s {
     parsec_diag_band_to_rect_taskpool_t *band2rect;
     parsec_taskpool_t                 *zhbrdt;
     parsec_matrix_block_cyclic_t      *T;
+    int                                workspace_registered;
 } zheev_ctx_t;
 
 static zheev_ctx_t *zheev_ctx_list = NULL;
@@ -110,6 +112,7 @@ dplasma_zheev_New(dplasma_enum_t jobz, dplasma_enum_t uplo,
                                      (size_t)parsec_datadist_getsizeoftype(T->super.mtype));
         parsec_data_collection_set_key((parsec_data_collection_t*)T, "zheev_dcT");
 
+        int workspace_registered = dplasma_register_workspace(&T->super);
         zherbt_obj = (parsec_taskpool_t*)dplasma_zherbt_New( uplo, ib, A, (parsec_tiled_matrix_t*)T );
         band2rect_obj = parsec_diag_band_to_rect_new((parsec_matrix_sym_block_cyclic_t*)A, (parsec_matrix_block_cyclic_t*)W,
                 A->mt, A->nt, A->mb, A->nb, sizeof(dplasma_complex64_t));
@@ -129,6 +132,7 @@ dplasma_zheev_New(dplasma_enum_t jobz, dplasma_enum_t uplo,
         ctx->band2rect = band2rect_obj;
         ctx->zhbrdt    = zhbrdt_obj;
         ctx->T         = T;
+        ctx->workspace_registered = workspace_registered;
         pthread_mutex_lock(&zheev_ctx_lock);
         ctx->next = zheev_ctx_list;
         zheev_ctx_list = ctx;
@@ -191,6 +195,7 @@ dplasma_zheev_Destruct( parsec_taskpool_t *tp )
     dplasma_matrix_del2arena( &ctx->band2rect->arenas_datatypes[PARSEC_diag_band_to_rect_DEFAULT_ADT_IDX] );
     parsec_taskpool_free( &ctx->band2rect->super );
 
+    dplasma_unregister_workspace(&ctx->T->super, ctx->workspace_registered);
     parsec_data_free(ctx->T->mat);
     parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)ctx->T);
     free(ctx->T);

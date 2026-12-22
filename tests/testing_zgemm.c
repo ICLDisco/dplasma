@@ -2,6 +2,7 @@
  * Copyright (c) 2009-2025 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -102,10 +103,8 @@ int main(int argc, char ** argv)
             parsec_devices_reset_load(parsec);
         }
 
-        parsec_data_free(dcA.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-        parsec_data_free(dcB.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
+        PASTE_CODE_FREE_MATRIX(dcA);
+        PASTE_CODE_FREE_MATRIX(dcB);
     }
     else {
         int Am, An, Bm, Bn;
@@ -176,10 +175,8 @@ int main(int argc, char ** argv)
 
                 if(loud) printf("Done\n");
 
-                parsec_data_free(dcA.mat);
-                parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-                parsec_data_free(dcB.mat);
-                parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
+                PASTE_CODE_FREE_MATRIX(dcA);
+                PASTE_CODE_FREE_MATRIX(dcB);
 
                 /* Check the solution */
                 info_solution = check_solution( parsec, (rank == 0) ? loud : 0,
@@ -203,8 +200,7 @@ int main(int argc, char ** argv)
         }
     }
 
-    parsec_data_free(dcC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC);
+    PASTE_CODE_FREE_MATRIX(dcC);
 
     cleanup_parsec(parsec, iparam);
 
@@ -297,12 +293,9 @@ static int check_solution( parsec_context_t *parsec, int loud,
     MPI_Bcast(&info_solution, 1, MPI_INT, 0, MPI_COMM_WORLD);
 #endif
 
-    parsec_data_free(dcA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_data_free(dcB.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-    parsec_data_free(dcC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcB);
+    PASTE_CODE_FREE_MATRIX(dcC);
 
     return info_solution;
 }
@@ -369,14 +362,26 @@ static void warmup_zgemm(int rank, int nodes, int random_seed, parsec_context_t 
         dplasma_zplrnt( parsec, 0, &dcA.super, Aseed);
         dplasma_zplrnt( parsec, 0, &dcB.super, Bseed);
         dplasma_zplrnt( parsec, 0, &dcC.super, Cseed);
-        dplasma_zgemm(parsec, tA, tB, alpha, &dcA.super, &dcB.super, beta, &dcC.super);
+        zgemm = dplasma_zgemm_New(tA, tB, alpha, &dcA.super, &dcB.super, beta, &dcC.super);
+        if( NULL == zgemm ) parsec_fatal("Cannot create the GPU warmup taskpool");
+        int rc = parsec_context_add_taskpool(parsec, zgemm);
+        PARSEC_CHECK_ERROR(rc, "enqueue GPU warmup");
+        dplasma_wait_until_completion(parsec);
+
+        /* A correct numerical result alone would not detect CPU fallback.
+         * Even after wait, the taskpool must still hold the registration
+         * of C on this device. The final free checks the converse. */
+        parsec_device_module_t *device = parsec_mca_device_get(did);
+        if( NULL != device->memory_is_registered && NULL != device->memory_register ) {
+            rc = parsec_data_collection_unregister_memory(&dcC.super.super, UINT32_C(1) << did);
+            if( PARSEC_ERR_BUSY != rc )
+                parsec_fatal("GEMM did not retain C on %s (unregister returned %d)", device->name, rc);
+        }
+        dplasma_zgemm_Destruct(zgemm);
         parsec_devices_release_memory();
     }
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( &dcA.super );
-    parsec_data_free(dcB.mat); dcB.mat = NULL;
-    parsec_tiled_matrix_destroy( &dcB.super );
-    parsec_data_free(dcC.mat); dcC.mat = NULL;
-    parsec_tiled_matrix_destroy( &dcC.super );
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcB);
+    PASTE_CODE_FREE_MATRIX(dcC);
 }

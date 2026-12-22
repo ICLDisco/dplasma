@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
@@ -10,6 +11,7 @@
 
 #include <lapacke.h>
 #include "dplasma.h"
+#include "dplasmaaux.h"
 #include "dplasma/types.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
@@ -165,6 +167,7 @@ dplasma_zlatms( parsec_context_t *parsec,
                                 (size_t)Q.super.bsiz *
                                 (size_t)parsec_datadist_getsizeoftype(Q.super.mtype));
     parsec_data_collection_set_key((parsec_data_collection_t*)&Q, "Q");
+    int basis_registered = dplasma_register_workspace(&Q.super);
 
     /* Init the T matrix */
     parsec_matrix_block_cyclic_init( &T, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
@@ -173,6 +176,7 @@ dplasma_zlatms( parsec_context_t *parsec,
                                 (size_t)T.super.bsiz *
                                 (size_t)parsec_datadist_getsizeoftype(T.super.mtype));
     parsec_data_collection_set_key((parsec_data_collection_t*)&T, "T");
+    int factor_registered = dplasma_register_workspace(&T.super);
 
     if ( mtxtype == dplasmaGeneral ) {
         if ( m >= n ) {
@@ -245,9 +249,11 @@ dplasma_zlatms( parsec_context_t *parsec,
                         (parsec_tiled_matrix_t*)&T, A );
     }
 
-    free(Q.mat);
+    dplasma_unregister_workspace(&Q.super, basis_registered);
+    parsec_data_free(Q.mat);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Q );
-    free(T.mat);
+    dplasma_unregister_workspace(&T.super, factor_registered);
+    parsec_data_free(T.mat);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&T );
 
     return 0;

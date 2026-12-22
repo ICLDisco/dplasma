@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "common.h"
@@ -193,6 +194,7 @@ void pdpotrf_w(char * UPLO,
                                       LLD_A, nloc_A);
     dcA_lapack.mat = A;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcA_lapack, "dcA_lapack");
+    uint32_t dcA_devices = register_lapack_matrix(&dcA_lapack);
 
 #ifdef CHECK_RESULTS
     int check=1;
@@ -280,17 +282,14 @@ void pdpotrf_w(char * UPLO,
                             (parsec_tiled_matrix_t *)&dcX);
 
         /* Cleanup */
-        parsec_data_free(dcA_out.mat); dcA_out.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA_out );
-        parsec_data_free(dcA0.mat); dcA0.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0 );
-        parsec_data_free(dcB.mat); dcB.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB );
-        parsec_data_free(dcX.mat); dcX.mat = NULL;
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX );
+        PASTE_CODE_FREE_MATRIX(dcA_out);
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
     }
 #endif
 
+    unregister_lapack_matrix(&dcA_lapack, dcA_devices);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcA);
 }
 

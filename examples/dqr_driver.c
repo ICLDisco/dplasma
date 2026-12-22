@@ -9,7 +9,9 @@
  *
  */
 #include "dplasma.h"
+#include "../src/dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+#include "parsec/utils/debug.h"
 #include <getopt.h>
 #include <math.h>
 #include <string.h>
@@ -117,6 +119,7 @@ int main(int argc, char ** argv)
     parsec = parsec_init(cores,
                          (0 < parsec_argc) ? &parsec_argc : NULL,
                          (0 < parsec_argc) ? &parsec_argv : NULL);
+    dplasma_register_gpu_handles();
 
     /** Declare a Matrix A as a (4, 1)-2D-Tile cyclic matrix of size M x N real
      *  doubles, tiled in tiles of mb x nb, and distributed over PxQ processes,
@@ -165,13 +168,19 @@ int main(int argc, char ** argv)
      */
     parsec_matrix_block_cyclic_init(&dcWork, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_TILE,
                               rank, ib, nb, dcA.super.lmt*ib, N, 0, 0,
-                              dcA.super.lmt*ib, P, world/P, N, 4, 1, 0, 0);
+                              dcA.super.lmt*ib, N, P, world/P, 4, 1, 0, 0);
     /** Give a name to this matrix, for debugging and tracing purposes */
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcWork, "Work");
     /** Allocate memory for the workspace */
     dcWork.mat = malloc((size_t)dcWork.super.nb_local_tiles *
                            (size_t)dcWork.super.bsiz *
                            (size_t)parsec_datadist_getsizeoftype(dcWork.super.mtype));
+
+    /* Register each allocation once, before the first taskpool uses it. */
+    int rc = parsec_data_collection_register_memory(&dcA.super.super, PARSEC_DEVICES_ALL);
+    PARSEC_CHECK_ERROR(rc, "register A");
+    rc = parsec_data_collection_register_memory(&dcWork.super.super, PARSEC_DEVICES_ALL);
+    PARSEC_CHECK_ERROR(rc, "register Work");
 
     /* Initialize the matrix A with random values, using the
      * blocking DPLASMA interface
@@ -208,6 +217,7 @@ int main(int argc, char ** argv)
         parsec_context_wait(parsec);
 
         gettimeofday(&end, NULL);
+        dplasma_dgeqrf_Destruct(PARSEC_dgeqrf);
         timersub(&end, &start, &diff);
 
         my_duration = (double)diff.tv_sec + (double)diff.tv_usec / 1e6;
@@ -230,13 +240,18 @@ int main(int argc, char ** argv)
         }
     }
 
-    /** Free matrices allocated for the operation */
+    /* A taskpool retains the registrations until it is destroyed. */
+    rc = parsec_data_collection_unregister_memory(&dcWork.super.super, PARSEC_DEVICES_ALL);
+    PARSEC_CHECK_ERROR(rc, "unregister Work");
+    rc = parsec_data_collection_unregister_memory(&dcA.super.super, PARSEC_DEVICES_ALL);
+    PARSEC_CHECK_ERROR(rc, "unregister A");
     free(dcA.mat);
     free(dcWork.mat);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcWork);
 
     /** Release resources used by the PaRSEC engine */
+    dplasma_unregister_gpu_handles();
     parsec_fini(&parsec);
 
 #if defined(PARSEC_HAVE_MPI)

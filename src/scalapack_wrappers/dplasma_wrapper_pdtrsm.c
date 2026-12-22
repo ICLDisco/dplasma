@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "common.h"
@@ -282,6 +283,7 @@ void pdtrsm_w( char* SIDE, char* UPLO, char* TRANS, char* DIAG,
                                      LLD_A, nloc_A);
     dcA_lapack.mat = A;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcA_lapack, "dcA_lapack");
+    uint32_t dcA_devices = register_lapack_matrix(&dcA_lapack);
 
     parsec_matrix_block_cyclic_t dcB_lapack;
     parsec_matrix_block_cyclic_lapack_init(&dcB_lapack, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_LAPACK,
@@ -296,6 +298,7 @@ void pdtrsm_w( char* SIDE, char* UPLO, char* TRANS, char* DIAG,
                                      LLD_B, nloc_B);
     dcB_lapack.mat = B;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcB_lapack, "dcB_lapack");
+    uint32_t dcB_devices = register_lapack_matrix(&dcB_lapack);
 
 #ifdef MEASURE_INTERNAL_TIMES
     PASTE_CODE_FLOPS(FLOPS_DTRSM, (side, (DagDouble_t)*M, (DagDouble_t)*N))
@@ -319,6 +322,8 @@ void pdtrsm_w( char* SIDE, char* UPLO, char* TRANS, char* DIAG,
     dcA = redistribute_lapack_output_cleanup(&dcA_lapack, dcA, 0, comm_A, rank_A, "redisA");
     dcB = redistribute_lapack_output_cleanup(&dcB_lapack, dcB, 1, comm_B, rank_B, "redisB");
 
+    unregister_lapack_matrix(&dcB_lapack, dcB_devices);
+    unregister_lapack_matrix(&dcA_lapack, dcA_devices);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcA);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcB);
 

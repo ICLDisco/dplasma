@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "dplasma_lapack_adtt.h"
@@ -475,21 +476,11 @@ static int32_t vpid_of_key(parsec_data_collection_t *desc, parsec_data_key_t key
     return ((parsec_data_collection_t*)ddc->dc_original)->vpid_of_key(((parsec_data_collection_t *)ddc->dc_original), key);
 }
 
-/* A NULL hook means the collection has no memory to register (as in PaRSEC). */
-static int register_memory(parsec_data_collection_t *desc, parsec_device_module_t *device)
+/* A wrapper changes the tile datatypes, not the registered storage. */
+static int memory_range(parsec_data_collection_t *desc, void **ptr, size_t *length)
 {
-    dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
-    parsec_data_collection_t *original = (parsec_data_collection_t *)ddc->dc_original;
-    if( NULL == original->register_memory ) return PARSEC_SUCCESS;
-    return original->register_memory(original, device);
-}
-
-static int unregister_memory(parsec_data_collection_t *desc, parsec_device_module_t *device)
-{
-    dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
-    parsec_data_collection_t *original = (parsec_data_collection_t *)ddc->dc_original;
-    if( NULL == original->unregister_memory ) return PARSEC_SUCCESS;
-    return original->unregister_memory(original, device);
+    dplasma_data_collection_t *ddc = (dplasma_data_collection_t *)desc;
+    return parsec_data_collection_memory_range(&ddc->dc_original->super, ptr, length);
 }
 
 static int key_to_string(parsec_data_collection_t * desc, parsec_data_key_t datakey, char * buffer, uint32_t buffer_size)
@@ -522,8 +513,7 @@ dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A
     dc->rank_of_key  = rank_of_key;
     dc->vpid_of_key  = vpid_of_key;
     dc->data_of_key  = data_of_key;
-    dc->register_memory   = register_memory;
-    dc->unregister_memory = unregister_memory;
+    dc->memory_range      = memory_range;
     dc->key_to_string     = key_to_string;
 
     ((parsec_data_collection_t *)ddc)->default_dtt = ((parsec_data_collection_t *)A)->default_dtt;

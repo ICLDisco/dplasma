@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2015-2016 Inria, CNRS (LaBRI - UMR 5800), University of
  *                         Bordeaux and Bordeaux INP. All rights reserved.
  *
@@ -381,21 +382,15 @@ int RunOneTest( parsec_context_t *parsec, int nodes, int cores, int rank, int lo
     if (rbidiag) {
         dplasma_hqr_finalize( &qrtre0 );
         free(subA);
-        parsec_data_free(dcTS0.mat);
-        parsec_data_free(dcTT0.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcTS0);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcTT0);
+        PASTE_CODE_FREE_MATRIX(dcTS0);
+        PASTE_CODE_FREE_MATRIX(dcTT0);
     }
 
-    parsec_data_free(dcA.mat);
-    parsec_data_free(dcTS.mat);
-    parsec_data_free(dcTT.mat);
-    parsec_data_free(dcBand.mat);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcTS);
+    PASTE_CODE_FREE_MATRIX(dcTT);
+    PASTE_CODE_FREE_MATRIX(dcBand);
 
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcTS);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcTT);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcBand);
 
     (void)cp; (void)NT;
 

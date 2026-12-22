@@ -2,6 +2,7 @@
  * Copyright (c) 2009-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -132,8 +133,7 @@ int main(int argc, char ** argv)
             }
         }
 
-        parsec_data_free(dcA.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+        PASTE_CODE_FREE_MATRIX(dcA);
     }
 
 #if defined(PRECISION_z) || defined(PRECISION_c)
@@ -195,14 +195,11 @@ int main(int argc, char ** argv)
             printf("***************************************************\n");
         }
 
-        parsec_data_free(dcA.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+        PASTE_CODE_FREE_MATRIX(dcA);
     }
 
-    parsec_data_free(dcC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC);
-    parsec_data_free(dcC0.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC0);
+    PASTE_CODE_FREE_MATRIX(dcC);
+    PASTE_CODE_FREE_MATRIX(dcC0);
 
     cleanup_parsec(parsec, iparam);
 
@@ -296,12 +293,9 @@ static int check_tr_solution( parsec_context_t *parsec, int loud,
     MPI_Bcast(&info_solution, 1, MPI_INT, 0, MPI_COMM_WORLD);
 #endif
 
-    parsec_data_free(localA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&localA);
-    parsec_data_free(localC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&localC);
-    parsec_data_free(localC2.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&localC2);
+    PASTE_CODE_FREE_MATRIX(localA);
+    PASTE_CODE_FREE_MATRIX(localC);
+    PASTE_CODE_FREE_MATRIX(localC2);
 
     return info_solution;
 }
@@ -382,12 +376,9 @@ static int check_ge_solution( parsec_context_t *parsec, int loud,
     MPI_Bcast(&info_solution, 1, MPI_INT, 0, MPI_COMM_WORLD);
 #endif
 
-    parsec_data_free(localA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&localA);
-    parsec_data_free(localC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&localC);
-    parsec_data_free(localC2.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&localC2);
+    PASTE_CODE_FREE_MATRIX(localA);
+    PASTE_CODE_FREE_MATRIX(localC);
+    PASTE_CODE_FREE_MATRIX(localC2);
 
     return info_solution;
 }

@@ -2,9 +2,11 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "common.h"
+#include "parsec/mca/device/device.h"
 
 parsec_context_t* parsec_ctx = NULL;
 
@@ -28,6 +30,27 @@ int count_PDPOTRF = 0;
 int count_PDTRMM = 0;
 int count_PDTRSM = 0;
 #endif
+
+uint32_t register_lapack_matrix(parsec_matrix_block_cyclic_t *matrix)
+{
+    uint32_t registered = 0;
+    for( unsigned int index = 0; index < parsec_nb_devices && index < 32; index++ ) {
+        parsec_device_module_t *device = parsec_mca_device_get(index);
+        if( NULL == device || NULL == device->memory_register ) continue;
+        uint32_t mask = UINT32_C(1) << index;
+        if( PARSEC_SUCCESS == parsec_data_collection_register_memory(&matrix->super.super, mask) )
+            registered |= mask;
+    }
+    return registered;
+}
+
+void unregister_lapack_matrix(parsec_matrix_block_cyclic_t *matrix, uint32_t devices)
+{
+    if( devices ) {
+        int rc = parsec_data_collection_unregister_memory(&matrix->super.super, devices);
+        PARSEC_CHECK_ERROR(rc, "unregister ScaLAPACK matrix");
+    }
+}
 
 parsec_matrix_block_cyclic_t *
 redistribute_lapack_input_internal(parsec_matrix_block_cyclic_t * dc_lapack,
@@ -73,8 +96,10 @@ redistribute_lapack_input_internal(parsec_matrix_block_cyclic_t * dc_lapack,
                     (size_t)dc_out->super.bsiz *
                     (size_t)parsec_datadist_getsizeoftype(dc_out->super.mtype));
         if(NULL != name) {
-            parsec_data_collection_set_key((parsec_data_collection_t*)&dc_out, name);
+            parsec_data_collection_set_key(&dc_out->super.super, name);
         }
+        int rc = parsec_data_collection_register_memory(&dc_out->super.super, PARSEC_DEVICES_ALL);
+        PARSEC_CHECK_ERROR(rc, "register redistributed matrix");
 
         REDIS_TIME_INI(comm);
 
@@ -129,8 +154,8 @@ redistribute_lapack_output_cleanup(parsec_matrix_block_cyclic_t * dc_lapack, par
           REDIS_TIME_FINI(comm, rank, name);
         }
         /* Clean up */
-        parsec_data_free(dc_redis->mat);
-        parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)dc_redis);
+        PASTE_CODE_FREE_MATRIX(*dc_redis);
+        free(dc_redis);
     }
 #endif
     return dc_lapack;

@@ -390,14 +390,10 @@ int main(int argc, char **argv)
             printf("Check cannot be performed when N > M\n");
         }
 
-        parsec_data_free(dcA0.mat);
-        parsec_data_free(dcQ.mat);
-        parsec_data_free(dcB.mat);
-        parsec_data_free(dcX.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcQ);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX);
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcQ);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
     }
 
     /* Cleaning data arrays we allocated for communication */
@@ -407,10 +403,8 @@ int main(int argc, char **argv)
     parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcA );
     parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcT );
 
-    parsec_data_free(dcA.mat);
-    parsec_data_free(dcT.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcT);
 
     cleanup_parsec(parsec, iparam);
 
@@ -466,8 +460,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
         info_ortho=0;
     }
 
-    parsec_data_free(Id.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Id);
+    PASTE_CODE_FREE_MATRIX(Id);
     return info_ortho;
 }
 
@@ -518,8 +511,7 @@ check_factorization(parsec_context_t *parsec, int loud,
                     1.0, (parsec_tiled_matrix_t *)&Residual);
 
     /* Free R */
-    parsec_data_free(R.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&R);
+    PASTE_CODE_FREE_MATRIX(R);
 
     Rnorm = dplasma_zlange(parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&Residual);
     Anorm = dplasma_zlange(parsec, dplasmaInfNorm, Aorig);
@@ -541,8 +533,7 @@ check_factorization(parsec_context_t *parsec, int loud,
         info_factorization = 0;
     }
 
-    parsec_data_free(Residual.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Residual);
+    PASTE_CODE_FREE_MATRIX(Residual);
     return info_factorization;
 }
 
@@ -661,9 +652,7 @@ static void warmup_zgeqrf(int rank, int random_seed, parsec_context_t *parsec)
         parsec_devices_release_memory();
     }
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
-    parsec_data_free(dcT.mat); dcT.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT );
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcT);
     parsec_devices_reset_load(parsec);
 }
