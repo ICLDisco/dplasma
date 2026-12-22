@@ -89,8 +89,7 @@ m = 0 .. descA->nt-1
 
 : descA(k, m)
 
-READ A <- ddescA(k, m)                   [ type        = %{ return ADTT_MEM_IN(A, k, m); %}
-                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, k, m); %} ]
+READ A <- ddescA(k, m)                   [ shape = %{ SHAPE_FROM_LOCAL(A, k, m); %} ]
        -> A GEMM(m, 0 .. descC->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla <- (k >= lookQ) ? ctla GEMM(m, 0 .. descC->nt-1, k-lookQ)
@@ -111,8 +110,7 @@ k = 0 .. descB->nt-1
 
 : descB(n, k)
 
-READ B <- ddescB(n, k)                   [ type        = %{ return ADTT_MEM_IN(B, n, k); %}
-                                           type_data   = %{ return ADTT_MEM_IN_DATA(B, n, k); %} ]
+READ B <- ddescB(n, k)                   [ shape = %{ SHAPE_FROM_LOCAL(B, n, k); %} ]
        -> B GEMM(0 .. descC->mt-1, n, k) /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctlb <- (k >= lookP) ? ctlb GEMM(0 .. descC->mt-1, n, k-lookP)
@@ -137,13 +135,11 @@ k = 0 .. descA->mt-1
 : descC(m, n)
 
 // Parameters
-READ A <- A READ_A(k, m)                              [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-READ B <- B READ_B(n, k)                              [ type_remote = %{ return ADTT_REMOTE(B, n, k); %} ]
-RW   C <- (k == 0)             ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
-                                                        type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
-       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
-       -> (k == (descA->mt-1)) ? ddescC(m, n)         [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
-                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
+READ A <- A READ_A(k, m)                              [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+READ B <- B READ_B(n, k)                              [ shape = %{ SHAPE_FROM_REMOTE(B, n, k); %} ]
+RW   C <- (k == 0)             ? ddescC(m, n)         [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
+       <- (k != 0)             ? C GEMM( m, n, k-1 )  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
+       -> (k == (descA->mt-1)) ? ddescC(m, n)         [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
        -> (k != (descA->mt-1)) ? C GEMM( m, n, k+1 )  /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla -> (k < (descA->mt-lookQ)) ? ctla READ_A(k+lookQ, m)

@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -91,11 +92,10 @@ swptrsm_u(k, n)
   /* Locality */
   : descB(k, n)
 
-  READ  A    <- A  swptrsm_u_in(k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-  READ  IP   <- IP swptrsm_u_in(k)  [ type_remote = %{ return ADTT_REMOTE(IPIV, k, k); %} ]
-  RW    C    <- Bshm selector(k, k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
-             -> ddescB(k, n)  [ type = %{ return ADTT_MEM_OUT(C, B, k, n); %}
-                                type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
+  READ  A    <- A  swptrsm_u_in(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+  READ  IP   <- IP swptrsm_u_in(k)  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, k, k); %} ]
+  RW    C    <- Bshm selector(k, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+             -> ddescB(k, n)  [ shape = %{ SHAPE_WRITE_TILE(C, B, k, n); %} ]
              -> ( k < (descB->mt-1) ) ? V zgemm(k, (k+1)..(descB->mt-1), n)
 
   CTL   ctl  <- ( k > 0 ) ? ctl tile2panel(k-1, n)
@@ -143,12 +143,10 @@ swptrsm_u_in(k)   [profile = off]
 
   : descA(k, k)
 
-  RW A  <- ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-        -> A swptrsm_u(k, 0..descB->nt-1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
+  RW A  <- ddescA(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+        -> A swptrsm_u(k, 0..descB->nt-1)  [ shape = %{ SHAPE_SEND(PARSEC_ztrsmpl_qrf_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
 
-  RW IP <- ddescIPIV(k,k)  [ type = %{ return ADTT_MEM_IN(IPIV, k, k); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(IPIV, k, k); %} ]
+  RW IP <- ddescIPIV(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(IPIV, k, k); %} ]
         -> IP swptrsm_u(k, 0..descB->nt-1)
 
   CTL ctl <- ctl inputs(k)
@@ -177,11 +175,11 @@ zgemm(k, m, n)
 
   : descB(m, n)
 
-  READ H   <- A zgemm_in(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-  READ V   <- C swptrsm_u(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+  READ H   <- A zgemm_in(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ V   <- C swptrsm_u(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
 
-  RW   C   <- (diagdom0 == 0) ? Bshm selector(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
-           <- !(diagdom0 == 0) ? A selector(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+  RW   C   <- (diagdom0 == 0) ? Bshm selector(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+           <- !(diagdom0 == 0) ? A selector(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
            -> A selector(k+1, m, n)
 
   CTL  ctl -> (diagdom1 == 0) ? ctl tile2panel(k, n)
@@ -213,8 +211,7 @@ zgemm_in(k, m)   [profile = off]
 
  : descA(m, k)
 
-  RW A <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+  RW A <- ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
        -> H zgemm(k, m, 0..descB->nt-1)
 
   CTL ctl <- ctl inputs(k)
@@ -248,11 +245,10 @@ zunmqr(k, i, n)
 
   : descB(m, n)
 
-  READ  A <- A zunmqr_in(k,i)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, m, k); %} ]
-  READ  T <- T zunmqr_in(k,i)  [ type_remote = %{ return ADTT_REMOTE(TS, m, k); %} ]
-  RW    C <- A selector(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
-          -> ( k == descA->mt-1 ) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_OUT(C, B, m, n); %}
-                                                    type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
+  READ  A <- A zunmqr_in(k,i)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, m, k)); %} ]
+  READ  T <- T zunmqr_in(k,i)  [ shape = %{ SHAPE_FROM_REMOTE(TS, m, k); %} ]
+  RW    C <- A selector(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+          -> ( k == descA->mt-1 ) ? ddescB(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, B, m, n); %} ]
           -> ((k <  descA->mt-1) & (nextm != descA->mt) ) ? A1 zttmqr(k, nextm, n)
           -> ((k <  descA->mt-1) & (nextm == descA->mt) ) ? A2 zttmqr(k, m,     n)
 
@@ -296,12 +292,10 @@ zunmqr_in(k,i)  [profile = off]
 
   : descA(m, k)
 
-  RW A <- ddescA(m,k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                         type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
-       -> A zunmqr(k, i, 0..descB->nt-1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, m, k); %} ]
+  RW A <- ddescA(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+       -> A zunmqr(k, i, 0..descB->nt-1)  [ shape = %{ SHAPE_SEND(PARSEC_ztrsmpl_qrf_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, m, k)); %} ]
 
-  RW T <- ddescTS(m,k)  [ type = %{ return ADTT_MEM_IN(TS, m, k); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(TS, m, k); %} ]
+  RW T <- ddescTS(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(TS, m, k); %} ]
        -> T zunmqr(k, i, 0..descB->nt-1)
 
   CTL ctl <- ctl inputs(k)
@@ -343,24 +337,24 @@ zttmqr(k, m, n)
 
   : descB(m, n)
 
-  RW   A1 <-  (prevp == descA->mt) ? C zunmqr( k, ip, n )  [ type_remote = %{ return ADTT_REMOTE(B, p, n); %} ]
-          <-  !(prevp == descA->mt) ? A1 zttmqr(k, prevp, n )  [ type_remote = %{ return ADTT_REMOTE(B, p, n); %} ]
+  RW   A1 <-  (prevp == descA->mt) ? C zunmqr( k, ip, n )  [ shape = %{ SHAPE_FROM_REMOTE(B, p, n); %} ]
+          <-  !(prevp == descA->mt) ? A1 zttmqr(k, prevp, n )  [ shape = %{ SHAPE_FROM_REMOTE(B, p, n); %} ]
 
           ->  (nextp != descA->mt) ? A1 zttmqr( k, nextp, n)
           -> ((nextp == descA->mt) & ( p == k ) ) ? A  zttmqr_out_A1(p, n)
           -> ((nextp == descA->mt) & ( p != k ) ) ? A2 zttmqr( k, p, n )
 
-  RW   A2 <-  (type == 0 ) ? A selector(k, m, n )  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
-          <- ((type != 0 ) && (prevm == descA->mt ) ) ? C  zunmqr(k, im, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
-          <- ((type != 0 ) && (prevm != descA->mt ) ) ? A1 zttmqr(k, prevm, n )  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+  RW   A2 <-  (type == 0 ) ? A selector(k, m, n )  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+          <- ((type != 0 ) && (prevm == descA->mt ) ) ? C  zunmqr(k, im, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+          <- ((type != 0 ) && (prevm != descA->mt ) ) ? A1 zttmqr(k, prevm, n )  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
 
           -> A selector(k+1, m, n)
 
 
-  READ V  <- (type == 0) ? A zttmqr_in(k,m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-          <- (type != 0) ? A zttmqr_in(k,m)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER, m, k); %} ]
+  READ V  <- (type == 0) ? A zttmqr_in(k,m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+          <- (type != 0) ? A zttmqr_in(k,m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, m, k)); %} ]
 
-  READ T  <- T zttmqr_in(k,m)  [ type_remote = %{ return ADTT_REMOTE(TT, m, k); %} ]
+  READ T  <- T zttmqr_in(k,m)  [ shape = %{ SHAPE_FROM_REMOTE(TT, m, k); %} ]
 
   CTL ctl ->  (k < (descB->mt-1)) && (diagdom == 0) ? ctl tile2panel(k, n)
 
@@ -415,13 +409,11 @@ zttmqr_in(k,m)  [profile = off]
 
   : descA(m, k)
 
-  RW A <- ddescA(m,k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                         type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+  RW A <- ddescA(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
        -> (type == 0) ? V zttmqr(k, m, 0..descB->nt-1)
-       -> (type != 0) ? V zttmqr(k, m, 0..descB->nt-1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER, m, k); %} ]
+       -> (type != 0) ? V zttmqr(k, m, 0..descB->nt-1)  [ shape = %{ SHAPE_SEND(PARSEC_ztrsmpl_qrf_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER, m, k)); %} ]
 
-  RW T <- ddescTT(m,k)  [ type = %{ return ADTT_MEM_IN(TT, m, k); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(TT, m, k); %} ]
+  RW T <- ddescTT(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(TT, m, k); %} ]
        -> T zttmqr(k, m, 0..descB->nt-1)
 
   CTL ctl <- ctl inputs(k)
@@ -439,9 +431,8 @@ zttmqr_out_A1(k, n) [profile = off]
 
   : descB(k, n)
 
-  RW A <- A1 zttmqr( k, prevp, n )  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
-       -> ddescB(k, n)  [ type = %{ return ADTT_MEM_OUT(A, B, k, n); %}
-                          type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
+  RW A <- A1 zttmqr( k, prevp, n )  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+       -> ddescB(k, n)  [ shape = %{ SHAPE_WRITE_TILE(A, B, k, n); %} ]
 
 BODY
 /* nothing */
@@ -494,16 +485,14 @@ selector(k,m,n)
 
   : descB(m,n)
 
-  RW    A   <-   (k == 0) ? ddescB(m,n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ] /* TODO: Mathieu maybe NULL ? */
-            <- ( (k != 0) && (did_lu == 1) ) ? C zgemm(k-1,m,n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
-            <- ( (k != 0) && (did_lu != 1) ) ? A2 zttmqr(k-1,m,n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+  RW    A   <-   (k == 0) ? ddescB(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ] /* TODO: Mathieu maybe NULL ? */
+            <- ( (k != 0) && (did_lu == 1) ) ? C zgemm(k-1,m,n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+            <- ( (k != 0) && (did_lu != 1) ) ? A2 zttmqr(k-1,m,n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
             -> ( (do_lu == 1) && (k != m) && !diagdom ) ? C zgemm(k,m,n)
             -> ( (do_lu != 1) && (type != 0) ) ? C zunmqr(k,i,n)
             -> ( (do_lu != 1) && (type == 0) ) ? A2 zttmqr(k,m,n)
 
-  RW   Bshm <- ddescB(m, n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
-                               type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+  RW   Bshm <- ddescB(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
             -> ( (do_lu == 1) && (k == m) && diagdom) ? C swptrsm_u(k,n)
             -> ( (do_lu == 1) && (k != m) && diagdom) ? C zgemm(k,m,n)
 

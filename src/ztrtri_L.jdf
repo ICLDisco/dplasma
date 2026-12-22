@@ -51,10 +51,9 @@ trtri_ztrsmR(k, m) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_M
 
   CTL   ctl  -> (k == 0) ? ctlr trtri_ztrtri(0)
 
-  READ  A    <- A ztrsm_in_A(k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
+  READ  A    <- A ztrsm_in_A(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
 
-  RW    B    <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                                type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+  RW    B    <- ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
                  /* Read Only tasks */
              -> (m == (k+1)) & (k < (descA->mt-2)) ? B trtri_zgemm(k+1, (m+1)..(descA->mt-1), k)
              -> (k > 0) ? A trtri_zgemm(k, m, 0..(k-1))
@@ -101,13 +100,13 @@ trtri_zgemm(k, m, n)  [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m)
     /* Wait until C is not used as A anymore */
   CTL   ctlC <- (n == (k-1)) ? ctlA trtri_zgemm(k-1, m, 0 .. (n-1))
 
-  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  A    <- B trtri_ztrsmR(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
-  READ  B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-             <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  READ  B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+             <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
 
-  RW    C    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-             <- (k >  (n+1)) ? C trtri_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+  RW    C    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             <- (k >  (n+1)) ? C trtri_zgemm(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
              -> (m == (k+1)) ? B trtri_ztrsmL(k+1, n)
              -> (m >  (k+1)) ? C trtri_zgemm(k+1, m, n)
@@ -152,11 +151,10 @@ trtri_ztrsmL(k, n) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB
     /* Release the trtri_ztrtri on A(k,k) */
   CTL   ctl  -> ctll trtri_ztrtri(k)
 
-  READ  A    <- A ztrsm_in_A(k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-  RW    B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-             <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-             -> ddescA(k, n)  [ type = %{ return ADTT_MEM_OUT(B, A, k, n); %}
-                                type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
+  READ  A    <- A ztrsm_in_A(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+  RW    B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+             <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+             -> ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(B, A, k, n); %} ]
 
 BODY
 {
@@ -186,11 +184,10 @@ ztrsm_in_A(k) [profile = off]
    * overwrites this very tile, so it takes it from here rather than reading
    * descA a second time: a tile with two entry points is not something the
    * runtime can relate, and the two views then race. */
-  READ  A    <- ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
-                               type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-             -> (k < descA->mt-1) ? A trtri_ztrsmR(k, (k+1)..(descA->mt-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
-             -> (k > 0) ? A trtri_ztrsmL(k, 0..(k-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
-             -> A trtri_ztrtri(k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
+  READ  A    <- ddescA(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+             -> (k < descA->mt-1) ? A trtri_ztrsmR(k, (k+1)..(descA->mt-1))  [ shape = %{ SHAPE_SEND(PARSEC_ztrtri_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
+             -> (k > 0) ? A trtri_ztrsmL(k, 0..(k-1))  [ shape = %{ SHAPE_SEND(PARSEC_ztrtri_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
+             -> A trtri_ztrtri(k)  [ shape = %{ SHAPE_SEND(PARSEC_ztrtri_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
 
 BODY
 {
@@ -209,9 +206,8 @@ trtri_ztrtri(k) [ flops = inline_c %{ return FLOPS_ZTRTRI(CLEAN_NB(descA, k)); %
   CTL   ctll  <-  (k > 0) ? ctl trtri_ztrsmL(k, 0 .. k-1)
 
   /* A enters the DAG only through ztrsm_in_A. */
-  RW    A    <- A ztrsm_in_A(k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-             -> ddescA(k,k)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %}
-                               type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k); %} ]
+  RW    A    <- A ztrsm_in_A(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+             -> ddescA(k,k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_LOWER, k, k), ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k)); %} ]
 
 BODY
 {

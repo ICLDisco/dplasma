@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> z c
  *
@@ -54,14 +55,12 @@ zher2k(n, k) [flops = inline_c %{ return FLOPS_ZHER2K(CLEAN_NB(descC, n), CLEAN_
   /* Locality */
   : descC(n,n)
 
-  READ  A    <- A in_data_A(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  READ  B    <- B in_data_B(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
-  RW    C    <- (k == 0) ? ddescC(n,n)  [ type        = %{ return ADTT_MEM_IN(C, n, n); %}
-                                          type_data   = %{ return ADTT_MEM_IN_DATA(C, n, n); %} ]
-             <- (k >  0) ? C zher2k(n, k-1)  [ type_remote = %{ return ADTT_REMOTE(C, n, n); %} ]
+  READ  A    <- A in_data_A(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  READ  B    <- B in_data_B(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+  RW    C    <- (k == 0) ? ddescC(n,n)  [ shape = %{ SHAPE_FROM_LOCAL(C, n, n); %} ]
+             <- (k >  0) ? C zher2k(n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, n); %} ]
              -> (k <  (descA->mt-1)) ? C zher2k(n, k+1)
-             -> (k == (descA->mt-1)) ? ddescC(n,n)  [ type        = %{ return ADTT_MEM_OUT(C, C, n, n); %}
-                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(C, n, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
 
 BODY
 {
@@ -91,11 +90,10 @@ zgemm_AB(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
   /* Locality */
   : descC(m,n)
 
-  READ  A    <- A in_data_A(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-  READ  B    <- B in_data_B(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
-  RW    C    <- (k == 0) ? ddescC(m, n)  [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
-                                           type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
-             <- (k >  0) ? C zgemm_BA(m, n, k-1)  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
+  READ  A    <- A in_data_A(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+  READ  B    <- B in_data_B(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+  RW    C    <- (k == 0) ? ddescC(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
+             <- (k >  0) ? C zgemm_BA(m, n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> C zgemm_BA(m, n, k)
 
 BODY
@@ -130,12 +128,11 @@ zgemm_BA(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
   /* Locality */
   : descC(m,n)
 
-  READ  A    <- B in_data_B(k, m)  [ type_remote = %{ return ADTT_REMOTE(B, k, m); %} ]
-  READ  B    <- A in_data_A(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  RW    C    <- C zgemm_AB(m, n, k)  [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
+  READ  A    <- B in_data_B(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, m); %} ]
+  READ  B    <- A in_data_A(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  RW    C    <- C zgemm_AB(m, n, k)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> (k <  (descA->mt-1)) ? C zgemm_AB(m, n, k+1)
-             -> (k == (descA->mt-1)) ? ddescC(m, n)  [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
-                                                       type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescC(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
 
 BODY
 {
@@ -168,8 +165,7 @@ in_data_A(m, n) [profile = off]
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- ddescA(m,n)  [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
-                               type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+  READ  A    <- ddescA(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
              -> A zher2k(n, m)
              -> A zgemm_AB(n, 0 .. n-1, m)
              -> B zgemm_BA(n+1 .. descC->mt-1, n, m)
@@ -188,8 +184,7 @@ in_data_B(m, n) [profile = off]
   /* Locality */
   : descB(m,n)
 
-  READ  B    <- ddescB(m,n)  [ type        = %{ return ADTT_MEM_IN(B, m, n); %}
-                               type_data   = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+  READ  B    <- ddescB(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
              -> B zher2k(n, m)
              -> B zgemm_AB(n+1 .. descC->mt-1, n, m)
              -> A zgemm_BA(n, 0 .. n-1, m)

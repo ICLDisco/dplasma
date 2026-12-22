@@ -80,8 +80,8 @@ parsec_seg_dc_t *parsec_seg_dc_new(parsec_tiled_matrix_t *A, int L, int ib, int 
                                    parsec_datatype_t dtype, size_t elem_size);
 void parsec_seg_dc_free(parsec_seg_dc_t *seg_dc);
 
-/* The datatype to use for the segment (m, n): for the type of a memory
- * dependency (type and type_data), and for the type_remote of any other. */
+/* The datatype to use for the segment (m, n): for both sides of the shape of
+ * a memory dependency, and for the data side of the shape of any other. */
 static inline const parsec_arena_datatype_t *
 SEG_ADT(const parsec_seg_dc_t *seg_dc, int m, int n)
 {

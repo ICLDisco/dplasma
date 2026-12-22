@@ -46,11 +46,9 @@ zgetrf_nopiv(k) [flops = inline_c%{ return FLOPS_ZGETRF(CLEAN_MB(descA, k), CLEA
   /* Locality */
   : descA(k,k)
 
-  RW  A <- (k == 0) ? ddescA(k,k)                                   [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
-                                                                      type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-        <- (k >  0) ? C zgemm(k-1, k, k)                            [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-        -> ddescA(k,k)                                              [ type        = %{ return ADTT_MEM_OUT(A, A, k, k); %}
-                                                                      type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
+  RW  A <- (k == 0) ? ddescA(k,k)                                   [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+        <- (k >  0) ? C zgemm(k-1, k, k)                            [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+        -> ddescA(k,k)                                              [ shape = %{ SHAPE_WRITE_TILE(A, A, k, k); %} ]
         -> (k < (descA->mt-1)) ? A ztrsm_l(k, (k+1)..(descA->mt-1)) /* dep OUT: rely on datacopy dtt for sending */
         -> (k < (descA->nt-1)) ? A ztrsm_u(k, (k+1)..(descA->nt-1)) /* dep OUT: rely on datacopy dtt for sending */
 
@@ -87,14 +85,12 @@ ztrsm_l(k, m) [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_MB(descA
   /* Locality */
   : descA(m, k)
 
-  READ  A   <- A zgetrf_nopiv(k)                                         [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  READ  A   <- A zgetrf_nopiv(k)                                         [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
 
-  RW    B   <- (k == 0) ? ddescA(m, k)                                   [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
-                                                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
-            <- (k >  0) ? C zgemm(k-1, m, k)                             [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  RW    B   <- (k == 0) ? ddescA(m, k)                                   [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+            <- (k >  0) ? C zgemm(k-1, m, k)                             [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
             -> (k < (descA->nt-1)) ? A zgemm(k, m, (k+1)..(descA->nt-1)) /* dep OUT: rely on datacopy dtt for sending */
-            -> ddescA(m,k)                                               [ type        = %{ return ADTT_MEM_OUT(B, A, m, k); %}
-                                                                           type_data   = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+            -> ddescA(m,k)                                               [ shape = %{ SHAPE_WRITE_TILE(B, A, m, k); %} ]
 
 BODY
 {
@@ -127,14 +123,12 @@ ztrsm_u(k, n) [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(descA,
   /* Locality */
   : descA(k,n)
 
-  READ  A   <- A zgetrf_nopiv(k)                                         [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  READ  A   <- A zgetrf_nopiv(k)                                         [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
 
-  RW    B   <- (k == 0) ? ddescA(k, n)                                   [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
-                                                                           type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-            <- (k >  0) ? C zgemm(k-1, k, n)                             [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  RW    B   <- (k == 0) ? ddescA(k, n)                                   [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
+            <- (k >  0) ? C zgemm(k-1, k, n)                             [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
             -> (k < (descA->mt-1)) ? B zgemm(k, (k+1)..(descA->mt-1), n) /* dep OUT: rely on datacopy dtt for sending */
-            -> ddescA(k, n)                                              [ type        = %{ return ADTT_MEM_OUT(B, A, k, n); %}
-                                                                           type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
+            -> ddescA(k, n)                                              [ shape = %{ SHAPE_WRITE_TILE(B, A, k, n); %} ]
 
 BODY
 {
@@ -169,13 +163,12 @@ zgemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_
   : descA(m, n)
 
 
-  READ  A   <- B ztrsm_l(k, m)                                      [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  A   <- B ztrsm_l(k, m)                                      [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
-  READ  B   <- B ztrsm_u(k, n)                                      [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  READ  B   <- B ztrsm_u(k, n)                                      [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
 
-  RW    C   <- (k == 0) ? ddescA(m, n)                              [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
-                                                                      type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-            <- (k >  0) ? C zgemm(k-1, m, n)                        [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+  RW    C   <- (k == 0) ? ddescA(m, n)                              [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+            <- (k >  0) ? C zgemm(k-1, m, n)                        [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
             -> ((m == (k+1)) && (n == (k+1))) ? A zgetrf_nopiv(k+1) /* dep OUT: rely on datacopy dtt for sending */
             -> ((m >  (k+1)) && (n == (k+1))) ? B ztrsm_l(k+1, m)   /* dep OUT: rely on datacopy dtt for sending */
             -> ((m == (k+1)) && (n >  (k+1))) ? B ztrsm_u(k+1, n)   /* dep OUT: rely on datacopy dtt for sending */

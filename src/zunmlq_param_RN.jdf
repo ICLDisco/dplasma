@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -71,15 +72,13 @@ zunmlq(k, i, m)
   /* Locality */
   : descB(m, p)
 
-  READ  A    <- A zunmlq_in(k, i)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_UPPER, k, p); %} ]
-  READ  T    <- T zunmlq_in(k, i)  [ type_remote = %{ return ADTT_REMOTE(TS, k, p); %} ]
-  RW    C    -> ( k == 0 ) ? ddescB(m, p)  [ type = %{ return ADTT_MEM_OUT(C, B, m, p); %}
-                                             type_data = %{ return ADTT_MEM_OUT_DATA(B, m, p); %} ]
+  READ  A    <- A zunmlq_in(k, i)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, k, p)); %} ]
+  READ  T    <- T zunmlq_in(k, i)  [ shape = %{ SHAPE_FROM_REMOTE(TS, k, p); %} ]
+  RW    C    -> ( k == 0 ) ? ddescB(m, p)  [ shape = %{ SHAPE_WRITE_TILE(C, B, m, p); %} ]
              -> ( k >  0 ) ? A2 zttmlq(k-1, m, p)
-             <- ( k == descA->nt-1 ) ? ddescB(m, p)  [ type = %{ return ADTT_MEM_IN(B, m, p); %}
-                                                       type_data = %{ return ADTT_MEM_IN_DATA(B, m, p); %} ]
-             <- ((k <  descA->nt-1) & (nextp != descA->nt) ) ? A1 zttmlq(k, m, nextp)  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
-             <- ((k <  descA->nt-1) & (nextp == descA->nt) ) ? A2 zttmlq(k, m, p    )  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
+             <- ( k == descA->nt-1 ) ? ddescB(m, p)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, p); %} ]
+             <- ((k <  descA->nt-1) & (nextp != descA->nt) ) ? A1 zttmlq(k, m, nextp)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, p); %} ]
+             <- ((k <  descA->nt-1) & (nextp == descA->nt) ) ? A2 zttmlq(k, m, p    )  [ shape = %{ SHAPE_FROM_REMOTE(B, m, p); %} ]
 
 BODY
 {
@@ -118,12 +117,10 @@ zunmlq_in(k,i)  [profile = off]
 
   : descA(k, p)
 
-  RW A <- ddescA(k, p)  [ type = %{ return ADTT_MEM_IN(A, k, p); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(A, k, p); %} ]
-       -> A zunmlq(k, i, 0 .. descB->mt-1)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_UPPER, k, p); %} ]
+  RW A <- ddescA(k, p)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, p); %} ]
+       -> A zunmlq(k, i, 0 .. descB->mt-1)  [ shape = %{ SHAPE_SEND(PARSEC_zunmlq_param_RN_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER, k, p)); %} ]
 
-  RW T <- ddescTS(k, p)  [ type = %{ return ADTT_MEM_IN(TS, k, p); %}
-                           type_data = %{ return ADTT_MEM_IN_DATA(TS, k, p); %} ]
+  RW T <- ddescTS(k, p)  [ shape = %{ SHAPE_FROM_LOCAL(TS, k, p); %} ]
        -> T zunmlq(k, i, 0 .. descB->mt-1)
 
 BODY
@@ -155,25 +152,23 @@ zttmlq(k, m, n)
   RW    A1   ->  (prevp == descA->nt) ? C zunmlq( k, ip, m )
              ->  !(prevp == descA->nt) ? A1 zttmlq(k, m, prevp )
 
-             <- ((nextp == descA->nt) & ( p == k ) ) ? A  zttmlq_out_B(p, m)  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
-             <- ((nextp == descA->nt) & ( p != k ) ) ? A2 zttmlq( k, m, p    )  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
-             <-  (nextp != descA->nt) ? A1 zttmlq( k, m, nextp)  [ type_remote = %{ return ADTT_REMOTE(B, m, p); %} ]
+             <- ((nextp == descA->nt) & ( p == k ) ) ? A  zttmlq_out_B(p, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, p); %} ]
+             <- ((nextp == descA->nt) & ( p != k ) ) ? A2 zttmlq( k, m, p    )  [ shape = %{ SHAPE_FROM_REMOTE(B, m, p); %} ]
+             <-  (nextp != descA->nt) ? A1 zttmlq( k, m, nextp)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, p); %} ]
 
-  RW    A2   -> ( (type  == 0 ) && (k     == 0        ) ) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_OUT(A2, B, m, n); %}
-                                                                            type_data = %{ return ADTT_MEM_OUT_DATA(B, m, n); %} ]
+  RW    A2   -> ( (type  == 0 ) && (k     == 0        ) ) ? ddescB(m, n)  [ shape = %{ SHAPE_WRITE_TILE(A2, B, m, n); %} ]
              -> ( (type  == 0 ) && (k     != 0        ) ) ? A2 zttmlq(k-1, m, n )
              -> ( (type  != 0 ) && (prevn == descA->nt ) ) ? C  zunmlq(k, in, m    )
              -> ( (type  != 0 ) && (prevn != descA->nt ) ) ? A1 zttmlq(k, m, prevn )
 
-             <-   (k == KT) ? ddescB( m, n )  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
-                                                type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
-             <- ( (k <  KT) && (type1 != 0 ) ) ? C  zunmlq( k+1, in1, m )  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
-             <- ( (k <  KT) && (type1 == 0 ) ) ? A2 zttmlq( k+1, m, n )  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+             <-   (k == KT) ? ddescB( m, n )  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
+             <- ( (k <  KT) && (type1 != 0 ) ) ? C  zunmlq( k+1, in1, m )  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+             <- ( (k <  KT) && (type1 == 0 ) ) ? A2 zttmlq( k+1, m, n )  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
 
-  READ  V    <- (type == 0) ? A zttmlq_in(k,n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-             <- (type != 0) ? A zttmlq_in(k,n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, n); %} ]
+  READ  V    <- (type == 0) ? A zttmlq_in(k,n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+             <- (type != 0) ? A zttmlq_in(k,n)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, n)); %} ]
 
-  READ  T    <- T zttmlq_in(k,n)  [ type_remote = %{ return ADTT_REMOTE(TT, k, n); %} ]
+  READ  T    <- T zttmlq_in(k,n)  [ shape = %{ SHAPE_FROM_REMOTE(TT, k, n); %} ]
 
 BODY
 {
@@ -226,13 +221,11 @@ zttmlq_in(k, n)  [profile = off]
 
   : descA(k, n)
 
-  RW A <- ddescA(k, n)  [ type = %{ return ADTT_MEM_IN(A, k, n); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+  RW A <- ddescA(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
        -> (type == 0) ? V zttmlq(k, 0..descB->mt-1, n)
-       -> (type != 0) ? V zttmlq(k, 0..descB->mt-1, n)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, n); %} ]
+       -> (type != 0) ? V zttmlq(k, 0..descB->mt-1, n)  [ shape = %{ SHAPE_SEND(PARSEC_zunmlq_param_RN_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, n)); %} ]
 
-  RW T <- ddescTT(k, n)  [ type = %{ return ADTT_MEM_IN(TT, k, n); %}
-                           type_data = %{ return ADTT_MEM_IN_DATA(TT, k, n); %} ]
+  RW T <- ddescTT(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(TT, k, n); %} ]
        -> T zttmlq(k, 0..descB->mt-1, n)
 
 BODY
@@ -249,8 +242,7 @@ zttmlq_out_B(k, m) [profile = off]
   : descB(m, k)
 
   RW A -> A1 zttmlq( k, m, prevp )
-       <- ddescB(m, k)  [ type = %{ return ADTT_MEM_IN(B, m, k); %}
-                          type_data = %{ return ADTT_MEM_IN_DATA(B, m, k); %} ]
+       <- ddescB(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, k); %} ]
 
 BODY
 {

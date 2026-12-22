@@ -3,7 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
- * Copyright (c) 2026      NVIDIA Corporation. All rights reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -50,9 +50,8 @@ potrf_zpotrf(k)
   /* Locality */
   : descA(k,k)
 
-  RW    A    <- (k == 0) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-             <- !(k == 0) ? B potrf_zherk(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    A    <- (k == 0) ? ddescA(k, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+             <- !(k == 0) ? B potrf_zherk(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
              -> A potrf_ztrsm(k, (k+1)..(descA->nt-1))
              -> A trtri_ztrsmR(k, 0..(k-1))
              -> A trtri_ztrsmL(k, (k+1)..(descA->nt-1))
@@ -138,10 +137,9 @@ potrf_ztrsm(k, m)
   /* Locality */
   : descA(k,m)
 
-  READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  RW    B    <- (k == 0) ? ddescA(k, m)  [ type = %{ return ADTT_MEM_IN(A, k, m); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(A, k, m); %} ]
-             <- !(k == 0) ? C potrf_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
+  READ  A    <- A potrf_zpotrf(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  RW    B    <- (k == 0) ? ddescA(k, m)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, m); %} ]
+             <- !(k == 0) ? C potrf_zgemm(k-1, m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
              -> A potrf_zherk(k, m)
              -> A potrf_zgemm(k, (m+1)..(descA->nt-1), m)
              -> B potrf_zgemm(k, m, (k+1)..(m-1))
@@ -220,10 +218,9 @@ potrf_zherk(k, m)
   /* Locality */
   : descA(m,m)
 
-  READ  A    <- B potrf_ztrsm(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-  RW    B    <- (k == 0) ? ddescA(m, m)  [ type = %{ return ADTT_MEM_IN(A, m, m); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(A, m, m); %} ]
-             <- !(k == 0) ? B potrf_zherk(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
+  READ  A    <- B potrf_ztrsm(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+  RW    B    <- (k == 0) ? ddescA(m, m)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, m); %} ]
+             <- !(k == 0) ? B potrf_zherk(k-1, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, m); %} ]
              -> (m == (k+1)) ? A potrf_zpotrf(m)
              -> !(m == (k+1)) ? B potrf_zherk(k+1, m)
 
@@ -306,11 +303,10 @@ potrf_zgemm(k, m, n)
   /* Locality */
   : descA(n,m)
 
-  READ  A    <- B potrf_ztrsm(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  READ  B    <- B potrf_ztrsm(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-  RW    C    <- (k == 0) ? ddescA(n, m)  [ type = %{ return ADTT_MEM_IN(A, n, m); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(A, n, m); %} ]
-             <- !(k == 0) ? C potrf_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, n, m); %} ]
+  READ  A    <- B potrf_ztrsm(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  READ  B    <- B potrf_ztrsm(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+  RW    C    <- (k == 0) ? ddescA(n, m)  [ shape = %{ SHAPE_FROM_LOCAL(A, n, m); %} ]
+             <- !(k == 0) ? C potrf_zgemm(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, m); %} ]
              -> (n == (k+1)) ? B potrf_ztrsm(n, m)
              -> !(n == (k+1)) ? C potrf_zgemm(k+1, m, n)
 
@@ -397,8 +393,8 @@ trtri_ztrsmL(k, n)
   /* Locality */
   : descA(k,n)
 
-  READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  RW    B    <- B potrf_ztrsm(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  READ  A    <- A potrf_zpotrf(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  RW    B    <- B potrf_ztrsm(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
              -> (n == (k+1)) ? A trtri_zgemm(n, n-1, (n+1)..(descA->nt-1))
              -> (n == (k+1)) ? B trtri_ztrsmR(n, n-1)
              -> (n >  (k+1)) ? C trtri_zgemm(k+1, k, n)
@@ -486,11 +482,11 @@ trtri_zgemm(k, m, n)
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- (k == (m+1)) ? B trtri_ztrsmL(m+1-1, m+1)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-  READ  B    <- B trtri_ztrsmL(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  RW    C    <- (k == (m+1)) ? B trtri_ztrsmL(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+  READ  A    <- (k == (m+1)) ? B trtri_ztrsmL(m+1-1, m+1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ  B    <- B trtri_ztrsmL(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  RW    C    <- (k == (m+1)) ? B trtri_ztrsmL(m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
              -> (n == (k+1)) ? B trtri_ztrsmR(n, m)
              -> !(n == (k+1)) ? C trtri_zgemm(k+1, m, n)
              -> (n == (k+1)) ? A trtri_zgemm(n, m, (n+1)..(descA->nt-1))
@@ -579,9 +575,9 @@ trtri_ztrsmR(k, m)
   /* Locality */
   : descA(m,k)
 
-  READ  A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  RW    B    <- (k == (m+1)) ? B trtri_ztrsmL(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  A    <- A potrf_zpotrf(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  RW    B    <- (k == (m+1)) ? B trtri_ztrsmL(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+             <- !(k == (m+1)) ? C trtri_zgemm(k-1, m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
              -> A lauum_zherk(k, m)
              -> B lauum_ztrmm(k, m)
              -> A lauum_zgemm(k, m, (m+1)..(k-1))
@@ -662,7 +658,7 @@ trtri_ztrtri(k)
   /* Locality */
   : descA(k,k)
 
-  RW    A    <- A potrf_zpotrf(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    A    <- A potrf_zpotrf(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
              -> A lauum_zlauum(k)
              -> A lauum_ztrmm(k, 0..(k-1))
 
@@ -695,12 +691,11 @@ lauum_zherk(k, m)
   /* Locality */
   : descA(m,m)
 
-  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-  RW    B    <- (k == (m+1)) ? A lauum_zlauum(k-1)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
-             <- !(k == (m+1)) ? B lauum_zherk(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, m); %} ]
+  READ  A    <- B trtri_ztrsmR(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  RW    B    <- (k == (m+1)) ? A lauum_zlauum(k-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, m); %} ]
+             <- !(k == (m+1)) ? B lauum_zherk(k-1, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, m); %} ]
              -> (k <  (descA->nt-1)) ? B lauum_zherk(k+1, m)
-             -> (k == (descA->nt-1)) ? ddescA(m, m)  [ type = %{ return ADTT_MEM_OUT(B, A, m, m); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, m); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(m, m)  [ shape = %{ SHAPE_WRITE_TILE(B, A, m, m); %} ]
 
   CTL   ctl8 -> ctl8 lauum_ztrmm(k, m)
 
@@ -778,12 +773,11 @@ lauum_zgemm(k, m, n)
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-  READ  B    <- B trtri_ztrsmR(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
-  RW    C    <- (k == (n+1)) ? B lauum_ztrmm(k-1, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-             <- !(k == (n+1)) ? C lauum_zgemm(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-             -> (k == (descA->nt-1)) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(C, A, m, n); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
+  READ  A    <- B trtri_ztrsmR(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ  B    <- B trtri_ztrsmR(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+  RW    C    <- (k == (n+1)) ? B lauum_ztrmm(k-1, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             <- !(k == (n+1)) ? C lauum_zgemm(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, m, n); %} ]
              -> (k <  (descA->nt-1)) ? C lauum_zgemm(k+1, m, n)
 
   CTL   ctl9  -> ctl9  lauum_ztrmm(k, m)
@@ -865,10 +859,9 @@ lauum_ztrmm(k, m)
   /* Locality */
   : descA(m,k)
 
-  READ  A    <- A trtri_ztrtri(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  RW    B    <- B trtri_ztrsmR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-             -> (k == (descA->nt-1)) ? ddescA(m, k)  [ type = %{ return ADTT_MEM_OUT(B, A, m, k); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, k); %} ]
+  READ  A    <- A trtri_ztrtri(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  RW    B    <- B trtri_ztrsmR(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(m, k)  [ shape = %{ SHAPE_WRITE_TILE(B, A, m, k); %} ]
              -> (k <  (descA->nt-1)) ? C lauum_zgemm(k+1, m, k)
 
   CTL   ctl8  <- ctl8  lauum_zherk(k, m)
@@ -948,9 +941,8 @@ lauum_zlauum(k)
   /* Locality */
   : descA(k,k)
 
-  RW    A    <- A trtri_ztrtri(k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-             -> (k == (descA->nt-1)) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_OUT(A, A, k, k); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
+  RW    A    <- A trtri_ztrtri(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+             -> (k == (descA->nt-1)) ? ddescA(k, k)  [ shape = %{ SHAPE_WRITE_TILE(A, A, k, k); %} ]
              -> (k <  (descA->nt-1)) ? B lauum_zherk(k+1, k)
 
   CTL   ctl11 <- ctl11 lauum_ztrmm(k, 0..(k-1))

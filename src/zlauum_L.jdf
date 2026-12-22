@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013-2014 Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -46,10 +47,9 @@ readA(m, n) [profile = off]
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- ddescA(m,n)  [ type = %{ return ADTT_MEM_IN(A, m, n); %}
-                               type_data = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-             -> (m == n) ? A lauum_zlauum(m)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, m, n); %} ]
-             -> (m == n) & (m > 0) ? A lauum_ztrmm(n, 0 .. (n-1))  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, m, n); %} ]
+  READ  A    <- ddescA(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+             -> (m == n) ? A lauum_zlauum(m)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, m, n)); %} ]
+             -> (m == n) & (m > 0) ? A lauum_ztrmm(n, 0 .. (n-1))  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, m, n)); %} ]
              -> (m >  n) ? A lauum_zherk(m, n)
              -> (m >  n) ? B lauum_ztrmm(m, n)
              -> (m >  n) & (n > 0) ? A lauum_zgemm(m, 0..(n-1), n)
@@ -70,13 +70,12 @@ lauum_zherk(k, n) [flops = inline_c %{ return FLOPS_ZHERK(descA->mb, CLEAN_MB(de
 
   CTL   ctl0 -> ctl0 lauum_ztrmm(k, n)
 
-  READ  A    <- A readA(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  READ  A    <- A readA(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
 
-  RW    C    <- (k == (n+1)) ? A lauum_zlauum(n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, n, n); %} ]
-             <- (k >  (n+1)) ? C lauum_zherk(k-1, n)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, n, n); %} ]
-             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, n)  [ type_remote = %{ return ADTT_MEM_OUT_S(C, A, A_LOWER, n, n); %} ]
-             -> (k == (descA->mt-1)) ? ddescA(n, n)  [ type = %{ return ADTT_MEM_OUT_S(C, A, A_LOWER, n, n); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, n, n); %} ]
+  RW    C    <- (k == (n+1)) ? A lauum_zlauum(n)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, n, n)); %} ]
+             <- (k >  (n+1)) ? C lauum_zherk(k-1, n)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, n, n)); %} ]
+             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, n)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(C, A, A_LOWER, n, n)); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(n, n)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(C, A, A_LOWER, n, n), ADTT_MEM_OUT_DATA_S(A, A_LOWER, n, n)); %} ]
 
 BODY
 {
@@ -107,12 +106,11 @@ lauum_zgemm(k, n, m) [flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb
   CTL   ctl1 -> ctl1 lauum_ztrmm(k, m)
   CTL   ctl2 -> ctl2 lauum_ztrmm(k, n)
 
-  READ  A    <- A readA(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-  READ  B    <- A readA(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  RW    C    <- (k == (m+1)) ? B lauum_ztrmm(m, n)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-             <- (k >  (m+1)) ? C lauum_zgemm(k-1, n, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
-             -> (k == (descA->mt-1)) ? ddescA(m, n)  [ type = %{ return ADTT_MEM_OUT(C, A, m, n); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, m, n); %} ]
+  READ  A    <- A readA(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+  READ  B    <- A readA(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  RW    C    <- (k == (m+1)) ? B lauum_ztrmm(m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             <- (k >  (m+1)) ? C lauum_zgemm(k-1, n, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, m, n); %} ]
              -> (k <  (descA->mt-1)) ? C lauum_zgemm(k+1, n, m)
 
 BODY
@@ -147,11 +145,10 @@ lauum_ztrmm(k, n) [ flops = inline_c %{ return FLOPS_ZTRMM(PlasmaLeft, CLEAN_MB(
   CTL   ctl2 <- ctl2 lauum_zgemm(k, 0..(n-1), n)
   CTL   ctl3 -> ctl3 lauum_zlauum(k)
 
-  READ  A    <- A readA(k, k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-  RW    B    <- A readA(k, n)  [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  READ  A    <- A readA(k, k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+  RW    B    <- A readA(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
              -> (k <  (descA->mt-1)) ? C lauum_zgemm(k+1, n, k)
-             -> (k == (descA->mt-1)) ? ddescA(k, n)  [ type = %{ return ADTT_MEM_OUT(B, A, k, n); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(B, A, k, n); %} ]
 
 BODY
 {
@@ -179,10 +176,9 @@ lauum_zlauum(k)
 
   CTL   ctl3 <- ctl3 lauum_ztrmm(k, 0..(k-1))
 
-  RW    A    <- A readA(k,k)  [ type_remote = %{ return ADTT_REMOTE_S(A, A_LOWER, k, k); %} ]
-             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, k)  [ type_remote = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %} ]
-             -> (k == (descA->mt-1)) ? ddescA(k, k)  [ type = %{ return ADTT_MEM_OUT_S(A, A, A_LOWER, k, k); %}
-                                                       type_data = %{ return ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k); %} ]
+  RW    A    <- A readA(k,k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+             -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, k)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(k, k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_LOWER, k, k), ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k)); %} ]
 
 BODY
 {

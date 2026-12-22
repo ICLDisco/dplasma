@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2020 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -13,6 +14,7 @@ extern "C" %{
 
 #include "parsec/private_mempool.h"
 #include "butterfly_map.h"
+#include "dplasmajdf_lapack_dtt.h"
 
 /*
 #define DEBUG_BUTTERFLY
@@ -61,19 +63,19 @@ GEBUT(i,j)
   : descA(i,j)
 
   /* Atl: A from Top Left */
-  RW  Atl <- A GEBUT_Reader(i,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Atl <- A GEBUT_Reader(i,j) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBUT_Writer(i,j)
 
   /* Abl: A from Bottom Left */
-  RW  Abl <- A GEBUT_Reader(i+mt/2,j) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Abl <- A GEBUT_Reader(i+mt/2,j) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBUT_Writer(i+mt/2,j)
 
   /* Atr: A from Top Right */
-  RW  Atr <- A GEBUT_Reader(i,j+nt/2) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Atr <- A GEBUT_Reader(i,j+nt/2) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBUT_Writer(i,j+nt/2)
 
   /* Abr: A from Bottom Right */
-  RW  Abr <- A GEBUT_Reader(i+mt/2,j+nt/2) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
+  RW  Abr <- A GEBUT_Reader(i+mt/2,j+nt/2) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBUT_Writer(i+mt/2,j+nt/2)
 
 BODY
@@ -146,7 +148,7 @@ GEBUT_Reader(i,j)
 
   : descA(i,j)
 
-READ A <- descA(i, j)                                         [ type = %{ return SEG_ADT(descA, i, j); %} type_data = %{ return SEG_ADT(descA, i, j); %}]
+READ A <- descA(i, j)                                         [ shape = %{ SHAPE_READ(SEG_ADT(descA, i, j), SEG_ADT(descA, i, j)); %} ]
        -> ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)
        -> ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)
        -> ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)
@@ -201,11 +203,11 @@ GEBUT_Writer(i,j)
 
   : descA(i,j)
 
-READ A <- ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)           [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-       <- ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)      [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-       <- ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)      [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-       <- ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBUT(i-mt/2,j-nt/2) [ type_remote = %{ return SEG_ADT(descA, i, j); %}]
-       -> descA(i, j)                                           [ type = %{ return SEG_ADT(descA, i, j); %} type_data = %{ return SEG_ADT(descA, i, j); %}]
+READ A <- ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBUT(i,j)           [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       <- ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBUT(i,j-nt/2)      [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       <- ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBUT(i-mt/2,j)      [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       <- ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBUT(i-mt/2,j-nt/2) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       -> descA(i, j)                                           [ shape = %{ SHAPE_WRITE(SEG_ADT(descA, i, j), SEG_ADT(descA, i, j)); %} ]
 
 BODY
 #if defined(DEBUG_BUTTERFLY)

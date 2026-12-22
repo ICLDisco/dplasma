@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -100,12 +101,10 @@ ztrdsm(k,n)
   /* A == descA(k,k) */
   /* B == descB(k,n) */
 
-  READ  A <- A ztrdsm_in_data_A0(k,n)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  READ  A <- A ztrdsm_in_data_A0(k,n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
 
-  RW    B <- ddescB(k,n)  [ type = %{ return ADTT_MEM_IN(B, k, n); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
-          -> ddescB(k,n)  [ type = %{ return ADTT_MEM_OUT(B, B, k, n); %}
-                            type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
+  RW    B <- ddescB(k,n)  [ shape = %{ SHAPE_FROM_LOCAL(B, k, n); %} ]
+          -> ddescB(k,n)  [ shape = %{ SHAPE_WRITE_TILE(B, B, k, n); %} ]
 
 BODY
 
@@ -131,8 +130,7 @@ ztrdsm_in_data_A0(k,n)
 
   : descA(k,k)
 
-  RW A <- ddescA(k,k)  [ type = %{ return ADTT_MEM_IN(A, k, k); %}
-                         type_data = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+  RW A <- ddescA(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
        -> A ztrdsm(k,n)
 BODY
 /* nothing */

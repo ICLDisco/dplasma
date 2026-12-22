@@ -46,14 +46,12 @@ ztrsm(k,m) [ flops = inline_c %{ return FLOPS_ZTRSM(side, CLEAN_MB(descB, m), CL
 
   : descB(m,k)
 
-  READ  A <- A ztrsm_in_A0(k)                         [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  READ  A <- A ztrsm_in_A0(k)                         [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
 
-  RW    B <- (0==k) ? ddescB(m,k)                         [ type        = %{ return ADTT_MEM_IN(B, m, k); %}
-                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(B, m, k); %} ]
-          <- (k>=1) ? E zgemm(k-1, m, k)                         [ type_remote = %{ return ADTT_REMOTE(B, m, k); %} ]
+  RW    B <- (0==k) ? ddescB(m,k)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, k); %} ]
+          <- (k>=1) ? E zgemm(k-1, m, k)                         [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
           -> (descB->nt>=(k+2)) ? C zgemm(k, m, (k+1) .. (descB->nt-1))
-          -> ddescB(m,k)                         [ type        = %{ return ADTT_MEM_OUT(B, B, m, k); %}
-                                                                     type_data   = %{ return ADTT_MEM_OUT_DATA(B, m, k); %} ]
+          -> ddescB(m,k)                         [ shape = %{ SHAPE_WRITE_TILE(B, B, m, k); %} ]
 
 BODY [type=CUDA]
 {
@@ -138,8 +136,7 @@ ztrsm_in_A0(k) [profile = off]
 
   : descA(k,k)
 
-  READ A <- ddescA(k,k)                         [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
-                                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
+  READ A <- ddescA(k,k)                         [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
        -> A ztrsm(k,0 .. (descB->mt-1))
 BODY
 {
@@ -158,11 +155,10 @@ zgemm(k,m,n) [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEAN_N
 
   : descB(m,n)
 
-  READ  C <- B ztrsm(k, m)                         [ type_remote = %{ return ADTT_REMOTE(B, (m), (k)); %} ]
-  READ  D <- D zgemm_in_A0(k,n)                         [ type_remote = %{ return ADTT_REMOTE(A, (k), (n)); %} ]
+  READ  C <- B ztrsm(k, m)                         [ shape = %{ SHAPE_FROM_REMOTE(B, (m), (k)); %} ]
+  READ  D <- D zgemm_in_A0(k,n)                         [ shape = %{ SHAPE_FROM_REMOTE(A, (k), (n)); %} ]
 
-  RW    E <- (0==k) ? ddescB(m,n)                         [ type        = %{ return ADTT_MEM_IN(B, m, n); %}
-                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+  RW    E <- (0==k) ? ddescB(m,n)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
           <- (k>=1) ? E zgemm(k-1, m, n)
           -> ((1+k)==n) ? B ztrsm(n, m)
           -> (n>=(2+k)) ? E zgemm(k+1, m, n)
@@ -263,8 +259,7 @@ zgemm_in_A0(k,n) [profile = off]
 
 : descA(k, n)
 
-    READ D <- ddescA(k, n)                         [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
-                                                          type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
+    READ D <- ddescA(k, n)                         [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
        -> D zgemm(k,0 .. (descB->mt-1),n)
 BODY
 {

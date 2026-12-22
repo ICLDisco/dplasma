@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -57,24 +58,18 @@ ztsqrt_ztsqrt(k)
 
   : descA2(0, k)
 
-  RW   A1 <- (0 == k) ? ddescA1(0, k)  [ type = %{ return ADTT_MEM_IN(A1, 0, k); %}
-                                         type_data = %{ return ADTT_MEM_IN_DATA(A1, 0, k); %} ]
-          <- !(0 == k) ? A1 ztsqrt_ztsmqr(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A1, 0, k); %} ]
-          -> ddescA1(0, k)  [ type = %{ return ADTT_MEM_OUT(A1, A1, 0, k); %}
-                              type_data = %{ return ADTT_MEM_OUT_DATA(A1, 0, k); %} ]
+  RW   A1 <- (0 == k) ? ddescA1(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(A1, 0, k); %} ]
+          <- !(0 == k) ? A1 ztsqrt_ztsmqr(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A1, 0, k); %} ]
+          -> ddescA1(0, k)  [ shape = %{ SHAPE_WRITE_TILE(A1, A1, 0, k); %} ]
 
-  RW   A2 <- (0 == k) ? ddescA2(0, k)  [ type = %{ return ADTT_MEM_IN(A2, 0, k); %}
-                                         type_data = %{ return ADTT_MEM_IN_DATA(A2, 0, k); %} ]
-          <- !(0 == k) ? A2 ztsqrt_ztsmqr(k-1, k)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, k); %} ]
+  RW   A2 <- (0 == k) ? ddescA2(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(A2, 0, k); %} ]
+          <- !(0 == k) ? A2 ztsqrt_ztsmqr(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A2, 0, k); %} ]
           -> (k < (descA2->nt-1)) ? V ztsqrt_ztsmqr(k, k+1 ..  descA2->nt-1)
-          -> ddescA2(0, k)  [ type = %{ return ADTT_MEM_OUT(A2, A2, 0, k); %}
-                              type_data = %{ return ADTT_MEM_OUT_DATA(A2, 0, k); %} ]
+          -> ddescA2(0, k)  [ shape = %{ SHAPE_WRITE_TILE(A2, A2, 0, k); %} ]
 
-  RW    T <- ddescT(0, k)  [ type = %{ return ADTT_MEM_IN(T, 0, k); %}
-                             type_data = %{ return ADTT_MEM_IN_DATA(T, 0, k); %} ]
+  RW    T <- ddescT(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(T, 0, k); %} ]
           -> (k < (descA2->nt-1)) ? T ztsqrt_ztsmqr(k, k+1 ..  descA2->nt-1)
-          -> ddescT(0, k)  [ type = %{ return ADTT_MEM_OUT(T, T, 0, k); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(T, 0, k); %} ]
+          -> ddescT(0, k)  [ shape = %{ SHAPE_WRITE_TILE(T, T, 0, k); %} ]
 
 BODY
 {
@@ -109,22 +104,20 @@ ztsqrt_ztsmqr(k, n)
 
   : descA2(0,n)
 
-  RW   A1 <- ( k == 0 ) ? ddescA1(0, n)  [ type = %{ return ADTT_MEM_IN(A1, 0, n); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(A1, 0, n); %} ]
-          <- !( k == 0 ) ? A1 ztsqrt_ztsmqr(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A1, 0, n); %} ]
+  RW   A1 <- ( k == 0 ) ? ddescA1(0, n)  [ shape = %{ SHAPE_FROM_LOCAL(A1, 0, n); %} ]
+          <- !( k == 0 ) ? A1 ztsqrt_ztsmqr(k-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(A1, 0, n); %} ]
 
           -> (n == (k+1)) ? A1 ztsqrt_ztsqrt(k+1)
           -> (n >  (k+1)) ? A1 ztsqrt_ztsmqr(k+1, n)
 
-  RW   A2 <- ( k == 0 ) ? ddescA2(0, n)  [ type = %{ return ADTT_MEM_IN(A2, 0, n); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(A2, 0, n); %} ]
-          <- !( k == 0 ) ? A2 ztsqrt_ztsmqr(k-1, n)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, n); %} ]
+  RW   A2 <- ( k == 0 ) ? ddescA2(0, n)  [ shape = %{ SHAPE_FROM_LOCAL(A2, 0, n); %} ]
+          <- !( k == 0 ) ? A2 ztsqrt_ztsmqr(k-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(A2, 0, n); %} ]
 
           -> (n == (k+1)) ? A2 ztsqrt_ztsqrt(k+1)
           -> (n >  (k+1)) ? A2 ztsqrt_ztsmqr(k+1, n)
 
-  READ  V <- A2 ztsqrt_ztsqrt(k)  [ type_remote = %{ return ADTT_REMOTE(A2, 0, k); %} ]
-  READ  T <- T  ztsqrt_ztsqrt(k)  [ type_remote = %{ return ADTT_REMOTE(T, 0, k); %} ]
+  READ  V <- A2 ztsqrt_ztsqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(A2, 0, k); %} ]
+  READ  T <- T  ztsqrt_ztsqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(T, 0, k); %} ]
 
 BODY
 {

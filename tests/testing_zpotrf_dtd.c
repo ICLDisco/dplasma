@@ -84,6 +84,16 @@ int main(int argc, char **argv)
     /* Registering the handle with parsec context */
     parsec_context_add_taskpool( parsec, dtd_tp );
 
+    /* Register the matrix with the devices, as the code generated from a JDF
+     * does when its taskpool starts: a DTD taskpool does not, and the
+     * transfers to and from an accelerator would then use pageable memory. */
+    for( int dev = 0; dev < (int)parsec_nb_devices; dev++ ) {
+        parsec_device_module_t *device = parsec_mca_device_get(dev);
+        if( (NULL == device) || (NULL == device->memory_register) ) continue;
+        if( NULL != dcA.super.super.register_memory )
+            (void)dcA.super.super.register_memory(&dcA.super.super, device);
+    }
+
     SYNC_TIME_START();
 
     /* #### parsec context Starting #### */
@@ -327,6 +337,13 @@ int main(int argc, char **argv)
     SYNC_TIME_PRINT(rank, ("\tPxQ= %3d %-3d NB= %4d N= %7d : %14f gflops\n",
                            P, Q, NB, N,
                            gflops=(flops/1e9)/sync_time_elapsed));
+
+    for( int dev = 0; dev < (int)parsec_nb_devices; dev++ ) {
+        parsec_device_module_t *device = parsec_mca_device_get(dev);
+        if( (NULL == device) || (NULL == device->memory_unregister) ) continue;
+        if( NULL != dcA.super.super.unregister_memory )
+            (void)dcA.super.super.unregister_memory(&dcA.super.super, device);
+    }
 
     parsec_dtd_task_class_release(dtd_tp, zpotrf_tc );
     parsec_dtd_task_class_release(dtd_tp, ztrsm_tc );

@@ -58,8 +58,7 @@ LASWP_IPIV_in(k) [profile = off]
 
 :descIP(0, k)
 
-READ IP <- ddescIP(0, k)  [ type = %{ return ADTT_MEM_IN(IP, 0, k); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(IP, 0, k); %} ]
+READ IP <- ddescIP(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(IP, 0, k); %} ]
         -> IPIV LASWP_laswp(k, 0..descA->nt-1)
 
 BODY
@@ -78,11 +77,9 @@ LASWP_laswp(k, n)
   :descA(k, n)
 
   /* The body swaps the rows of A in place, so the write must be declared. */
-  RW    A    <- ddescA(k, n)  [ type = %{ return ADTT_MEM_IN(A, k, n); %}
-                                type_data = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-             -> ddescA(k, n)  [ type = %{ return ADTT_MEM_OUT(A, A, k, n); %}
-                                type_data = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
-  READ  IPIV <- IP LASWP_IPIV_in(k)  [ type_remote = %{ return ADTT_REMOTE(IP, 0, k); %} ]
+  RW    A    <- ddescA(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
+             -> ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, k, n); %} ]
+  READ  IPIV <- IP LASWP_IPIV_in(k)  [ shape = %{ SHAPE_FROM_REMOTE(IP, 0, k); %} ]
   CTL   ctl  <- ( (inc > 0) && (k > 0 )          ) ? ctl LASWP_laswp(k-1, n)
              <- ( (inc < 0) && (k < descIP->nt-1 )) ? ctl LASWP_laswp(k+1, n)
              -> ( (inc > 0) && (k < descIP->nt-1 )) ? ctl LASWP_laswp(k+1, n)

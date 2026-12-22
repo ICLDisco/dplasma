@@ -97,8 +97,7 @@ IPIV_in(k) [profile = off]
 
   : descIPIV(0, k)
 
-READ IPIV <- ddescIPIV(0, k)         [ type        = %{ return ADTT_MEM_IN(IPIV, 0, k); %}
-                                       type_data   = %{ return ADTT_MEM_IN_DATA(IPIV, 0, k); %} ]
+READ IPIV <- ddescIPIV(0, k)         [ shape = %{ SHAPE_FROM_LOCAL(IPIV, 0, k); %} ]
           -> IPIV getrf(k, 0..nbtrd)   /* dep OUT: rely on datacopy dtt for sending */
 
 BODY
@@ -113,9 +112,8 @@ IPIV_out(k) [profile = off]
 
   : descIPIV(0, k)
 
-  READ IPIV <- IPIV getrf(k, 0)        [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
-            -> ddescIPIV(0, k)         [ type        = %{ return ADTT_MEM_OUT(IPIV, IPIV, 0, k); %}
-                                         type_data   = %{ return ADTT_MEM_OUT_DATA(IPIV, 0, k); %} ]
+  READ IPIV <- IPIV getrf(k, 0)        [ shape = %{ SHAPE_FROM_REMOTE(IPIV, 0, k); %} ]
+            -> ddescIPIV(0, k)         [ shape = %{ SHAPE_WRITE_TILE(IPIV, IPIV, 0, k); %} ]
 
 BODY
 {
@@ -137,14 +135,12 @@ getrf(k, t) [high_priority = on flops = inline_c%{ return t == 0 ? FLOPS_ZGETRF(
   /* Locality */
   :descA(k, k)
 
-  RW    A    <- (k == 0) ? ddescA(k, k)                                               [ type        = %{ return ADTT_MEM_IN(A, k, k); %}
-                                                                                        type_data   = %{ return ADTT_MEM_IN_DATA(A, k, k); %} ]
-             <- (k != 0) ? C gemm(k-1, k, k)                                          [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
+  RW    A    <- (k == 0) ? ddescA(k, k)                                               [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+             <- (k != 0) ? C gemm(k-1, k, k)                                          [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
              -> (t == 0) && (k < (descA->nt-1)) ? A swptrsm(k, k+1..descA->nt-1)      /* dep OUT: rely on datacopy dtt for sending */
-             -> (t == 0) ? ddescA(k, k)                                               [ type        = %{ return ADTT_MEM_OUT(A, A, k, k); %}
-                                                                                        type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, k); %} ]
+             -> (t == 0) ? ddescA(k, k)                                               [ shape = %{ SHAPE_WRITE_TILE(A, A, k, k); %} ]
 
-  RW    IPIV <- IPIV IPIV_in(k)                                                       [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
+  RW    IPIV <- IPIV IPIV_in(k)                                                       [ shape = %{ SHAPE_FROM_REMOTE(IPIV, 0, k); %} ]
              -> ( t==0 ) ? IPIV IPIV_out(k)                                           /* dep OUT: rely on datacopy dtt for sending */
              -> ((t==0) && (k < (descA->nt-1))) ? IPIV swptrsm(k, k+1 .. descA->nt-1) /* dep OUT: rely on datacopy dtt for sending */
              -> ((t==0) && (k > 0))            ? IPIV swpback(k, 0 .. k-1)            /* dep OUT: rely on datacopy dtt for sending */
@@ -218,16 +214,14 @@ swptrsm(k, n)   [flops = inline_c%{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(desc
   /* Locality */
   :descA(k, n)
 
-  READ  A    <- A    getrf(k, 0)                                   [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-  READ  IPIV <- IPIV getrf(k, 0)                                   [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
+  READ  A    <- A    getrf(k, 0)                                   [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  READ  IPIV <- IPIV getrf(k, 0)                                   [ shape = %{ SHAPE_FROM_REMOTE(IPIV, 0, k); %} ]
 
-  RW    B    <- ( 0 == k ) ? ddescA(k,n)                           [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
-                                                                     type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-             <- ( 0 != k ) ? C gemm(k-1, k, n)                     [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
+  RW    B    <- ( 0 == k ) ? ddescA(k,n)                           [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
+             <- ( 0 != k ) ? C gemm(k-1, k, n)                     [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
           /* <- descA(k..descA->mt-1, n) : C gemm(k-1, k..descA->mt-1, n) */
              -> (k < descA->mt-1) ? B gemm(k, k+1..descA->mt-1, n) /* dep OUT: rely on datacopy dtt for sending */
-             -> ddescA(k, n)                                       [ type        = %{ return ADTT_MEM_OUT(B, A, k, n); %}
-                                                                     type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
+             -> ddescA(k, n)                                       [ shape = %{ SHAPE_WRITE_TILE(B, A, k, n); %} ]
 
 
   CTL   ctl  <- ( k > 0 ) ? ctl tile2panel(k-1, n)
@@ -280,9 +274,8 @@ GEMM_A_in(k, m)
   /* Locality */
   :descA(m, k)
 
-  READ  A  <- ( k == 0 ) ? ddescA(m, k)      [ type        = %{ return ADTT_MEM_IN(A, m, k); %}
-                                               type_data   = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
-           <- ( k != 0 ) ? C gemm(k-1, m, k) [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
+  READ  A  <- ( k == 0 ) ? ddescA(m, k)      [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+           <- ( k != 0 ) ? C gemm(k-1, m, k) [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
            -> A gemm(k, m, k+1..descA->nt-1) /* dep OUT: rely on datacopy dtt for sending */
   CTL  ctl <- ctl getrf(k, 0)
 
@@ -305,11 +298,10 @@ gemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_N
   /* Locality */
   :descA(m, n)
 
-  READ  A  <- A GEMM_A_in(k, m)                                     [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-  READ  B  <- B swptrsm(k, n)                                       [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-  RW    C  <- ( k   == 0 ) ? ddescA(m, n)                           [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
-                                                                      type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
-           <- ( k   != 0 ) ?  C gemm(k-1, m, n)                     [ type_remote = %{ return ADTT_REMOTE(A, m, n); %} ]
+  READ  A  <- A GEMM_A_in(k, m)                                     [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ  B  <- B swptrsm(k, n)                                       [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  RW    C  <- ( k   == 0 ) ? ddescA(m, n)                           [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+           <- ( k   != 0 ) ?  C gemm(k-1, m, n)                     [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
            -> ( k+1 == n ) && ( k+1 == m ) ? A getrf(k+1, 0..ntrd)  /* dep OUT: rely on datacopy dtt for sending */
            -> ( k+1 == n ) && ( k+1 <  m ) ? A GEMM_A_in(k+1, m)    /* dep OUT: rely on datacopy dtt for sending */
            -> ( k+1 <  n ) && ( k+1 == m ) ? B swptrsm(k+1, n)      /* dep OUT: rely on datacopy dtt for sending */
@@ -353,12 +345,10 @@ swpback(k, n)
   /* Locality */
   :descA(k, n)
 
-  RW    A    <- ddescA(k, n)      [ type        = %{ return ADTT_MEM_IN(A, k, n); %}
-                                    type_data   = %{ return ADTT_MEM_IN_DATA(A, k, n); %} ]
-             -> ddescA(k, n)      [ type        = %{ return ADTT_MEM_OUT(A, A, k, n); %}
-                                    type_data   = %{ return ADTT_MEM_OUT_DATA(A, k, n); %} ]
+  RW    A    <- ddescA(k, n)      [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
+             -> ddescA(k, n)      [ shape = %{ SHAPE_WRITE_TILE(A, A, k, n); %} ]
 
-  READ  IPIV <- IPIV getrf(k, 0)  [ type_remote = %{ return ADTT_REMOTE(IPIV, 0, k); %} ]
+  READ  IPIV <- IPIV getrf(k, 0)  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, 0, k); %} ]
 
   CTL   ctl  <- (n == (k-1)) ? ctl tile2panel(n, k..descA->nt-1)
 

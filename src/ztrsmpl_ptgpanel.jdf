@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2010-2017 Bordeaux INP, CNRS (LaBRI UMR 5800), Inria,
  *                         Univ. Bordeaux. All rights reserved.
  *
@@ -122,10 +123,9 @@ r = inline_c %{ return (k+m) % P; %}
 :descIPIV( r, k )
 
 // Parameters
-READ  IP   <- ddescIPIV( r, k )  [ type = %{ return ADTT_MEM_IN(IPIV, r, k); %}
-                                   type_data = %{ return ADTT_MEM_IN_DATA(IPIV, r, k); %} ]
+READ  IP   <- ddescIPIV( r, k )  [ shape = %{ SHAPE_FROM_LOCAL(IPIV, r, k); %} ]
 
-WRITE PERM -> PERM B_SWAP_COLLECT(k, (k+m) .. (descB->mt-1) .. P, 0 .. (descB->nt-1) )  [type = PERMUT type_remote = PERMUT]
+WRITE PERM -> PERM B_SWAP_COLLECT(k, (k+m) .. (descB->mt-1) .. P, 0 .. (descB->nt-1) )  [ shape = %{ SHAPE_READ(PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT, PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
 
 ;inline_c %{ return get_priority(k, minmnt+k); %}
 
@@ -155,8 +155,7 @@ m = k .. descA->mt-1
 :descA(m, k)
 
 // Parameters
-READ  A  <- ddescA(m, k)  [ type = %{ return ADTT_MEM_IN(A, m, k); %}
-                            type_data = %{ return ADTT_MEM_IN_DATA(A, m, k); %} ]
+READ  A  <- ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
          -> (k == m) ? T B_TRSM_U(k, 0..descB->nt-1)
          -> (k != m) ? A B_GEMM(k, m, 0..descB->nt-1)
 
@@ -182,9 +181,8 @@ n = 0 .. descB->nt-1
 :descB(k, n)
 
 // Parameters
-READ      A <-  (k == 0) ? ddescB(k, n)  [ type = %{ return ADTT_MEM_IN(B, k, n); %}
-                                           type_data = %{ return ADTT_MEM_IN_DATA(B, k, n); %} ]
-            <-  !(k == 0) ? C B_GEMM(k-1, k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+READ      A <-  (k == 0) ? ddescB(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, k, n); %} ]
+            <-  !(k == 0) ? C B_GEMM(k-1, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
             ->  C B_TRSM_U(k, n)
 
 WRITE BCOPY ->  U B_SWAP_RECV(k, k+1 .. descA->mt-1, n)
@@ -229,9 +227,9 @@ n = 0   .. descB->nt-1
 // Parameters
 READ      U <- BCOPY B_SWAP_COPY(k, n)
 
-READ   PERM <- PERM B_SWAP_COLLECT(k, m, n)                  [type_remote = PERMUT]
+READ   PERM <- PERM B_SWAP_COLLECT(k, m, n)                  [ shape = %{ SHAPE_DATA(PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
 
-RW        T <- T    B_SWAP_COLLECT(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+RW        T <- T    B_SWAP_COLLECT(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
             -> (m > k) ? C B_GEMM(k, m, n)
 
 ;inline_c %{ return get_priority(k, minmnt+n); %}
@@ -283,22 +281,20 @@ lastM = inline_c %{ return descB->mt - ( descB->mt - 1 - k - i)%P - 1; %}
 :descB(m, n)
 
 // Parameters
-RW    BUF   <-  ((m-k) <  P ) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
-                                                type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ] /* Unused */
+RW    BUF   <-  ((m-k) <  P ) ? ddescB(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ] /* Unused */
             <-  ((m-k) >= P ) ? BUFIN B_SWAP_COLLECT(k, k+i, n)
 
             ->  ((m-k) >= P) && ((descB->mt-m-1) <  P) && (i%2 == 0) ? Rtop    B_SWAP_SND(k, 1, i/2, n )
             ->  ((m-k) >= P) && ((descB->mt-m-1) <  P) && (i%2 == 1) ? Rbottom B_SWAP_SND(k, 1, i/2, n )
 
 READ  T     <-  (k == m) ? BCOPY B_SWAP_COPY(k, n)
-            <-  (k != m) && (k == 0) ? ddescB(m, n)  [ type = %{ return ADTT_MEM_IN(B, m, n); %}
-                                                       type_data = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
-            <-  (k != m) && (k != 0) ? C B_GEMM(k-1, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+            <-  (k != m) && (k == 0) ? ddescB(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
+            <-  (k != m) && (k != 0) ? C B_GEMM(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
             ->  (m > k) ? T B_SWAP_RECV(k,m,n)
 
-READ  PERM  <-  PERM PERM_in_TR(k, i )                                                    [type_remote = PERMUT]
-            ->  PERM B_SWAP_RECV(k, m, n )                                                [type_remote = PERMUT]
-            ->  (((descB->mt-m-1) <  P) && (i%2 == 0) ) ? PERM B_SWAP_SND(k, 1, i/2, n )  [type_remote = PERMUT]
+READ  PERM  <-  PERM PERM_in_TR(k, i )                                                    [ shape = %{ SHAPE_DATA(PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
+            ->  PERM B_SWAP_RECV(k, m, n )                                                [ shape = %{ SHAPE_SEND(PARSEC_ztrsmpl_ptgpanel_DEFAULT_ADT->arena, PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
+            ->  (((descB->mt-m-1) <  P) && (i%2 == 0) ) ? PERM B_SWAP_SND(k, 1, i/2, n )  [ shape = %{ SHAPE_SEND(PARSEC_ztrsmpl_ptgpanel_DEFAULT_ADT->arena, PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
 
 WRITE BUFIN ->  ((m-k) < P) && ((descA->mt-m-1) >= P) ? BUF B_SWAP_COLLECT(k, m+P .. (descB->mt-1) .. P, n)
             ->  ((m-k) < P) && ((descA->mt-m-1) <  P) && (i%2 == 0) ? Rtop    B_SWAP_SND(k, 1, i/2, n )
@@ -383,15 +379,13 @@ RW       Rtop    <- (l == 1) && ((mT-k) <  P) ? BUFIN  B_SWAP_COLLECT( k, mT, n 
 
 READ     Rbottom <- (l == 1) && (iB <  height) && ((mB-k) <  P) ? BUFIN B_SWAP_COLLECT( k, mB, n )
                  <- (l == 1) && (iB <  height) && ((mB-k) >= P) ? BUF   B_SWAP_COLLECT( k, mB, n )
-                 <- (l == 1) && (iB >= height) ? ddescB(mT, n)  [ type = %{ return ADTT_MEM_IN(B, mT, n); %}
-                                                                  type_data = %{ return ADTT_MEM_IN_DATA(B, mT, n); %} ] /* Unused */
-                 <- (l != 1) && (iB >= height) ? ddescB(mT, n)  [ type = %{ return ADTT_MEM_IN(B, mT, n); %}
-                                                                  type_data = %{ return ADTT_MEM_IN_DATA(B, mT, n); %} ] /* Unused */
+                 <- (l == 1) && (iB >= height) ? ddescB(mT, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, mT, n); %} ] /* Unused */
+                 <- (l != 1) && (iB >= height) ? ddescB(mT, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, mT, n); %} ] /* Unused */
                  <- (l != 1) && (iB <  height) ? Rtop B_SWAP_SND( k, l-1, 2*i+1, n )
 
-READ     PERM    <- (l == 1) ? PERM B_SWAP_COLLECT( k, mT, n )                            [type_remote = PERMUT]
-                 <- (l != 1) ? PERM B_SWAP_SND( k, l-1, 2*i, n )                          [type_remote = PERMUT]
-                 -> (( l < depth) && (0 == (i % 2))) ? PERM B_SWAP_SND( k, l+1, i/2, n )  [type_remote = PERMUT]
+READ     PERM    <- (l == 1) ? PERM B_SWAP_COLLECT( k, mT, n )                            [ shape = %{ SHAPE_DATA(PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
+                 <- (l != 1) ? PERM B_SWAP_SND( k, l-1, 2*i, n )                          [ shape = %{ SHAPE_DATA(PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
+                 -> (( l < depth) && (0 == (i % 2))) ? PERM B_SWAP_SND( k, l+1, i/2, n )  [ shape = %{ SHAPE_SEND(PARSEC_ztrsmpl_ptgpanel_DEFAULT_ADT->arena, PARSEC_ztrsmpl_ptgpanel_PERMUT_ADT); %} ]
 
 
 ;inline_c %{ return get_priority(k, minmnt+n); %}
@@ -446,11 +440,10 @@ depth = inline_c %{ int height = dplasma_imax(dplasma_imin( descB->mt-k, P ),2);
 : descB(k, n)
 
 // Parameters
-READ    T <- A A_in_TR(k, k)  [ type_remote = %{ return ADTT_REMOTE(A, k, k); %} ]
-RW      C <- A B_SWAP_COPY(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
+READ    T <- A A_in_TR(k, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+RW      C <- A B_SWAP_COPY(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
           -> B B_GEMM(k, k+1..descA->mt-1, n)
-          -> ddescB(k, n)  [ type = %{ return ADTT_MEM_OUT(C, B, k, n); %}
-                             type_data = %{ return ADTT_MEM_OUT_DATA(B, k, n); %} ]
+          -> ddescB(k, n)  [ shape = %{ SHAPE_WRITE_TILE(C, B, k, n); %} ]
 
 READ    B <- Rtop B_SWAP_SND(k, depth, 0, n)
 
@@ -495,9 +488,9 @@ n = 0   .. descB->nt-1
 : descB(m, n)
 
 // Parameters
-READ  A <- A A_in_TR(k, m)  [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-READ  B <- C B_TRSM_U(k, n)  [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
-RW    C <- T B_SWAP_RECV(k, m, n)  [ type_remote = %{ return ADTT_REMOTE(B, m, n); %} ]
+READ  A <- A A_in_TR(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+READ  B <- C B_TRSM_U(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+RW    C <- T B_SWAP_RECV(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
         -> (m == k+1) ? A B_SWAP_COPY(k+1,n) /* Swap */
         -> (m >  k+1) ? T B_SWAP_COLLECT(k+1,m,n) /* Everything else */
 

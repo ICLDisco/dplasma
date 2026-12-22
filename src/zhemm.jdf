@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> c
  *
@@ -63,8 +64,7 @@ n = ((uplo == plasma_upper) ? m : 0) .. ((uplo == plasma_upper) ? descA->nt-1 : 
 
 : descA(m, n)
 
-  READ A <- ddescA(m, n)                         [ type        = %{ return ADTT_MEM_IN(A, m, n); %}
-                                                   type_data   = %{ return ADTT_MEM_IN_DATA(A, m, n); %} ]
+  READ A <- ddescA(m, n)                         [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
        ->  (c == 0) || (c == 1)              ? A HEMM(m, 0..descC->nt-1, n)
        -> ((c == 0) || (c == 1)) && (m != n) ? A HEMM(n, 0..descC->nt-1, m)
        ->  (c == 2) || (c == 3)              ? B HEMM(0..descC->mt-1, n, m)
@@ -82,8 +82,7 @@ n = 0 .. descB->nt-1
 
 : descB(m, n)
 
-  READ B <- ddescB(m, n)                         [ type        = %{ return ADTT_MEM_IN(B, m, n); %}
-                                                   type_data   = %{ return ADTT_MEM_IN_DATA(B, m, n); %} ]
+  READ B <- ddescB(m, n)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
        -> (c == 0) || (c == 1) ? B HEMM(0..descB->mt-1, n, m)
        -> (c == 2) || (c == 3) ? A HEMM(m, 0..descB->nt-1, n)
 BODY
@@ -105,22 +104,20 @@ k = 0 .. (side == plasma_left ) ? descC->mt-1 : descC->nt-1
 
 // Parameters
 
-READ  A <- (c == 0) && (k <= m) ? A hemm_in_A(m, k)     [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-        <- (c == 0) && (k >  m) ? A hemm_in_A(k, m)     [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-        <- (c == 1) && (k <= m) ? A hemm_in_A(k, m)     [ type_remote = %{ return ADTT_REMOTE(A, k, m); %} ]
-        <- (c == 1) && (k >  m) ? A hemm_in_A(m, k)     [ type_remote = %{ return ADTT_REMOTE(A, m, k); %} ]
-        <- (c == 2) || (c == 3) ? B hemm_in_B(m, k)     [ type_remote = %{ return ADTT_REMOTE(B, m, k); %} ]
-READ  B <- (c == 2) && (k <= n) ? A hemm_in_A(n, k)     [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
-        <- (c == 2) && (k >  n) ? A hemm_in_A(k, n)     [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-        <- (c == 3) && (k <= n) ? A hemm_in_A(k, n)     [ type_remote = %{ return ADTT_REMOTE(A, k, n); %} ]
-        <- (c == 3) && (k >  n) ? A hemm_in_A(n, k)     [ type_remote = %{ return ADTT_REMOTE(A, n, k); %} ]
-        <- (c == 0) || (c == 1) ? B hemm_in_B(k, n)     [ type_remote = %{ return ADTT_REMOTE(B, k, n); %} ]
-RW    C <- ( k == 0 ) ? ddescC(m, n)                    [ type        = %{ return ADTT_MEM_IN(C, m, n); %}
-                                                          type_data   = %{ return ADTT_MEM_IN_DATA(C, m, n); %} ]
-        <- ( k != 0 ) ? C HEMM( m, n, k-1 )             [ type_remote = %{ return ADTT_REMOTE(C, m, n); %} ]
+READ  A <- (c == 0) && (k <= m) ? A hemm_in_A(m, k)     [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+        <- (c == 0) && (k >  m) ? A hemm_in_A(k, m)     [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+        <- (c == 1) && (k <= m) ? A hemm_in_A(k, m)     [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+        <- (c == 1) && (k >  m) ? A hemm_in_A(m, k)     [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+        <- (c == 2) || (c == 3) ? B hemm_in_B(m, k)     [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
+READ  B <- (c == 2) && (k <= n) ? A hemm_in_A(n, k)     [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+        <- (c == 2) && (k >  n) ? A hemm_in_A(k, n)     [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+        <- (c == 3) && (k <= n) ? A hemm_in_A(k, n)     [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+        <- (c == 3) && (k >  n) ? A hemm_in_A(n, k)     [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+        <- (c == 0) || (c == 1) ? B hemm_in_B(k, n)     [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+RW    C <- ( k == 0 ) ? ddescC(m, n)                    [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
+        <- ( k != 0 ) ? C HEMM( m, n, k-1 )             [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
         -> ( ( (side == plasma_left) && (k == descC->mt-1) ) || ( (side == plasma_right) && (k == descC->nt-1) ) )
-           ? ddescC( m, n )                             [ type        = %{ return ADTT_MEM_OUT(C, C, m, n); %}
-                                                          type_data   = %{ return ADTT_MEM_OUT_DATA(C, m, n); %} ]
+           ? ddescC( m, n )                             [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
         -> ( ( (side == plasma_left) && (k <  descC->mt-1) ) || ( (side == plasma_right) && (k <  descC->nt-1) ) )
            ? C HEMM(m, n, k+1)
 BODY
