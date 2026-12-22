@@ -55,6 +55,9 @@ CORE_zgetrf_rectil_update(CORE_zgetrf_data_t *data,
                           int column, int n1,     int n2,
                           int thidx,  int thcnt,
                           int ft,     int lt);
+static inline void
+CORE_zbarrier_thread(CORE_zgetrf_data_t *data,
+                     int thidx, int thcnt);
 
 /***************************************************************************//**
  *
@@ -174,6 +177,14 @@ int CORE_zgetrf_rectil(CORE_zgetrf_data_t *data,
                                    thidx, thcnt,
                                    ft, lt);
     }
+
+    /*
+     * Only the caller with thidx 0 publishes the panel to the rest of the
+     * factorization, but every thread writes its own tiles until the end
+     * (the last column of L is scaled after the last rendezvous). Do not
+     * return before all of them are done.
+     */
+    CORE_zbarrier_thread( data, thidx, thcnt );
 
     return info[0];
 }

@@ -17,6 +17,27 @@
 
 #include "zgeqrf.h"
 
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+/* The device scratch of ztsmqr for this factorization on one GPU: each stream
+ * gets WORK (ib x nb) and WORKC (mb x ib) in one buffer, see the GPU bodies. */
+static void *zgeqrf_create_gpu_workspaces(void *obj, void *user)
+{
+    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t *)obj;
+    parsec_zgeqrf_taskpool_t *tp = (parsec_zgeqrf_taskpool_t *)user;
+    int nb_streams = gpu_device->num_exec_streams;
+    dplasma_gpu_stream_workspaces_t *ws;
+
+    ws = (dplasma_gpu_stream_workspaces_t *)calloc(1, sizeof(dplasma_gpu_stream_workspaces_t)
+                                                      + nb_streams * sizeof(void *));
+    if( NULL == ws ) return NULL;
+    ws->gpu_device = gpu_device;
+    ws->size = 2 * (size_t)dplasma_imax(tp->_g_descA->mb, tp->_g_descA->nb)
+                 * tp->_g_ib * sizeof(dplasma_complex64_t);
+    ws->nb_streams = nb_streams;
+    return ws;
+}
+#endif
+
 #define MAX_SHAPES 4
 
 /**
@@ -152,6 +173,19 @@ dplasma_zgeqrf_New( parsec_tiled_matrix_t *A,
 #else
     tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    {
+        char workspace_info_name[64];
+        snprintf(workspace_info_name, sizeof(workspace_info_name), "DPLASMA::ZGEQRF(%p)::WS", (void*)tp);
+        tp->_g_gpu_workspaces_infokey =
+            parsec_info_register(&parsec_per_device_infos, workspace_info_name,
+                                 dplasma_gpu_stream_workspaces_destroy, NULL,
+                                 zgeqrf_create_gpu_workspaces, tp,
+                                 NULL);
+    }
+#else
+    tp->_g_gpu_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
 
     tp->_g_p_tau = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( tp->_g_p_tau, T->nb * sizeof(dplasma_complex64_t) );
@@ -221,6 +255,10 @@ dplasma_zgeqrf_Destruct( parsec_taskpool_t *tp)
     parsec_private_memory_fini( parsec_zgeqrf->_g_p_tau  );
     free( parsec_zgeqrf->_g_p_work );
     free( parsec_zgeqrf->_g_p_tau  );
+
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    parsec_info_unregister(&parsec_per_device_infos, parsec_zgeqrf->_g_gpu_workspaces_infokey, NULL);
+#endif
 
     parsec_taskpool_free(tp);
 
