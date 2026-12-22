@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -30,6 +31,13 @@ extern "C" %{
 
 /* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
 #define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* The L factor of a diagonal tile is never written back to the collection
+ * (zgetrf_out has no memory output, ztstrf_out writes the upper part only):
+ * it is there because the tile is factored in place. The tiles read from the
+ * collection must stay in LAPACK layout, whatever DPLASMA_FULL_CONVERSION
+ * says. */
+#define DPLASMA_ADTT_KEEP_LAPACK_LAYOUT
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"

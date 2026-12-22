@@ -2,6 +2,7 @@
  * Copyright (c) 2020-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  */
 #ifndef INCLUDE_DPLASMA_LAPACK_DTT_H
@@ -113,9 +114,12 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
  * With DPLASMA_FULL_CONVERSION (CMake option, OFF by default) the tiles read
  * from a LAPACK-layout collection are converted to the tiled layout; without
  * it they stay in LAPACK layout. This is a project-wide setting, the JDFs
- * must not override it.
+ * must not override it, with one exception: a JDF whose kernels work in place
+ * on the LAPACK array (a panel that spans several tiles and uses the leading
+ * dimension of the matrix) cannot work on converted tiles. Such a JDF defines
+ * DPLASMA_ADTT_KEEP_LAPACK_LAYOUT before it includes this file.
  */
-#if defined(DPLASMA_FULL_CONVERSION)
+#if defined(DPLASMA_FULL_CONVERSION) && !defined(DPLASMA_ADTT_KEEP_LAPACK_LAYOUT)
 #define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
 #else
 #define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
