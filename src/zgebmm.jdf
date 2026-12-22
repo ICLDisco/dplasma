@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2020 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -13,6 +14,7 @@ extern "C" %{
 
 #include "parsec/private_mempool.h"
 #include "butterfly_map.h"
+#include "dplasmajdf_lapack_dtt.h"
 
 extern void RBMM_zTOP( int mb, int nb, int lda, int off, int lvl, int N, dplasma_enum_t trans,
           dplasma_complex64_t *top, dplasma_complex64_t *btm,
@@ -41,19 +43,19 @@ GEBMM(i,j)
   : descA(i,j)
 
   /* Atl: A from Top Left */
-  RW  Atl <- A GEBMM_Reader(i,j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+  RW  Atl <- A GEBMM_Reader(i,j) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBMM_Writer(i,j)
 
   /* Abl: A from Bottom Left */
-  RW  Abl <- A GEBMM_Reader(i+mt/2,j) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+  RW  Abl <- A GEBMM_Reader(i+mt/2,j) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBMM_Writer(i+mt/2,j)
 
   /* Atr: A from Top Right */
-  RW  Atr <- A GEBMM_Reader(i,j+nt/2) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+  RW  Atr <- A GEBMM_Reader(i,j+nt/2) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBMM_Writer(i,j+nt/2)
 
   /* Abr: A from Bottom Right */
-  RW  Abr <- A GEBMM_Reader(i+mt/2,j+nt/2) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
+  RW  Abr <- A GEBMM_Reader(i+mt/2,j+nt/2) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
           -> A GEBMM_Writer(i+mt/2,j+nt/2)
 
 BODY
@@ -121,7 +123,7 @@ GEBMM_Reader(i,j)
 
   : descA(i,j)
 
-READ A <- descA(i, j)                                           [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); parsec_dep_type_set_adt(&spec->task, SEG_ADT(descA, i, j)); %} ]
+READ A <- descA(i, j)                                           [ shape = %{ SHAPE_READ(SEG_ADT(descA, i, j), SEG_ADT(descA, i, j)); %} ]
        -> ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBMM(i,j)
        -> ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBMM(i,j-nt/2)
        -> ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBMM(i-mt/2,j)
@@ -151,11 +153,11 @@ GEBMM_Writer(i,j)
 
   : descA(i,j)
 
-READ A <- ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBMM(i,j)           [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
-       <- ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBMM(i,j-nt/2)      [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
-       <- ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBMM(i-mt/2,j)      [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
-       <- ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBMM(i-mt/2,j-nt/2) [ shape = %{ parsec_dep_type_set_adt(&spec->data, SEG_ADT(descA, i, j)); %} ]
-       -> descA(i, j)                                           [ shape = %{ parsec_dep_type_set_datatype(&spec->task, SEG_ADT(descA, i, j)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, SEG_ADT(descA, i, j)->opaque_dtt); %} ]
+READ A <- ( (i<mt/2)  && (j<nt/2)  ) ? Atl GEBMM(i,j)           [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       <- ( (i<mt/2)  && (j>=nt/2) ) ? Atr GEBMM(i,j-nt/2)      [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       <- ( (i>=mt/2) && (j<nt/2)  ) ? Abl GEBMM(i-mt/2,j)      [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       <- ( (i>=mt/2) && (j>=nt/2) ) ? Abr GEBMM(i-mt/2,j-nt/2) [ shape = %{ SHAPE_DATA(SEG_ADT(descA, i, j)); %} ]
+       -> descA(i, j)                                           [ shape = %{ SHAPE_WRITE(SEG_ADT(descA, i, j), SEG_ADT(descA, i, j)); %} ]
 
 BODY
   /* nothing */

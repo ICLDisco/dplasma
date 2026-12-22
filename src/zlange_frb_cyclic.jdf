@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -98,10 +99,10 @@ STEP1(m, n)
     :descA(m, n)
 
     // Parameters
-    READ A <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-    RW   W <- ( n <  (nmax+1-Q)) ? W STEP1( m, n+Q )                     [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
-           <- ( n >= (nmax+1-Q)) ? NEW                                   [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
-           -> ( n <  (nmin+Q)  ) ? W STEP2( m, n%Q ) : W STEP1( m, n-Q ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+    READ A <- ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+    RW   W <- ( n <  (nmax+1-Q)) ? W STEP1( m, n+Q )                     [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+           <- ( n >= (nmax+1-Q)) ? NEW                                   [ shape = %{ SHAPE_NEW(PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+           -> ( n <  (nmin+Q)  ) ? W STEP2( m, n%Q ) : W STEP1( m, n-Q ) [ shape = %{ SHAPE_SEND(PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
 
 BODY
 {
@@ -204,10 +205,10 @@ STEP2(m, n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- ( n   ==  0   ) ? NULL               : W STEP2( m, n-1 ) [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
-    RW   W <- ( col >   nmax ) ? NEW                                   [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
-           <- ( col <=  nmax ) ? W STEP1( m, col )                     [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
-           -> ( n   == (Q-1)) ? A STEP3(m, 0..Q-1) : A STEP2( m, n+1 ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+    READ A <- ( n   ==  0   ) ? NULL               : W STEP2( m, n-1 ) [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+    RW   W <- ( col >   nmax ) ? NEW                                   [ shape = %{ SHAPE_NEW(PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+           <- ( col <=  nmax ) ? W STEP1( m, col )                     [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+           -> ( n   == (Q-1)) ? A STEP3(m, 0..Q-1) : A STEP2( m, n+1 ) [ shape = %{ SHAPE_SEND(PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
 
 BODY
 {
@@ -285,10 +286,10 @@ STEP3(m, n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- W STEP2(m, Q-1)                                      [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
-    RW   W <- (m <  (MT-P)) ? W STEP3( m+P, n )                    [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
-           <- (m >= (MT-P)) ? NEW                                  [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
-           -> (m < P     ) ? W STEP4( m,   n ) : W STEP3( m-P, n ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+    READ A <- W STEP2(m, Q-1)                                      [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_COL_ADT); %} ]
+    RW   W <- (m <  (MT-P)) ? W STEP3( m+P, n )                    [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+           <- (m >= (MT-P)) ? NEW                                  [ shape = %{ SHAPE_NEW(PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+           -> (m < P     ) ? W STEP4( m,   n ) : W STEP3( m-P, n ) [ shape = %{ SHAPE_SEND(PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
 
 BODY
 {
@@ -357,10 +358,10 @@ STEP4(m,n)
     :Tdist(m, n)
 
     // Parameters
-    READ A <- ( m ==  0     ) ? NULL                   : W STEP4(m-1, n) [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
-    RW   W <- ( m >  (MT-1) ) ? NEW                                      [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
-           <- ( m <= (MT-1) ) ? W STEP3(m,   n)                          [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
-           -> ( m == (P-1)  ) ? W WRITE_RES(0..P-1, n) : A STEP4(m+1, n) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+    READ A <- ( m ==  0     ) ? NULL                   : W STEP4(m-1, n) [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+    RW   W <- ( m >  (MT-1) ) ? NEW                                      [ shape = %{ SHAPE_NEW(PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+           <- ( m <= (MT-1) ) ? W STEP3(m,   n)                          [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+           -> ( m == (P-1)  ) ? W WRITE_RES(0..P-1, n) : A STEP4(m+1, n) [ shape = %{ SHAPE_SEND(PARSEC_zlange_frb_cyclic_DEFAULT_ADT->arena, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
 
 BODY
 {
@@ -410,7 +411,7 @@ WRITE_RES(m,n)
     :Tdist(m, n)
 
     // Parameters
-    READ W <- W STEP4( P-1, n )   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
+    READ W <- W STEP4( P-1, n )   [ shape = %{ SHAPE_DATA(PARSEC_zlange_frb_cyclic_ELT_ADT); %} ]
 
 BODY
 {

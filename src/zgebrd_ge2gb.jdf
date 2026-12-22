@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -95,18 +96,18 @@ geqrf_zgeqrt(k, i)
   : descA(m, k)
 
   RW    T <- collectT ? descTS0(m, k)                                       /*[type = LITTLE_T type_data = LITTLE_T]*/
-          <- !collectT ? NEW                                                [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
-          -> collectT ? descTS0(m, k)                                       [ shape = %{ parsec_dep_type_set_datatype(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); %} ]
-          -> (k < descA->nt-1) ? T geqrf_zunmqr(k, i, (k+1)..(descA->nt-1)) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          <- !collectT ? NEW                                                [ shape = %{ SHAPE_NEW(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> collectT ? descTS0(m, k)                                       [ shape = %{ SHAPE_WRITE(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> (k < descA->nt-1) ? T geqrf_zunmqr(k, i, (k+1)..(descA->nt-1)) [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW    A <- (k == 0) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
-          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, k )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+  RW    A <- (k == 0) ? ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, k )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
           -> A geqrf_zgeqrt_typechange(k, i)
 
-          -> (k == descA->mt-1) ? A collectA(m, k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
-          -> (k <  descA->mt-1) & (nextm != descA->mt) ? A1 geqrf_zttqrt(k, nextm)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
-          -> (k <  descA->mt-1) & (nextm == descA->mt) ? A2 geqrf_zttqrt(k, m)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
+          -> (k == descA->mt-1) ? A collectA(m, k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
+          -> (k <  descA->mt-1) & (nextm != descA->mt) ? A1 geqrf_zttqrt(k, nextm)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
+          -> (k <  descA->mt-1) & (nextm == descA->mt) ? A2 geqrf_zttqrt(k, m)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
 
 ; ((1+rbidiag)*NT-k)
 
@@ -147,9 +148,9 @@ geqrf_zgeqrt_typechange(k, i) [profile = off]
 
   : descA(m, k)
 
-  RW A <- A geqrf_zgeqrt(k, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+  RW A <- A geqrf_zgeqrt(k, i)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
        -> B collectA( m, k )
-       -> ( k < (descA->nt-1) ) ? A geqrf_zunmqr(k, i, (k+1)..(NT-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k)); %} ]
+       -> ( k < (descA->nt-1) ) ? A geqrf_zunmqr(k, i, (k+1)..(NT-1))  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k)); %} ]
        //       -> descA(m, k)                                                [type = LOWER_UNIT type_data = LOWER_UNIT]
 
 ; ((1+rbidiag)*NT-k)
@@ -178,11 +179,11 @@ geqrf_zunmqr(k, i, n)
   /* Locality */
   : descA(m, n)
 
-  READ  A <- A geqrf_zgeqrt_typechange(k, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_U, m, k)); %} ]
-  READ  T <- T geqrf_zgeqrt(k, i)                                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+  READ  A <- A geqrf_zgeqrt_typechange(k, i)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_U, m, k)); %} ]
+  READ  T <- T geqrf_zgeqrt(k, i)                                         [ shape = %{ SHAPE_DATA(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW    C <- (0 == k) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+  RW    C <- (0 == k) ? ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+          <- (k >  0) ? A2 geqrf_zttmqr(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
           //-> (k == (descA->mt-1)) ? B collectA(m, n)
           -> (k <  (descA->mt-1)) & (nextm != descA->mt) ? A1 geqrf_zttmqr(k, nextm, n)
           -> (k <  (descA->mt-1)) & (nextm == descA->mt) ? A2 geqrf_zttmqr(k, m,     n)
@@ -245,27 +246,27 @@ geqrf_zttqrt(k, m)
 
   : descA(m, k)
 
-  RW   A2 <- (type == 0) && (k     == 0       ) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ] /* TS case */
-          <- (type == 0) && (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, k )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ] /* TS case */
-          <- (type != 0) && (prevm == descA->mt) ? A  geqrf_zgeqrt(k, im )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
-          <- (type != 0) && (prevm != descA->mt) ? A1 geqrf_zttqrt(k, prevm )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
+  RW   A2 <- (type == 0) && (k     == 0       ) ? ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ] /* TS case */
+          <- (type == 0) && (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, k )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ] /* TS case */
+          <- (type != 0) && (prevm == descA->mt) ? A  geqrf_zgeqrt(k, im )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
+          <- (type != 0) && (prevm != descA->mt) ? A1 geqrf_zttqrt(k, prevm )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
 
           -> (type == 0) ? B collectA(m, k)
-          -> (type != 0) ? A collectA(m, k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)); %} ]
+          -> (type != 0) ? A collectA(m, k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)); %} ]
 
           -> (type == 0) && (descA->nt-1 > k) ? V geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))
-          -> (type != 0) && (descA->nt-1 > k) ? V geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)); %} ]
+          -> (type != 0) && (descA->nt-1 > k) ? V geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)); %} ]
 
   RW   T  <- collectT ? descTT0(m, k)                                                      /*[type = LITTLE_T type_data = LITTLE_T]*/
-          <- !collectT ? NEW                                                               [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
-          -> collectT ? descTT0(m, k)                                                      [ shape = %{ parsec_dep_type_set_datatype(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); %} ]
-          -> (descA->nt-1 > k)? T geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))                 [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          <- !collectT ? NEW                                                               [ shape = %{ SHAPE_NEW(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> collectT ? descTT0(m, k)                                                      [ shape = %{ SHAPE_WRITE(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> (descA->nt-1 > k)? T geqrf_zttmqr(k, m, (k+1)..(descA->nt-1))                 [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW   A1 <- (prevp == descA->mt) ? A  geqrf_zgeqrt(k, ip )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
-          <- !(prevp == descA->mt) ? A1 geqrf_zttqrt(k, prevp )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
-          -> (nextp != descA->mt) ? A1 geqrf_zttqrt(k, nextp )  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
-          -> (nextp == descA->mt) & (p == k) ? A  collectA(k, k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
-          -> (nextp == descA->mt) & (p != k) ? A2 geqrf_zttqrt(k, p)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
+  RW   A1 <- (prevp == descA->mt) ? A  geqrf_zgeqrt(k, ip )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
+          <- !(prevp == descA->mt) ? A1 geqrf_zttqrt(k, prevp )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
+          -> (nextp != descA->mt) ? A1 geqrf_zttqrt(k, nextp )  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
+          -> (nextp == descA->mt) & (p == k) ? A  collectA(k, k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
+          -> (nextp == descA->mt) & (p != k) ? A2 geqrf_zttqrt(k, p)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtre0->getm(qrtre0, k, ip), k)); %} ]
 
 ; ((1+rbidiag)*NT-k)
 
@@ -333,10 +334,10 @@ geqrf_zttmqr(k, m, n)
 
   : descA(m, n)
 
-  RW   A2 <- (type  == 0) & (k     == 0       ) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-          <- (type  == 0) & (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (type  != 0) & (prevm == descA->mt) ? C  geqrf_zunmqr(k, im, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (type  != 0) & (prevm != descA->mt) ? A1 geqrf_zttmqr(k, prevm, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+  RW   A2 <- (type  == 0) & (k     == 0       ) ? ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+          <- (type  == 0) & (k     != 0       ) ? A2 geqrf_zttmqr(k-1, m, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (type  != 0) & (prevm == descA->mt) ? C  geqrf_zunmqr(k, im, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (type  != 0) & (prevm != descA->mt) ? A1 geqrf_zttmqr(k, prevm, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
           -> (k <  KT-1) & (type1 != 0) & (n==(k+1)) ? A  geqrf_zgeqrt( k+1, im1 )
           -> (k <  KT-1) & (type1 != 0) & (n> (k+1)) ? C  geqrf_zunmqr( k+1, im1, n )
@@ -344,13 +345,13 @@ geqrf_zttmqr(k, m, n)
           -> (k <  KT-1) & (type1 == 0) & (n> (k+1)) ? A2 geqrf_zttmqr( k+1, m, n )
           -> (k == KT-1) ? B collectA(m, n)
 
-  READ  V <- (type == 0) ? A2 geqrf_zttqrt(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-          <- (type != 0) ? A2 geqrf_zttqrt(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ]
+  READ  V <- (type == 0) ? A2 geqrf_zttqrt(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+          <- (type != 0) ? A2 geqrf_zttqrt(k, m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ]
 
-  READ  T <- T geqrf_zttqrt(k, m)                [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+  READ  T <- T geqrf_zttqrt(k, m)                [ shape = %{ SHAPE_DATA(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW   A1 <- (prevp == descA->mt) ? C  geqrf_zunmqr( k, ip, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, qrtre0->getm(qrtre0, k, ip), n)); %} ]
-          <- !(prevp == descA->mt) ? A1 geqrf_zttmqr(k, prevp, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, qrtre0->getm(qrtre0, k, ip), n)); %} ]
+  RW   A1 <- (prevp == descA->mt) ? C  geqrf_zunmqr( k, ip, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, qrtre0->getm(qrtre0, k, ip), n); %} ]
+          <- !(prevp == descA->mt) ? A1 geqrf_zttmqr(k, prevp, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, qrtre0->getm(qrtre0, k, ip), n); %} ]
           -> (nextp != descA->mt) ? A1 geqrf_zttmqr( k, nextp, n)
           -> (nextp == descA->mt) & (p == k) ? B  collectA(k, n)
           -> (nextp == descA->mt) & (p != k) ? A2 geqrf_zttmqr( k, p, n )
@@ -418,26 +419,26 @@ inq   = %{ return rbidiag & (n > 0) & (m >= n); %}
 
     : descA(m, n)
 
-    READ A <- (m == n) & (KT == descA->mt) & (m == KT-1) ? A  geqrf_zgeqrt(n, im)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
-           <- (m == n) & (KT == descA->mt) & (m <  KT-1) ? A1 geqrf_zttqrt(n, prevn)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
-           <- (m == n) & (KT != descA->mt) & (m <= KT-1) ? A1 geqrf_zttqrt(n, prevn)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
-           <- (m >  n) & (n <  KT) & (typem != 0) ? A2 geqrf_zttqrt(n, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
+    READ A <- (m == n) & (KT == descA->mt) & (m == KT-1) ? A  geqrf_zgeqrt(n, im)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
+           <- (m == n) & (KT == descA->mt) & (m <  KT-1) ? A1 geqrf_zttqrt(n, prevn)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
+           <- (m == n) & (KT != descA->mt) & (m <= KT-1) ? A1 geqrf_zttqrt(n, prevn)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
+           <- (m >  n) & (n <  KT) & (typem != 0) ? A2 geqrf_zttqrt(n, m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
            <- NULL
-           -> (m == 0) & (n == 0) ? A gebrdR_zttqrt_out_A1(0)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
+           -> (m == 0) & (n == 0) ? A gebrdR_zttqrt_out_A1(0)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, qrtre0->getm(qrtre0, n, im), n)); %} ]
 
-    RW   B <- (m >=  n) & (n <  KT) & (typem == 0) ? A2 geqrf_zttqrt(n, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-           <- (m >=  n) & (n <  KT) & (typem != 0) ? A  geqrf_zgeqrt_typechange(n, im)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-           <- (m <   n) & (m <  KT) ? A1 geqrf_zttmqr(m, prevm, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-           <- (n >= KT) & (m >= KT) ? A2 geqrf_zttmqr(KT-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+    RW   B <- (m >=  n) & (n <  KT) & (typem == 0) ? A2 geqrf_zttqrt(n, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+           <- (m >=  n) & (n <  KT) & (typem != 0) ? A  geqrf_zgeqrt_typechange(n, im)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+           <- (m <   n) & (m <  KT) ? A1 geqrf_zttmqr(m, prevm, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+           <- (n >= KT) & (m >= KT) ? A2 geqrf_zttmqr(KT-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
-           -> (n == 0) |  inq ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, A, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, n)->opaque_dtt); %} ]
+           -> (n == 0) |  inq ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(B, A, m, n); %} ]
            -> (n >  0) & !inq & (m == 0) & (typen != 0) ? A  gebrdL_zgelqt(1, in)
            -> (n >  0) & !inq & (m == 0) & (typen == 0) ? A2 gebrdL_zttlqt(1, n)
            -> (n >  0) & !inq & (m != 0) & (typen != 0) ? C  gebrdL_zunmlq(1, in, m)
            -> (n >  0) & !inq & (m != 0) & (typen == 0) ? A2 gebrdL_zttmlq(1, m, n)
 
     /* If we perform R-bidiagonalisation, everything below the diagonal must be set to 0 */
-    RW C   <- inq ? NEW  [ shape = %{ parsec_dep_type_set_adt(&spec->task, ADTT_REMOTE(A, m, n)); %} ]
+    RW C   <- inq ? NEW  [ shape = %{ SHAPE_NEW(ADTT_REMOTE(A, m, n)); %} ]
            <- !(inq) ? NULL
            -> inq & (typen != 0) ? C  gebrdL_zunmlq(1, in, m)
            -> inq & (typen == 0) ? A2 gebrdL_zttmlq(1, m, n)
@@ -502,23 +503,23 @@ gebrdR_zgeqrt(k, i)
   : descA(m, k)
 
   RW    T <- collectT ? descTS(m, k)                                  /*[type = LITTLE_T type_data = LITTLE_T]*/
-          <- !collectT ? NEW                                          [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
-          -> collectT ? descTS(m, k)                                  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); %} ]
-          -> (k < NT-1) ? T gebrdR_zunmqr(k, i, (k+1)..(NT-1))        [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          <- !collectT ? NEW                                          [ shape = %{ SHAPE_NEW(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> collectT ? descTS(m, k)                                  [ shape = %{ SHAPE_WRITE(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> (k < NT-1) ? T gebrdR_zunmqr(k, i, (k+1)..(NT-1))        [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW    A <- (k == 0) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
+  RW    A <- (k == 0) ? ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
           /**
            * Come necessarily from the top column of LQ, so it should always be
            * ttmlq, except for the last iteration
            */
-          <- (k >  0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-          <- (k >  0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+          <- (k >  0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+          <- (k >  0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
           -> A gebrdR_zgeqrt_typechange(k, i)
 
-          -> (k == MT-1) ? A gebrdR_zttqrt_out_A1(k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
-          -> (k <  MT-1) & (nextm != MT) ? A1 gebrdR_zttqrt(k, nextm)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
-          -> (k <  MT-1) & (nextm == MT) ? A2 gebrdR_zttqrt(k, m)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
+          -> (k == MT-1) ? A gebrdR_zttqrt_out_A1(k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
+          -> (k <  MT-1) & (nextm != MT) ? A1 gebrdR_zttqrt(k, nextm)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
+          -> (k <  MT-1) & (nextm == MT) ? A2 gebrdR_zttqrt(k, m)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_NU, m, k)); %} ]
 
 ; (NT-k)
 
@@ -557,9 +558,9 @@ gebrdR_zgeqrt_typechange(k, i) [profile = off]
 
   : descA(m, k)
 
-  RW A <- A gebrdR_zgeqrt(k, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-       -> ( k <  (NT-1) ) ? A gebrdR_zunmqr(k, i, (k+1)..(NT-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k)); %} ]
-       -> ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_LOWER_U, m, k)->opaque_dtt); %} ]
+  RW A <- A gebrdR_zgeqrt(k, i)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+       -> ( k <  (NT-1) ) ? A gebrdR_zunmqr(k, i, (k+1)..(NT-1))  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k)); %} ]
+       -> ddescA(m, k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_LOWER_U, m, k), ADTT_MEM_OUT_DATA_S(A, A_LOWER_U, m, k)); %} ]
 
 ; (NT-k)
 
@@ -587,13 +588,13 @@ gebrdR_zunmqr(k, i, n)
   /* Locality */
   : descA(m, n)
 
-  READ  A <- A gebrdR_zgeqrt_typechange(k, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_U, m, k)); %} ]
-  READ  T <- T gebrdR_zgeqrt(k, i)                                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+  READ  A <- A gebrdR_zgeqrt_typechange(k, i)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_U, m, k)); %} ]
+  READ  T <- T gebrdR_zgeqrt(k, i)                                         [ shape = %{ SHAPE_DATA(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW    C <- (k == 0) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-          <- (k >  0) ? A2 gebrdL_zttmlq(k, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+  RW    C <- (k == 0) ? ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+          <- (k >  0) ? A2 gebrdL_zttmlq(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
-          -> (k == (MT-1)) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, A, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, n)->opaque_dtt); %} ]
+          -> (k == (MT-1)) ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, m, n); %} ]
           -> (k <  (MT-1)) & (nextm != MT) ? A1 gebrdR_zttmqr(k, nextm, n)
           -> (k <  (MT-1)) & (nextm == MT) ? A2 gebrdR_zttmqr(k, m,     n)
 
@@ -658,29 +659,29 @@ gebrdR_zttqrt(k, m)
 
   : descA(m, k)
 
-  RW   A2 <- (type == 0) && (k == 0) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ] /* TS case */
-          <- (type == 0) && (k != 0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ] /* TS case */
-          <- (type == 0) && (k != 0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ] /* TS case */
+  RW   A2 <- (type == 0) && (k == 0) ? ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ] /* TS case */
+          <- (type == 0) && (k != 0) && (prevk == NT) ? C  gebrdL_zunmlq(k, ik, m )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ] /* TS case */
+          <- (type == 0) && (k != 0) && (prevk != NT) ? A1 gebrdL_zttmlq(k, m, prevk )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ] /* TS case */
 
-          <- (type != 0) && (prevm == MT) ? A  gebrdR_zgeqrt(k, im )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
-          <- (type != 0) && (prevm != MT) ? A1 gebrdR_zttqrt(k, prevm )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
+          <- (type != 0) && (prevm == MT) ? A  gebrdR_zgeqrt(k, im )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
+          <- (type != 0) && (prevm != MT) ? A1 gebrdR_zttqrt(k, prevm )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ] /* TT case */
 
-          -> (type == 0) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A2, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
-          -> (type != 0) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_UPPER_NU, m, k)->opaque_dtt); %} ]
+          -> (type == 0) ? ddescA(m, k)  [ shape = %{ SHAPE_WRITE_TILE(A2, A, m, k); %} ]
+          -> (type != 0) ? ddescA(m, k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k), ADTT_MEM_OUT_DATA_S(A, A_UPPER_NU, m, k)); %} ]
 
           -> (type == 0) && (k < NT-1) ? V gebrdR_zttmqr(k, m, (k+1)..(NT-1))
-          -> (type != 0) && (k < NT-1) ? V gebrdR_zttmqr(k, m, (k+1)..(NT-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)); %} ]
+          -> (type != 0) && (k < NT-1) ? V gebrdR_zttmqr(k, m, (k+1)..(NT-1))  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A2, A, A_UPPER_NU, m, k)); %} ]
 
   RW   T  <- collectT ? descTT(m, k)                                                   /*[type = LITTLE_T type_data = LITTLE_T]]*/
-          <- !collectT ? NEW                                                           [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
-          -> collectT ? descTT(m, k)                                                   [ shape = %{ parsec_dep_type_set_datatype(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); %} ]
-          -> (k < NT-1)? T gebrdR_zttmqr(k, m, (k+1)..(NT-1))                          [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          <- !collectT ? NEW                                                           [ shape = %{ SHAPE_NEW(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> collectT ? descTT(m, k)                                                   [ shape = %{ SHAPE_WRITE(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> (k < NT-1)? T gebrdR_zttmqr(k, m, (k+1)..(NT-1))                          [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW   A1 <- (prevp == MT) ? A  gebrdR_zgeqrt(k, ip)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
-          <- !(prevp == MT) ? A1 gebrdR_zttqrt(k, prevp)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
-          -> (nextp != MT) ? A1 gebrdR_zttqrt(k, nextp)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
-          -> (nextp == MT) & (p == k) ? A  gebrdR_zttqrt_out_A1(k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
-          -> (nextp == MT) & (p != k) ? A2 gebrdR_zttqrt(k, p)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
+  RW   A1 <- (prevp == MT) ? A  gebrdR_zgeqrt(k, ip)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
+          <- !(prevp == MT) ? A1 gebrdR_zttqrt(k, prevp)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
+          -> (nextp != MT) ? A1 gebrdR_zttqrt(k, nextp)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
+          -> (nextp == MT) & (p == k) ? A  gebrdR_zttqrt_out_A1(k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
+          -> (nextp == MT) & (p != k) ? A2 gebrdR_zttqrt(k, p)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_UPPER_NU, qrtree->getm(qrtree, k, ip), k)); %} ]
 
 ; (NT-k)
 
@@ -750,21 +751,21 @@ gebrdR_zttmqr(k, m, n)
 
   : descA(m, n)
 
-  RW   A2 <- (typem == 0) && (k     == 0 ) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-          <- (typem == 0) && (k     != 0 ) ? A2 gebrdL_zttmlq(k, m, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (typem != 0) && (prevm == MT) ? C  gebrdR_zunmqr(k, im, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (typem != 0) && (prevm != MT) ? A1 gebrdR_zttmqr(k, prevm, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+  RW   A2 <- (typem == 0) && (k     == 0 ) ? ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+          <- (typem == 0) && (k     != 0 ) ? A2 gebrdL_zttmlq(k, m, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (typem != 0) && (prevm == MT) ? C  gebrdR_zunmqr(k, im, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (typem != 0) && (prevm != MT) ? A1 gebrdR_zttmqr(k, prevm, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
           -> (typen != 0) ? C  gebrdL_zunmlq( k+1, in, m )
           -> (typen == 0) ? A2 gebrdL_zttmlq( k+1, m,  n )
 
-  READ  V <- (typem == 0) ? A2 gebrdR_zttqrt(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-          <- (typem != 0) ? A2 gebrdR_zttqrt(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ]
+  READ  V <- (typem == 0) ? A2 gebrdR_zttqrt(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+          <- (typem != 0) ? A2 gebrdR_zttqrt(k, m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, m, k)); %} ]
 
-  READ  T <- T gebrdR_zttqrt(k, m)                 [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+  READ  T <- T gebrdR_zttqrt(k, m)                 [ shape = %{ SHAPE_DATA(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW   A1 <- (prevp == MT) ? C  gebrdR_zunmqr( k, ip, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, qrtree->getm(qrtree, k, ip), n)); %} ]
-          <- !(prevp == MT) ? A1 gebrdR_zttmqr(k, prevp, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, qrtree->getm(qrtree, k, ip), n)); %} ]
+  RW   A1 <- (prevp == MT) ? C  gebrdR_zunmqr( k, ip, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, qrtree->getm(qrtree, k, ip), n); %} ]
+          <- !(prevp == MT) ? A1 gebrdR_zttmqr(k, prevp, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, qrtree->getm(qrtree, k, ip), n); %} ]
           -> (nextp != MT) ? A1 gebrdR_zttmqr( k, nextp, n)
           -> (nextp == MT) & (p != k) ? A2 gebrdR_zttmqr( k, p, n )
               /* Goes back to LQ next panel GELQF or TTLQT */
@@ -836,18 +837,18 @@ gebrdL_zgelqt(k, i)
   : descA(k-1, n)
 
   RW    T <- collectT ? descTS(k-1, n)                                /*[type = LITTLE_T type_data = LITTLE_T]*/
-          <- !collectT ? NEW                                          [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
-          -> collectT ? descTS(k-1, n)                                [ shape = %{ parsec_dep_type_set_datatype(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); %} ]
-          -> (k < MT) ? T gebrdL_zunmlq(k, i, k..(MT-1))              [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          <- !collectT ? NEW                                          [ shape = %{ SHAPE_NEW(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> collectT ? descTS(k-1, n)                                [ shape = %{ SHAPE_WRITE(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> (k < MT) ? T gebrdL_zunmlq(k, i, k..(MT-1))              [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW    A <- (k == 1) ? B collectA(k-1, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k-1, n)); %} ]
-          <- (k >  1) & (prevk != MT) ? A1 gebrdR_zttmqr(k, prevk, n )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k-1, n)); %} ]
+  RW    A <- (k == 1) ? B collectA(k-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k-1, n); %} ]
+          <- (k >  1) & (prevk != MT) ? A1 gebrdR_zttmqr(k, prevk, n )  [ shape = %{ SHAPE_FROM_REMOTE(A, k-1, n); %} ]
 
           -> A gebrdL_zgelqt_typechange(k, i)
 
-          -> (k == NT-1) ? A gebrdL_zttlqt_out_A1(k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n)); %} ]
-          -> (k <  NT-1) & (nextn != NT) ? A1 gebrdL_zttlqt(k, nextn)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n)); %} ]
-          -> (k <  NT-1) & (nextn == NT) ? A2 gebrdL_zttlqt(k, n)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n)); %} ]
+          -> (k == NT-1) ? A gebrdL_zttlqt_out_A1(k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n)); %} ]
+          -> (k <  NT-1) & (nextn != NT) ? A1 gebrdL_zttlqt(k, nextn)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n)); %} ]
+          -> (k <  NT-1) & (nextn == NT) ? A2 gebrdL_zttlqt(k, n)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER_NU, k-1, n)); %} ]
 
 ; (NT-k)
 
@@ -890,9 +891,9 @@ gebrdL_zgelqt_typechange(k, i) [profile = off]
 
   : descA(k-1, n)
 
-  RW A <- A gebrdL_zgelqt(k, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k-1, n)); %} ]
-       -> ( k < MT ) ? A gebrdL_zunmlq(k, i, k..(MT-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER_U, k-1, n)); %} ]
-       -> ddescA(k-1, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A, A, A_UPPER_U, k-1, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_UPPER_U, k-1, n)->opaque_dtt); %} ]
+  RW A <- A gebrdL_zgelqt(k, i)  [ shape = %{ SHAPE_FROM_REMOTE(A, k-1, n); %} ]
+       -> ( k < MT ) ? A gebrdL_zunmlq(k, i, k..(MT-1))  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER_U, k-1, n)); %} ]
+       -> ddescA(k-1, n)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_UPPER_U, k-1, n), ADTT_MEM_OUT_DATA_S(A, A_UPPER_U, k-1, n)); %} ]
 
 ; (NT-k)
 
@@ -923,12 +924,12 @@ gebrdL_zunmlq(k, i, m)
   /* Locality */
   : descA(m, n)
 
-  READ  A <- A gebrdL_zgelqt_typechange(k, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_U, k-1, n)); %} ]
-  READ  T <- T gebrdL_zgelqt(k, i)                                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+  READ  A <- A gebrdL_zgelqt_typechange(k, i)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_U, k-1, n)); %} ]
+  READ  T <- T gebrdL_zgelqt(k, i)                                         [ shape = %{ SHAPE_DATA(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW    C <- (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+  RW    C <- (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
           -> (k == (NT-1)) & (typem != 0 ) ? A  gebrdR_zgeqrt(k, im)
           -> (k == (NT-1)) & (typem == 0 ) ? A2 gebrdR_zttqrt(k, m)
@@ -998,28 +999,28 @@ gebrdL_zttlqt(k, n)
 
   : descA(k-1, n)
 
-  RW   A2 <- (type == 0) && (k == 1) ? B collectA(k-1, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k-1, n)); %} ] /* TS case */
-          <- (type == 0) && (k != 1) && (prevk != MT) ? A1 gebrdR_zttmqr(k-1, prevk, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k-1, n)); %} ] /* TS case */
+  RW   A2 <- (type == 0) && (k == 1) ? B collectA(k-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k-1, n); %} ] /* TS case */
+          <- (type == 0) && (k != 1) && (prevk != MT) ? A1 gebrdR_zttmqr(k-1, prevk, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k-1, n); %} ] /* TS case */
 
-          <- (type != 0) && (prevn == NT) ? A  gebrdL_zgelqt(k, in )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n)); %} ] /* TT case */
-          <- (type != 0) && (prevn != NT) ? A1 gebrdL_zttlqt(k, prevn )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n)); %} ] /* TT case */
+          <- (type != 0) && (prevn == NT) ? A  gebrdL_zgelqt(k, in )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n)); %} ] /* TT case */
+          <- (type != 0) && (prevn != NT) ? A1 gebrdL_zttlqt(k, prevn )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n)); %} ] /* TT case */
 
-          -> (type == 0) ? ddescA(k-1, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A2, A, k-1, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k-1, n)->opaque_dtt); %} ]
-          -> (type != 0) ? ddescA(k-1, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A2, A, A_LOWER_NU, k-1, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_LOWER_NU, k-1, n)->opaque_dtt); %} ]
+          -> (type == 0) ? ddescA(k-1, n)  [ shape = %{ SHAPE_WRITE_TILE(A2, A, k-1, n); %} ]
+          -> (type != 0) ? ddescA(k-1, n)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A2, A, A_LOWER_NU, k-1, n), ADTT_MEM_OUT_DATA_S(A, A_LOWER_NU, k-1, n)); %} ]
 
           -> (type == 0) && (k < MT) ? V gebrdL_zttmlq(k, k..(MT-1), n)
-          -> (type != 0) && (k < MT) ? V gebrdL_zttmlq(k, k..(MT-1), n)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A2, A, A_LOWER_NU, k-1, n)); %} ]
+          -> (type != 0) && (k < MT) ? V gebrdL_zttmlq(k, k..(MT-1), n)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A2, A, A_LOWER_NU, k-1, n)); %} ]
 
   RW   T  <- collectT ? descTT(k-1, n)                                              /*[type = LITTLE_T type_data = LITTLE_T]*/
-          <- !collectT ? NEW                                                        [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
-          -> collectT ? descTT(k-1, n)                                              [ shape = %{ parsec_dep_type_set_datatype(&spec->task, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT->opaque_dtt); %} ]
-          -> (k < MT) ? T gebrdL_zttmlq(k, k .. (MT-1), n)                          [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          <- !collectT ? NEW                                                        [ shape = %{ SHAPE_NEW(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> collectT ? descTT(k-1, n)                                              [ shape = %{ SHAPE_WRITE(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+          -> (k < MT) ? T gebrdL_zttmlq(k, k .. (MT-1), n)                          [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW   A1 <- (prevp == NT) ? A  gebrdL_zgelqt(k, ip)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
-          <- !(prevp == NT) ? A1 gebrdL_zttlqt(k, prevp)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
-          -> (nextp != NT) ? A1 gebrdL_zttlqt(k, nextp)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
-          -> (nextp == NT) & (p == k) ? A  gebrdL_zttlqt_out_A1(k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
-          -> (nextp == NT) & (p != k) ? A2 gebrdL_zttlqt(k, p)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
+  RW   A1 <- (prevp == NT) ? A  gebrdL_zgelqt(k, ip)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
+          <- !(prevp == NT) ? A1 gebrdL_zttlqt(k, prevp)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
+          -> (nextp != NT) ? A1 gebrdL_zttlqt(k, nextp)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
+          -> (nextp == NT) & (p == k) ? A  gebrdL_zttlqt_out_A1(k)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
+          -> (nextp == NT) & (p != k) ? A2 gebrdL_zttlqt(k, p)  [ shape = %{ SHAPE_SEND(PARSEC_zgebrd_ge2gb_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A1, A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ip))); %} ]
 
 ; (NT-k)
 
@@ -1092,22 +1093,22 @@ gebrdL_zttmlq(k, m, n)
 
   : descA(m, n)
 
-  RW   A2 <- (typen == 0) && (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (typen == 0) && (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (typen == 0) && (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (typen != 0) && (prevn == NT) ? C  gebrdL_zunmlq(k, in, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-          <- (typen != 0) && (prevn != NT) ? A1 gebrdL_zttmlq(k, m, prevn)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+  RW   A2 <- (typen == 0) && (k == 1) & (!rbidiag | (m <  n)) ? B collectA(m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (typen == 0) && (k == 1) & ( rbidiag & (m >= n)) ? C collectA(m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (typen == 0) && (k != 1) ? A2 gebrdR_zttmqr(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (typen != 0) && (prevn == NT) ? C  gebrdL_zunmlq(k, in, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+          <- (typen != 0) && (prevn != NT) ? A1 gebrdL_zttmlq(k, m, prevn)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
 
           -> (typem != 0) ? C  gebrdR_zunmqr(k, im, n)
           -> (typem == 0) ? A2 gebrdR_zttmqr(k, m, n)
 
-  READ  V <- (typen == 0) ? A2 gebrdL_zttlqt(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k-1, n)); %} ]
-          <- (typen != 0) ? A2 gebrdL_zttlqt(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n)); %} ]
+  READ  V <- (typen == 0) ? A2 gebrdL_zttlqt(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k-1, n); %} ]
+          <- (typen != 0) ? A2 gebrdL_zttlqt(k, n)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, n)); %} ]
 
-  READ  T <- T gebrdL_zttlqt(k, n)                 [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
+  READ  T <- T gebrdL_zttlqt(k, n)                 [ shape = %{ SHAPE_DATA(PARSEC_zgebrd_ge2gb_LITTLE_T_ADT); %} ]
 
-  RW   A1 <- (prevp == NT) ? C  gebrdL_zunmlq(k, ip, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, lqtree->getm(lqtree, k, ip))); %} ]
-          <- !(prevp == NT) ? A1 gebrdL_zttmlq(k, m, prevp)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, lqtree->getm(lqtree, k, ip))); %} ]
+  RW   A1 <- (prevp == NT) ? C  gebrdL_zunmlq(k, ip, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, lqtree->getm(lqtree, k, ip)); %} ]
+          <- !(prevp == NT) ? A1 gebrdL_zttmlq(k, m, prevp)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, lqtree->getm(lqtree, k, ip)); %} ]
           -> (nextp != NT) ? A1 gebrdL_zttmlq(k, m, nextp)
           -> (nextp == NT) & (p != k) ? A2 gebrdL_zttmlq(k, m, p)
           -> (nextp == NT) & (p == k) & (typem != 0) ? A  gebrdR_zgeqrt(k, im)
@@ -1171,14 +1172,14 @@ gebrdR_zttqrt_out_A1(k) [profile = off]
 
   : descBand(0, k)
 
-  READ A <- (k == 0) ? A collectA( k, k )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k)); %} ]
-         <- (k != 0) & ((k == NT-1) & (MT == NT)) ? A  gebrdR_zgeqrt( k, ik )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k)); %} ]
-         <- (k != 0) & ((k != NT-1) | (MT != NT)) ? A1 gebrdR_zttqrt( k, prevk )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k)); %} ]
+  READ A <- (k == 0) ? A collectA( k, k )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k)); %} ]
+         <- (k != 0) & ((k == NT-1) & (MT == NT)) ? A  gebrdR_zgeqrt( k, ik )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k)); %} ]
+         <- (k != 0) & ((k != NT-1) | (MT != NT)) ? A1 gebrdR_zttqrt( k, prevk )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER_NU, qrtre0->getm(qrtre0, k, (qrtre0->geti(qrtre0, k, k))), k)); %} ]
          //         -> descA(k, k)                                             [type = UPPER_NON_UNIT type_data = UPPER_NON_UNIT]
 
-  RW   B <- (k >  0) ? B gebrdL_zttlqt_out_A1(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(Band, 0, k)); %} ]
-         <- (k <= 0) ? ddescBand(0, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(Band, 0, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(Band, 0, k)); %} ]
-         -> ddescBand(0, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, Band, 0, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(Band, 0, k)->opaque_dtt); %} ]
+  RW   B <- (k >  0) ? B gebrdL_zttlqt_out_A1(k)  [ shape = %{ SHAPE_FROM_REMOTE(Band, 0, k); %} ]
+         <- (k <= 0) ? ddescBand(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(Band, 0, k); %} ]
+         -> ddescBand(0, k)  [ shape = %{ SHAPE_WRITE_TILE(B, Band, 0, k); %} ]
 
 ;(0)
 
@@ -1206,11 +1207,11 @@ gebrdL_zttlqt_out_A1(k) [profile = off]
 
   : descBand(0, k)
 
-  READ A <- (k == NT-1) ? A  gebrdL_zgelqt( k, ik )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ik))); %} ]
-         <- (k != NT-1) ? A1 gebrdL_zttlqt( k, prevk )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ik))); %} ]
+  READ A <- (k == NT-1) ? A  gebrdL_zgelqt( k, ik )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ik))); %} ]
+         <- (k != NT-1) ? A1 gebrdL_zttlqt( k, prevk )  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER_NU, k-1, lqtree->getm(lqtree, k, ik))); %} ]
          //         -> descA(k, k)                                             [type = LOWER_NON_UNIT type_data = LOWER_NON_UNIT][
 
-  RW   B <- ddescBand(0, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(Band, 0, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(Band, 0, k)); %} ]
+  RW   B <- ddescBand(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(Band, 0, k); %} ]
          -> B gebrdR_zttqrt_out_A1(k)
 
 ;(0)

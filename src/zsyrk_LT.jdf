@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> z c d s
  *
@@ -51,11 +52,11 @@ zsyrk(n, k) [ flops = inline_c %{ return FLOPS_ZSYRK(CLEAN_NB(descC, n), CLEAN_M
   /* Locality */
   : descC(n,n)
 
-  READ  A    <- A zsyrk_in_data_A0(n, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
-  RW    C    <- ((0==k)) ? ddescC(n,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(C, n, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(C, n, n)); %} ]
-             <- ((k>=1)) ? C zsyrk(n, k-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(C, n, n)); %} ]
+  READ  A    <- A zsyrk_in_data_A0(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  RW    C    <- ((0==k)) ? ddescC(n,n)  [ shape = %{ SHAPE_FROM_LOCAL(C, n, n); %} ]
+             <- ((k>=1)) ? C zsyrk(n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, n); %} ]
              -> ((descA->mt>=(2+k))) ? C zsyrk(n, k+1)
-             -> ((descA->mt==(1+k))) ? ddescC(n,n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, C, n, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(C, n, n)->opaque_dtt); %} ]
+             -> ((descA->mt==(1+k))) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
 
 BODY
 {
@@ -83,7 +84,7 @@ zsyrk_in_data_A0(n, k) [profile = off]
   /* Locality */
   : descA(k,n)
 
-  READ  A    <- ddescA(k,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, n)); %} ]
+  READ  A    <- ddescA(k,n)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
              -> A zsyrk(n, k)
 
 BODY
@@ -101,11 +102,11 @@ zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEA
   /* Locality */
   : descC(m,n)
 
-  READ  A    <- A zgemm_in_data_A0(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, m)); %} ]
-  READ  B    <- B zgemm_in_data_A1(n, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
-  RW    C    <- ((k>=1)) ? C zgemm(n, m, k-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(C, m, n)); %} ]
-             <- ((0==k)) ? ddescC(m,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(C, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(C, m, n)); %} ]
-             -> ((descA->mt==(k+1))) ? ddescC(m,n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, C, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(C, m, n)->opaque_dtt); %} ]
+  READ  A    <- A zgemm_in_data_A0(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+  READ  B    <- B zgemm_in_data_A1(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+  RW    C    <- ((k>=1)) ? C zgemm(n, m, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
+             <- ((0==k)) ? ddescC(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
+             -> ((descA->mt==(k+1))) ? ddescC(m,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
              -> ((descA->mt>=(2+k))) ? C zgemm(n, m, k+1)
 
 BODY
@@ -137,7 +138,7 @@ zgemm_in_data_A1(n, k) [profile = off]
   /* Locality */
   : descA(k,n)
 
-  READ  B    <- ddescA(k,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, n)); %} ]
+  READ  B    <- ddescA(k,n)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
              -> B zgemm(n, (n+1)..(descC->mt-1), k)
 
 BODY
@@ -154,7 +155,7 @@ zgemm_in_data_A0(m, k) [profile = off]
   /* Locality */
   : descA(k,m)
 
-  READ  A    <- ddescA(k,m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, m)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, m)); %} ]
+  READ  A    <- ddescA(k,m)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, m); %} ]
              -> A zgemm(0..(descC->mt-2), m, k)
 
 BODY

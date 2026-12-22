@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -50,9 +51,9 @@ pool_0 [type = "parsec_memory_pool_t *" size = "(sizeof(dplasma_complex64_t)*des
 bcast_zgeqrt(k)
   k = 0..(descA->nt)-1-1
   : descA(k+1,k)
-  READ A <- A zgeqrt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
+  READ A <- A zgeqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
          -> (descA->mt>=(k+3)) ? F zunmqr(k, (k+2)..(descA->mt-1))
-  READ B <- B zgeqrt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k+1, k)); %} ]
+  READ B <- B zgeqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(T, k+1, k); %} ]
          -> (descA->mt>=(k+3)) ? G zunmqr(k, (k+2)..(descA->mt-1))
 
 ; (descA->nt-k)*(descA->nt-k)*(descA->nt-k)
@@ -63,9 +64,9 @@ END
 zgeqrt_to_zherfb(k)
   k = 0..(descA->nt)-1-1
   : descA(k+1,k)
-  READ A <- A zgeqrt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
+  READ A <- A zgeqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
          -> C zherfb(k)
-  READ B <- B zgeqrt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k+1, k)); %} ]
+  READ B <- B zgeqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(T, k+1, k); %} ]
          -> D zherfb(k)
 
 ; (descA->nt-k)*(descA->nt-k)*(descA->nt-k)
@@ -89,16 +90,16 @@ zgeqrt(k)
   /* M == A(i,k+1) */
   /* V == A(m1,k+1) */
 
-  RW    A <- ((2+k)==descA->mt) & (k>=1) ? V ztsmqr_corner(k+1-2, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
-          <- (0==k) ? ddescA(k+1,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k+1, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k+1, k)); %} ]
-          <- (k>=1) & ((1+k)>=descA->mt) ? ddescA(k+1,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k+1, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k+1, k)); %} ]
-          <- (k>=1) & (descA->mt>=(k+3)) ? M ztsmqr_hetra1(k+1-2, descA->mt-1, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
+  RW    A <- ((2+k)==descA->mt) & (k>=1) ? V ztsmqr_corner(k+1-2, k+1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
+          <- (0==k) ? ddescA(k+1,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k+1, k); %} ]
+          <- (k>=1) & ((1+k)>=descA->mt) ? ddescA(k+1,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k+1, k); %} ]
+          <- (k>=1) & (descA->mt>=(k+3)) ? M ztsmqr_hetra1(k+1-2, descA->mt-1, k+1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
           -> A zgeqrt_to_zherfb(k)
-          -> ((k+2)>=descA->mt) ? ddescA(k+1,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A, A, k+1, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k+1, k)->opaque_dtt); %} ]
+          -> ((k+2)>=descA->mt) ? ddescA(k+1,k)  [ shape = %{ SHAPE_WRITE_TILE(A, A, k+1, k); %} ]
           -> A bcast_zgeqrt(k)
           -> (descA->mt>=(k+3)) ? J ztsqrt(k, k+2)
-  RW    B <- ddescT(k+1,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, k+1, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, k+1, k)); %} ]
-          -> ddescT(k+1,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, T, k+1, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(T, k+1, k)->opaque_dtt); %} ]
+  RW    B <- ddescT(k+1,k)  [ shape = %{ SHAPE_FROM_LOCAL(T, k+1, k); %} ]
+          -> ddescT(k+1,k)  [ shape = %{ SHAPE_WRITE_TILE(B, T, k+1, k); %} ]
           -> B zgeqrt_to_zherfb(k)
           -> B bcast_zgeqrt(k)
 
@@ -145,12 +146,12 @@ zherfb(k)
   /* U == A(k+1,k+1) */
   /* W == A(m1,m1) */
 
-  READ  C <- A zgeqrt_to_zherfb(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
-  READ  D <- B zgeqrt_to_zherfb(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k+1, k)); %} ]
-  RW    E <- (0==k) ? ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k+1, k+1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k+1, k+1)); %} ]
-          <- (k>=1) & ((k+1)>=descA->mt) ? ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k+1, k+1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k+1, k+1)); %} ]
-          <- (k>=1) & (descA->mt>=(k+2)) ? W ztsmqr_corner(k+1-2, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
-          -> ((2+k)>=descA->mt) ? ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(E, A, k+1, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k+1, k+1)->opaque_dtt); %} ]
+  READ  C <- A zgeqrt_to_zherfb(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
+  READ  D <- B zgeqrt_to_zherfb(k)  [ shape = %{ SHAPE_FROM_REMOTE(T, k+1, k); %} ]
+  RW    E <- (0==k) ? ddescA(k+1,k+1)  [ shape = %{ SHAPE_FROM_LOCAL(A, k+1, k+1); %} ]
+          <- (k>=1) & ((k+1)>=descA->mt) ? ddescA(k+1,k+1)  [ shape = %{ SHAPE_FROM_LOCAL(A, k+1, k+1); %} ]
+          <- (k>=1) & (descA->mt>=(k+2)) ? W ztsmqr_corner(k+1-2, k+1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k+1); %} ]
+          -> ((2+k)>=descA->mt) ? ddescA(k+1,k+1)  [ shape = %{ SHAPE_WRITE_TILE(E, A, k+1, k+1); %} ]
           -> (descA->mt>=(k+3)) ? U ztsmqr_corner(k, k+2)
 
   /*
@@ -198,10 +199,10 @@ zunmqr(k,m)
   /* Q == A(j,k+1) */
   /* V == A(m1,k+1) */
 
-  READ  F <- A bcast_zgeqrt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
-  READ  G <- B bcast_zgeqrt(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k+1, k)); %} ]
-  RW    H <- (0==k) ? ddescA(m,k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k+1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k+1)); %} ]
-          <- (k>=1) ? N ztsmqr_hetra1(k+1-2, m, k+1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k+1)); %} ]
+  READ  F <- A bcast_zgeqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
+  READ  G <- B bcast_zgeqrt(k)  [ shape = %{ SHAPE_FROM_REMOTE(T, k+1, k); %} ]
+  RW    H <- (0==k) ? ddescA(m,k+1)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k+1); %} ]
+          <- (k>=1) ? N ztsmqr_hetra1(k+1-2, m, k+1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k+1); %} ]
           -> (m>=(k+3)) ? Q ztsmqr(k, k+2, m)
           -> ((k+2)==m) & (descA->nt>=(k+2)) ? V ztsmqr_corner(m-2, m)
 
@@ -241,8 +242,8 @@ ztsqrt_out_A0(k,m1) [profile = off]
 
 :descA(k+1,k)
 
-RW J <- J ztsqrt(k,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
-     -> ddescA(k+1,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(J, A, k+1, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k+1, k)->opaque_dtt); %} ]
+RW J <- J ztsqrt(k,m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
+     -> ddescA(k+1,k)  [ shape = %{ SHAPE_WRITE_TILE(J, A, k+1, k); %} ]
 
 BODY
  /* Nothing */
@@ -254,10 +255,10 @@ bcast_ztsqrt(k,m1)
   k = 0..(descA->nt)-1-1
   m1 = k+2..descA->mt-1
   : descA(m1,k)
-  READ K <- K ztsqrt(k,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, 0)); %} ]
+  READ K <- K ztsqrt(k,m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, 0); %} ]
          -> (m1>=(3+k)) ? O ztsmqr_hetra1(k, m1, (k+2)..(m1-1))
          -> (descA->mt>=(2+m1)) ? S ztsmqr(k, m1, (m1+1)..(descA->mt-1))
-  READ L <- L ztsqrt(k,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, m1, k)); %} ]
+  READ L <- L ztsqrt(k,m1)  [ shape = %{ SHAPE_FROM_REMOTE(T, m1, k); %} ]
          -> (descA->mt>=(m1+2)) ? T ztsmqr(k, m1, (m1+1)..(descA->mt-1))
          -> (m1>=(k+3)) ? P ztsmqr_hetra1(k, m1, (k+2)..(m1-1))
 
@@ -286,20 +287,20 @@ ztsqrt(k,m1)
   /* X == A(m1,k) */
   /* Y == T(m1,k) */
 
-  RW    J <- (m1==(2+k)) ? A zgeqrt(m1-2)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
-          <- (m1>=(3+k)) ? J ztsqrt(k, m1-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k)); %} ]
+  RW    J <- (m1==(2+k)) ? A zgeqrt(m1-2)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
+          <- (m1>=(3+k)) ? J ztsqrt(k, m1-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k); %} ]
           -> (descA->mt==(m1+1)) ? J ztsqrt_out_A0(k,m1)
           -> (descA->mt>=(m1+2)) ? J ztsqrt(k, m1+1)
-  RW    K <- ((m1+1)==descA->mt) & (k>=1) ? V ztsmqr_corner(k-1, descA->mt-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, 0)); %} ]
-          <- (0==k) ? ddescA(m1,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m1, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m1, k)); %} ]
-          <- (descA->mt>=(m1+2)) & (k>=1) ? M ztsmqr_hetra1(k-1, descA->mt-1, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, 0)); %} ]
+  RW    K <- ((m1+1)==descA->mt) & (k>=1) ? V ztsmqr_corner(k-1, descA->mt-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, 0); %} ]
+          <- (0==k) ? ddescA(m1,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m1, k); %} ]
+          <- (descA->mt>=(m1+2)) & (k>=1) ? M ztsmqr_hetra1(k-1, descA->mt-1, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, 0); %} ]
           -> K bcast_ztsqrt(k, m1)
           -> X ztsmqr_corner(k, m1)
-          -> ddescA(m1,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(K, A, m1, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m1, k)->opaque_dtt); %} ]
-  RW    L <- ddescT(m1,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, m1, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, m1, k)); %} ]
+          -> ddescA(m1,k)  [ shape = %{ SHAPE_WRITE_TILE(K, A, m1, k); %} ]
+  RW    L <- ddescT(m1,k)  [ shape = %{ SHAPE_FROM_LOCAL(T, m1, k); %} ]
           -> L bcast_ztsqrt(k, m1)
           -> Y ztsmqr_corner(k, m1)
-          -> ddescT(m1,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(L, T, m1, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(T, m1, k)->opaque_dtt); %} ]
+          -> ddescT(m1,k)  [ shape = %{ SHAPE_WRITE_TILE(L, T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -338,8 +339,8 @@ ztsmqr_hetra1_out_A0(k,m1,i) [profile = off]
 
   : descA(i, k+1)
 
-  RW M <- M ztsmqr_hetra1(k,m1,i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, i, k+1)); %} ]
-       -> ddescA(i,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(M, A, i, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, i, k+1)->opaque_dtt); %} ]
+  RW M <- M ztsmqr_hetra1(k,m1,i)  [ shape = %{ SHAPE_FROM_REMOTE(A, i, k+1); %} ]
+       -> ddescA(i,k+1)  [ shape = %{ SHAPE_WRITE_TILE(M, A, i, k+1); %} ]
 BODY
 /* nothing */
  printlog("ztsmqr_hetra1_out_A0(%d, %d, %d) A(%d, %d)[%p]\n",
@@ -365,19 +366,19 @@ ztsmqr_hetra1(k,m1,i)
   /* R == A(j,m1) */
   /* V == A(m1,k+1) */
 
-  RW    M <- (m1>=(2+i)) ? M ztsmqr_hetra1(k, m1-1, i)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, i, k+1)); %} ]
-          <- ((1+i)==m1) ? V ztsmqr_corner(k, m1-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, i, k+1)); %} ]
+  RW    M <- (m1>=(2+i)) ? M ztsmqr_hetra1(k, m1-1, i)  [ shape = %{ SHAPE_FROM_REMOTE(A, i, k+1); %} ]
+          <- ((1+i)==m1) ? V ztsmqr_corner(k, m1-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, i, k+1); %} ]
           -> (descA->mt==(m1+1)) & ((k+2)==i) & (descA->nt>=(k+3)) ? A zgeqrt(i-1)
           -> (descA->mt==(m1+1)) & (i>=(k+3)) & (descA->nt>=(k+3)) ? K ztsqrt(k+1, i)
           -> (descA->mt>=(2+m1)) ? M ztsmqr_hetra1(k, m1+1, i)
           -> (descA->nt==i) ? M ztsmqr_hetra1_out_A0(k,m1,i)
           -> (descA->nt==(k+2)) & (i>=(descA->nt+1)) ? M ztsmqr_hetra1_out_A0(k,m1,i)
-  RW    N <- R ztsmqr(k, i, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, i)); %} ]
+  RW    N <- R ztsmqr(k, i, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, i); %} ]
           -> (i>=(k+3)) & (descA->nt>=(3+k)) ? R ztsmqr(k+1, i, m1)
-          -> (descA->nt==(k+2)) ? ddescA(m1,i)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(N, A, m1, i)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m1, i)->opaque_dtt); %} ]
+          -> (descA->nt==(k+2)) ? ddescA(m1,i)  [ shape = %{ SHAPE_WRITE_TILE(N, A, m1, i); %} ]
           -> (i==(k+2)) & (descA->nt>=(i+1)) ? H zunmqr(i-1, m1)
-  READ  O <- K bcast_ztsqrt(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, 0)); %} ]
-  READ  P <- L bcast_ztsqrt(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, m1, k)); %} ]
+  READ  O <- K bcast_ztsqrt(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, 0); %} ]
+  READ  P <- L bcast_ztsqrt(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -427,15 +428,15 @@ ztsmqr(k,m1,j)
   /* T == T(m1,k) */
   /* V == A(m1,k+1) */
 
-  RW    Q <- (m1>=(3+k)) ? Q ztsmqr(k, m1-1, j)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, j, k+1)); %} ]
-          <- ((2+k)==m1) ? H zunmqr(m1-2, j)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, j, k+1)); %} ]
+  RW    Q <- (m1>=(3+k)) ? Q ztsmqr(k, m1-1, j)  [ shape = %{ SHAPE_FROM_REMOTE(A, j, k+1); %} ]
+          <- ((2+k)==m1) ? H zunmqr(m1-2, j)  [ shape = %{ SHAPE_FROM_REMOTE(A, j, k+1); %} ]
           -> (j>=(2+m1)) ? Q ztsmqr(k, m1+1, j)
           -> ((1+m1)==j) ? V ztsmqr_corner(k, j)
-  RW    R <- (k>=1) ? N ztsmqr_hetra1(k-1, j, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, j, m1)); %} ]
-          <- (0==k) ? ddescA(j,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, j, m1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, j, m1)); %} ]
+  RW    R <- (k>=1) ? N ztsmqr_hetra1(k-1, j, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, j, m1); %} ]
+          <- (0==k) ? ddescA(j,m1)  [ shape = %{ SHAPE_FROM_LOCAL(A, j, m1); %} ]
           -> N ztsmqr_hetra1(k, j, m1)
-  READ  S <- K bcast_ztsqrt(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, 0)); %} ]
-  READ  T <- L bcast_ztsqrt(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, m1, k)); %} ]
+  READ  S <- K bcast_ztsqrt(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, 0); %} ]
+  READ  T <- L bcast_ztsqrt(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:
@@ -475,8 +476,8 @@ ztsmqr_corner_out_A0(k,m1) [profile = off]
   m1 = (descA->mt-1)
 
   : descA(k+1,k+1)
-  RW U <- U ztsmqr_corner(k,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
-       -> ddescA(k+1,k+1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(U, A, k+1, k+1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k+1, k+1)->opaque_dtt); %} ]
+  RW U <- U ztsmqr_corner(k,m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k+1); %} ]
+       -> ddescA(k+1,k+1)  [ shape = %{ SHAPE_WRITE_TILE(U, A, k+1, k+1); %} ]
 BODY
 /* nothing */
  printlog("ztsmqr_corner_out_A0(%d, %d) A(%d, %d)[%p]\n",
@@ -519,12 +520,12 @@ ztsmqr_corner(k,m1)
   /* X == A(m1,k) */
   /* Y == T(m1,k) */
 
-  RW    U <- ((k+2)==m1) ? E zherfb(m1-2)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
-          <- (m1>=(3+k)) ? U ztsmqr_corner(k, m1-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+1, k+1)); %} ]
+  RW    U <- ((k+2)==m1) ? E zherfb(m1-2)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k+1); %} ]
+          <- (m1>=(3+k)) ? U ztsmqr_corner(k, m1-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+1, k+1); %} ]
           -> (descA->mt==(m1+1)) ? U ztsmqr_corner_out_A0(k,m1)
           -> (descA->mt>=(m1+2)) ? U ztsmqr_corner(k, m1+1)
-  RW    V <- ((k+2)==m1) ? H zunmqr(m1-2, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, k+1)); %} ]
-          <- (m1>=(k+3)) ? Q ztsmqr(k, m1-1, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, k+1)); %} ]
+  RW    V <- ((k+2)==m1) ? H zunmqr(m1-2, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, k+1); %} ]
+          <- (m1>=(k+3)) ? Q ztsmqr(k, m1-1, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, k+1); %} ]
 /*
  *            Not possible: because MT == descA->nt && descA->nt+1 == MT
  *        -> (descA->nt==m1) & (descA->nt==(k+2)) & ((descA->nt+1)==descA->mt) ? descA(m1,k+1)
@@ -534,13 +535,13 @@ ztsmqr_corner(k,m1)
           -> (descA->mt==(1+m1)) & (descA->mt==(k+3)) & (descA->nt>=descA->mt) ? A zgeqrt(m1-1)
           -> ((m1+1)==descA->mt) & (m1>=(3+k)) & (descA->nt>=(k+3)) ? K ztsqrt(k+1, m1)
           -> (descA->mt>=(m1+2)) ? M ztsmqr_hetra1(k, m1+1, m1)
-  RW    W <- (0==k) ? ddescA(m1,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m1, m1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m1, m1)); %} ]
-          <- (k>=1) ? W ztsmqr_corner(k-1, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, m1)); %} ]
+  RW    W <- (0==k) ? ddescA(m1,m1)  [ shape = %{ SHAPE_FROM_LOCAL(A, m1, m1); %} ]
+          <- (k>=1) ? W ztsmqr_corner(k-1, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, m1); %} ]
           -> (m1>=(k+3)) & (descA->nt>=(k+3)) ? W ztsmqr_corner(k+1, m1)
-          -> (descA->nt==(k+2)) ? ddescA(m1,m1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(W, A, m1, m1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m1, m1)->opaque_dtt); %} ]
+          -> (descA->nt==(k+2)) ? ddescA(m1,m1)  [ shape = %{ SHAPE_WRITE_TILE(W, A, m1, m1); %} ]
           -> ((k+2)==m1) & (descA->nt>=(k+3)) ? E zherfb(m1-1)
-  READ  X <- K ztsqrt(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, 0)); %} ]
-  READ  Y <- L ztsqrt(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, m1, k)); %} ]
+  READ  X <- K ztsqrt(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, 0); %} ]
+  READ  Y <- L ztsqrt(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(T, m1, k); %} ]
 
   /*
   The following is a superset of the necessary anti-dependencies:

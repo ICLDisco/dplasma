@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -62,9 +63,9 @@ zgessm_inAIPIV(k) [profile = off]
 
   :descA(k, k)
 
-  READ A  <- ddescA(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
+  READ A  <- ddescA(k, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
           -> L  zgessm(k, 0..descB->nt-1)
-  READ IP <- ddescIP(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(IP, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(IP, k, k)); %} ]
+  READ IP <- ddescIP(k, k)  [ shape = %{ SHAPE_FROM_LOCAL(IP, k, k); %} ]
           -> IP zgessm(k, 0..descB->nt-1)
 
 BODY
@@ -81,12 +82,12 @@ zgessm(k, n)
 
   :descB(k, n)
 
-  READ  L  <- A  zgessm_inAIPIV(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
-  READ  IP <- IP zgessm_inAIPIV(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(IP, k, k)); %} ]
+  READ  L  <- A  zgessm_inAIPIV(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  READ  IP <- IP zgessm_inAIPIV(k)  [ shape = %{ SHAPE_FROM_REMOTE(IP, k, k); %} ]
 
-  RW    B  <- (k == 0) ? ddescB(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, k, n)); %} ]
-           <- !(k == 0) ? C zssssm(k-1, k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, k, n)); %} ]
-           -> (k == (descA->mt-1)) ? ddescB(k, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, k, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, k, n)->opaque_dtt); %} ]
+  RW    B  <- (k == 0) ? ddescB(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, k, n); %} ]
+           <- !(k == 0) ? C zssssm(k-1, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+           -> (k == (descA->mt-1)) ? ddescB(k, n)  [ shape = %{ SHAPE_WRITE_TILE(B, B, k, n); %} ]
            -> (k <  (descA->mt-1)) ? B zssssm(k, k+1, n)
 
 BODY
@@ -124,11 +125,11 @@ zssssm_inALIPIV(k, m) [profile = off]
 
   :descA(m, k)
 
-  READ A  <- ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
+  READ A  <- ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
           -> A  zssssm(k, m, 0..descB->nt-1)
-  READ L  <- ddescL(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(L, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(L, m, k)); %} ]
+  READ L  <- ddescL(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(L, m, k); %} ]
           -> L  zssssm(k, m, 0..descB->nt-1)
-  READ IP <- ddescIP(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(IP, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(IP, m, k)); %} ]
+  READ IP <- ddescIP(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(IP, m, k); %} ]
           -> IP zssssm(k, m, 0..descB->nt-1)
 
 BODY
@@ -144,8 +145,8 @@ zssssm_out(k, n) [profile = off]
 
   :descB(k, n)
 
-  READ B <- B zssssm(k, descA->mt-1, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, k, n)); %} ]
-         -> ddescB(k, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, k, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, k, n)->opaque_dtt); %} ]
+  READ B <- B zssssm(k, descA->mt-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+         -> ddescB(k, n)  [ shape = %{ SHAPE_WRITE_TILE(B, B, k, n); %} ]
 BODY
 {
     /* Nothing */
@@ -161,21 +162,21 @@ zssssm(k,m,n)
 
   :descB(m, n)
 
-  READ  A <- A zssssm_inALIPIV(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+  READ  A <- A zssssm_inALIPIV(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
-  RW    B <- (m == (k+1)) ? B zgessm(m-1, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, k, n)); %} ]
-          <- !(m == (k+1)) ? B zssssm(k, m-1, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, k, n)); %} ]
+  RW    B <- (m == (k+1)) ? B zgessm(m-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
+          <- !(m == (k+1)) ? B zssssm(k, m-1, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
           -> (m == (descA->mt-1)) ? B zssssm_out(k,n)
           -> !(m == (descA->mt-1)) ? B zssssm(k, m+1, n)
 
-  RW    C <- (k == 0) ? ddescB(m,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, n)); %} ]
-          <- !(k == 0) ? C zssssm(k-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, n)); %} ]
-          ->  (k == (descA->nt-1)) ? ddescB(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, B, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, n)->opaque_dtt); %} ]
+  RW    C <- (k == 0) ? ddescB(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
+          <- !(k == 0) ? C zssssm(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+          ->  (k == (descA->nt-1)) ? ddescB(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, B, m, n); %} ]
           -> ((k <  (descA->nt-1)) & (m == (k+1))) ? B zgessm(k+1, n) /* Next Row */
           -> ((k <  (descA->nt-1)) & (m >  (k+1))) ? C zssssm(k+1, m, n) /* Trailing submatrix */
 
-  READ  L  <- L  zssssm_inALIPIV(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(L, m, k)); %} ]
-  READ  IP <- IP zssssm_inALIPIV(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(IP, m, k)); %} ]
+  READ  L  <- L  zssssm_inALIPIV(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(L, m, k); %} ]
+  READ  IP <- IP zssssm_inALIPIV(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(IP, m, k); %} ]
 
 BODY
 {

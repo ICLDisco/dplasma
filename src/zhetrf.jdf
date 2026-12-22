@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -83,8 +84,8 @@ zhetrf2_nopiv(k)
   /* H == descA(k,k) */
   /* O == descA(k1,k1) */
 
-  RW    A <- (k>=1) & (descA->mt>=(k+2)) ? F zhedrk(k-1, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
-          <- (0==k) & (descA->mt>=2) ? ddescA(k,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
+  RW    A <- (k>=1) & (descA->mt>=(k+2)) ? F zhedrk(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+          <- (0==k) & (descA->mt>=2) ? ddescA(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
           -> (descA->mt>=(k+2)) ? O ztrmdm(k)
           -> (descA->mt>=(k+2)) ? G zhedrk(k, (k+1)..(descA->mt-1))
           -> (descA->mt>=(k+3)) ? H magic(k, (k+2)..(descA->mt-1))
@@ -126,9 +127,9 @@ zhetrf_nopiv(k)
   /* B == descA(k,k) */
   /* F == descA(m1,m1) */
 
-  RW    B <- (k>=1) && (k == descA->mt-1) ? F zhedrk(descA->mt-2, descA->mt-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
-          <- (k==0) & (1==descA->mt) ? ddescA(k,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
-          -> (k == descA->mt-1) ? ddescA(k,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, A, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, k)->opaque_dtt); %} ]
+  RW    B <- (k>=1) && (k == descA->mt-1) ? F zhedrk(descA->mt-2, descA->mt-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+          <- (k==0) & (1==descA->mt) ? ddescA(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+          -> (k == descA->mt-1) ? ddescA(k,k)  [ shape = %{ SHAPE_WRITE_TILE(B, A, k, k); %} ]
 
 BODY
 
@@ -173,10 +174,10 @@ ztrsm(k,m)
   /* L == descA(n,k) */
   /* M == descA(m1,n) */
 
-  READ  C <- A zhetrf2_nopiv(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
-  RW    D <- (k>=1) ? M zgemdm(k-1, m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-          <- (0==k) ? ddescA(m,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
-          -> ddescA(m,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(D, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
+  READ  C <- A zhetrf2_nopiv(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+  RW    D <- (k>=1) ? M zgemdm(k-1, m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+          <- (0==k) ? ddescA(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+          -> ddescA(m,k)  [ shape = %{ SHAPE_WRITE_TILE(D, A, m, k); %} ]
 /*          -> (descA->mt>=(2+m)) ? L zgemdm(k, %{ return dplasma_imax((m+1),(k+1)); %}..(descA->mt-1), m) */
           -> (descA->mt>=(2+m)) ? L zgemdm(k, (m+1)..(descA->mt-1), m)
           -> (m>=(2+k)) ? K zgemdm(k, m, (k+1)..(m-1))
@@ -217,13 +218,13 @@ zhedrk(k,m1)
   /* F == descA(m1,m1) */
   /* G == descA(k,k) */
 
-  READ  E <- D ztrsm(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, k)); %} ]
-  RW    F <- (k>=1) ? F zhedrk(k-1, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, m1)); %} ]
-          <- (0==k) ? ddescA(m1,m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m1, m1)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m1, m1)); %} ]
+  READ  E <- D ztrsm(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, k); %} ]
+  RW    F <- (k>=1) ? F zhedrk(k-1, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, m1); %} ]
+          <- (0==k) ? ddescA(m1,m1)  [ shape = %{ SHAPE_FROM_LOCAL(A, m1, m1); %} ]
           -> ((k+1)==m1) & (descA->mt>=(k+3)) ? A zhetrf2_nopiv(m1)
           -> ((k+1)==m1) & ((k+2)==descA->mt) ? B zhetrf_nopiv(m1)
           -> (m1>=(k+2)) ? F zhedrk(k+1, m1)
-  READ  G <- A zhetrf2_nopiv(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+  READ  G <- A zhetrf2_nopiv(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
   CTL ctl -> ctl2 GOK(k, m1, k+1)
 
 BODY
@@ -262,7 +263,7 @@ magic(k,m1)
 
   /* H == descA(k,k) */
 
-  RW  H <- A zhetrf2_nopiv(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+  RW  H <- A zhetrf2_nopiv(k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
         -> (m1>=(2+k)) ? N zgemdm(k, m1, (k+1)..(m1-1))
 
 BODY
@@ -286,13 +287,13 @@ zgemdm(k,m1,n)
   /* L == descA(n,k) */
   /* M == descA(m1,n) */
 
-  READ  K <- D ztrsm(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, k)); %} ]
-  READ  L <- D ztrsm(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, k)); %} ]
-  RW    M <- (k>=1) ? M zgemdm(k-1, m1, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m1, n)); %} ]
-          <- (0==k) ? ddescA(m1,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m1, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m1, n)); %} ]
+  READ  K <- D ztrsm(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, k); %} ]
+  READ  L <- D ztrsm(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+  RW    M <- (k>=1) ? M zgemdm(k-1, m1, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m1, n); %} ]
+          <- (0==k) ? ddescA(m1,n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m1, n); %} ]
           -> ((k+1)==n) ? D ztrsm(n, m1)
           -> (n>=(k+2)) ? M zgemdm(k+1, m1, n)
-  READ  N <- H magic(k, m1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+  READ  N <- H magic(k, m1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
   CTL   ctl -> ctl1 GOK(k,m1,n)
 
 BODY
@@ -334,8 +335,8 @@ ztrmdm(k1)
   /* A == descA(k,k) */
   /* O == descA(k1,k1) */
 
-  RW    O <- A zhetrf2_nopiv(k1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k1, k1)); %} ]
-          -> ddescA(k1,k1)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(O, A, k1, k1)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k1, k1)->opaque_dtt); %} ]
+  RW    O <- A zhetrf2_nopiv(k1)  [ shape = %{ SHAPE_FROM_REMOTE(A, k1, k1); %} ]
+          -> ddescA(k1,k1)  [ shape = %{ SHAPE_WRITE_TILE(O, A, k1, k1); %} ]
   CTL   ctl <- ctl GOK(k1, descA->mt-1, descA->mt-2)
 
 BODY

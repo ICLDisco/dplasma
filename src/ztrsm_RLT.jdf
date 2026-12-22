@@ -46,12 +46,12 @@ ztrsm(k,m) [ flops = inline_c %{ return FLOPS_ZTRSM(side, CLEAN_MB(descB, m), CL
 
   : descB(m,k)
 
-  READ  A <- A ztrsm_in_A0(k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
+  READ  A <- A ztrsm_in_A0(k)                         [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
 
-  RW    B <- (0==k) ? ddescB(m,k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, k)); %} ]
-          <- (k>=1) ? E zgemm(k-1, m, k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, k)); %} ]
+  RW    B <- (0==k) ? ddescB(m,k)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, k); %} ]
+          <- (k>=1) ? E zgemm(k-1, m, k)                         [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
           -> (descB->nt>=(k+2)) ? C zgemm(k, m, (k+1) .. (descB->nt-1))
-          -> ddescB(m,k)                         [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, B, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, k)->opaque_dtt); %} ]
+          -> ddescB(m,k)                         [ shape = %{ SHAPE_WRITE_TILE(B, B, m, k); %} ]
 
 BODY [type=CUDA]
 {
@@ -131,7 +131,7 @@ ztrsm_in_A0(k) [profile = off]
 
   : descA(k,k)
 
-  READ A <- ddescA(k,k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
+  READ A <- ddescA(k,k)                         [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
        -> A ztrsm(k,0 .. (descB->mt-1))
 BODY
 {
@@ -150,10 +150,10 @@ zgemm(k,m,n) [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEAN_N
 
   : descB(m,n)
 
-  READ  C <- B ztrsm(k, m)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, (m), (k))); %} ]
-  READ  D <- D zgemm_in_A0(k,n)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, (n), (k))); %} ]
+  READ  C <- B ztrsm(k, m)                         [ shape = %{ SHAPE_FROM_REMOTE(B, (m), (k)); %} ]
+  READ  D <- D zgemm_in_A0(k,n)                         [ shape = %{ SHAPE_FROM_REMOTE(A, (n), (k)); %} ]
 
-  RW    E <- (0==k) ? ddescB(m,n)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, n)); %} ]
+  RW    E <- (0==k) ? ddescB(m,n)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
           <- (k>=1) ? E zgemm(k-1, m, n)
           -> ((1+k)==n) ? B ztrsm(n, m)
           -> (n>=(2+k)) ? E zgemm(k+1, m, n)
@@ -251,7 +251,7 @@ zgemm_in_A0(k,n) [profile = off]
 
   : descA(n,k)
 
-  READ D <- ddescA(n,k)                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, n, k)); %} ]
+  READ D <- ddescA(n,k)                         [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
        -> D zgemm(k,0 .. (descB->mt-1),n)
 BODY
 {

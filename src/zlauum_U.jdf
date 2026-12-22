@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013-2014 Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -46,9 +47,9 @@ readA(m, n) [profile = off]
   /* Locality */
   : descA(m,n)
 
-  READ  A    <- ddescA(m,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-             -> (m == n) ? A zlauum(n)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlauum_U_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER, m, n)); %} ]
-             -> (m == n) & (n > 0) ? A ztrmm(n, 0 .. (n-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlauum_U_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER, m, n)); %} ]
+  READ  A    <- ddescA(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+             -> (m == n) ? A zlauum(n)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_U_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER, m, n)); %} ]
+             -> (m == n) & (n > 0) ? A ztrmm(n, 0 .. (n-1))  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_U_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER, m, n)); %} ]
              -> (n >  m) ? A zherk(n, m)
              -> (n >  m) ? B ztrmm(n, m)
              -> (n >  m) & (m > 0) ? B zgemm(n, 0..(m-1), m)
@@ -69,12 +70,12 @@ zherk(k, m) [flops = inline_c %{ return FLOPS_ZHERK(descA->mb, CLEAN_NB(descA, k
 
   CTL   ctl0 -> ctl0 ztrmm(k, m)
 
-  READ  A    <- A readA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+  READ  A    <- A readA(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
-  RW    C    <- (k == (m+1)) ? A zlauum(m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER, m, m)); %} ]
-             <- (k >  (m+1)) ? C zherk(k-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER, m, m)); %} ]
-             -> (k <  (descA->mt-1)) ? C zherk(k+1, m)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlauum_U_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(C, A, A_UPPER, m, m)); %} ]
-             -> (k == (descA->mt-1)) ? ddescA(m, m)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(C, A, A_UPPER, m, m)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_UPPER, m, m)->opaque_dtt); %} ]
+  RW    C    <- (k == (m+1)) ? A zlauum(m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, m, m)); %} ]
+             <- (k >  (m+1)) ? C zherk(k-1, m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, m, m)); %} ]
+             -> (k <  (descA->mt-1)) ? C zherk(k+1, m)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_U_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(C, A, A_UPPER, m, m)); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(m, m)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(C, A, A_UPPER, m, m), ADTT_MEM_OUT_DATA_S(A, A_UPPER, m, m)); %} ]
 
 BODY
 {
@@ -105,11 +106,11 @@ zgemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb, CLEA
   CTL   ctl1 -> ctl1 ztrmm(k, n)
   CTL   ctl2 -> ctl2 ztrmm(k, m)
 
-  READ  A    <- A readA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-  READ  B    <- A readA(n, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, k)); %} ]
-  RW    C    <- (k == (n+1)) ? B ztrmm(n, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-             <- (k >  (n+1)) ? C zgemm(k-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-             -> (k == (descA->mt-1)) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, A, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, n)->opaque_dtt); %} ]
+  READ  A    <- A readA(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ  B    <- A readA(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+  RW    C    <- (k == (n+1)) ? B ztrmm(n, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             <- (k >  (n+1)) ? C zgemm(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, m, n); %} ]
              -> (k <  (descA->mt-1)) ? C zgemm(k+1, m, n)
 
 BODY
@@ -144,10 +145,10 @@ ztrmm(k, m) [ flops = inline_c %{ return FLOPS_ZTRMM(PlasmaRight, descA->mb, CLE
   CTL   ctl2 <- ctl2 zgemm(k, m, (m+1) .. (k-1))
   CTL   ctl3 -> ctl3 zlauum(k)
 
-  READ  A    <- A readA(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER, k, k)); %} ]
-  RW    B    <- A readA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+  READ  A    <- A readA(k, k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, k, k)); %} ]
+  RW    B    <- A readA(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
              -> (k <  (descA->mt-1)) ? C zgemm(k+1, m, k)
-             -> (k == (descA->mt-1)) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(B, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(m, k)  [ shape = %{ SHAPE_WRITE_TILE(B, A, m, k); %} ]
 
 BODY
 {
@@ -175,9 +176,9 @@ zlauum(k)
 
   CTL   ctl3 <- ctl3 ztrmm(k, 0..(k-1))
 
-  RW    A    <- A readA(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_UPPER, k, k)); %} ]
-             -> (k <  (descA->mt-1)) ? C zherk(k+1, k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zlauum_U_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_UPPER, k, k)); %} ]
-             -> (k == (descA->mt-1)) ? ddescA(k, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT_S(A, A, A_UPPER, k, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA_S(A, A_UPPER, k, k)->opaque_dtt); %} ]
+  RW    A    <- A readA(k, k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, k, k)); %} ]
+             -> (k <  (descA->mt-1)) ? C zherk(k+1, k)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_U_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_UPPER, k, k)); %} ]
+             -> (k == (descA->mt-1)) ? ddescA(k, k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_UPPER, k, k), ADTT_MEM_OUT_DATA_S(A, A_UPPER, k, k)); %} ]
 
 BODY
 {

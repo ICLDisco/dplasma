@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
@@ -49,7 +50,7 @@ m = 0 .. descA->mt-1
 
 : descA(m, 0)
 
-    WRITE R -> R PLRNT(m, 0..descA->nt-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zpltmg_toeppd_VECTOR_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
+    WRITE R -> R PLRNT(m, 0..descA->nt-1, m)  [ shape = %{ SHAPE_READ(PARSEC_zpltmg_toeppd_VECTOR_ADT, PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
 
 BODY
 {
@@ -71,13 +72,13 @@ k = 0 .. descA->mt-1
 : descA(m, n)
 
 // Parameters
-RW   R <- ( m == k )                         ? R GEN_RANDOM(m)                            [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
-       <- ( m != k )                         ? R PLRNT(          (m+1)%descA->mt, n, k)   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
-       -> ( (descA->mt+m-1)%descA->mt != k ) ? R PLRNT( (descA->mt+m-1)%descA->mt, n, k)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zpltmg_toeppd_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
+RW   R <- ( m == k )                         ? R GEN_RANDOM(m)                            [ shape = %{ SHAPE_DATA(PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
+       <- ( m != k )                         ? R PLRNT(          (m+1)%descA->mt, n, k)   [ shape = %{ SHAPE_DATA(PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
+       -> ( (descA->mt+m-1)%descA->mt != k ) ? R PLRNT( (descA->mt+m-1)%descA->mt, n, k)  [ shape = %{ SHAPE_SEND(PARSEC_zpltmg_toeppd_DEFAULT_ADT->arena, PARSEC_zpltmg_toeppd_VECTOR_ADT); %} ]
 
-RW   A <- ( m == k ) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-       <- ( m != k ) ? A PLRNT( m, n, (descA->mt+k-1)%descA->mt )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
-       -> ( ((k+1)%descA->mt) == m ) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A, A, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, n)->opaque_dtt); %} ]
+RW   A <- ( m == k ) ? ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+       <- ( m != k ) ? A PLRNT( m, n, (descA->mt+k-1)%descA->mt )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+       -> ( ((k+1)%descA->mt) == m ) ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
        -> ( ((k+1)%descA->mt) != m ) ? A PLRNT( m, n,          (k+1)%descA->mt )
 
 BODY

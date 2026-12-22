@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -57,12 +58,12 @@ zunmqr(k, m)
   /* Locality */
   : descB(m,k)
 
-  READ  A    <- A zunmqr_in_data_A0(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
-  READ  T    <- T zunmqr_in_data_T1(k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, k, k)); %} ]
-  RW    C    <- ( k == 0 ) ? ddescB(m,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, k)); %} ]
-             <- ( k >  0 ) ? A2 ztsmqr(k-1, k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, k)); %} ]
+  READ  A    <- A zunmqr_in_data_A0(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
+  READ  T    <- T zunmqr_in_data_T1(k)  [ shape = %{ SHAPE_FROM_REMOTE(T, k, k); %} ]
+  RW    C    <- ( k == 0 ) ? ddescB(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, k); %} ]
+             <- ( k >  0 ) ? A2 ztsmqr(k-1, k, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
              -> ( k <  (descB->nt-1)) ? A1 ztsmqr(k, k+1, m)
-             -> ( k == (descB->nt-1)) ? ddescB(m,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, B, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, k)->opaque_dtt); %} ]
+             -> ( k == (descB->nt-1)) ? ddescB(m,k)  [ shape = %{ SHAPE_WRITE_TILE(C, B, m, k); %} ]
 
 BODY
 {
@@ -97,7 +98,7 @@ zunmqr_in_data_T1(k) [profile = off]
   /* Locality */
   : descT(k, k)
 
-  READ  T    <- ddescT(k,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, k, k)); %} ]
+  READ  T    <- ddescT(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(T, k, k); %} ]
              -> T zunmqr(k, 0 .. descB->mt-1)
 
 BODY
@@ -113,8 +114,8 @@ zunmqr_in_data_A0(k) [profile = off]
   /* Locality */
   : descA(k, k)
 
-  READ  A    <- ddescA(k,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, k)); %} ]
-             -> A zunmqr(k, 0 .. (descB->mt-1))  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zunmqr_RN_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
+  READ  A    <- ddescA(k,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+             -> A zunmqr(k, 0 .. (descB->mt-1))  [ shape = %{ SHAPE_SEND(PARSEC_zunmqr_RN_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
 
 BODY
 {
@@ -131,17 +132,17 @@ ztsmqr(k, n, m)
   /* Locality */
   : descB(m,n)
 
-  RW    A1   <- ( n == (k+1) ) ? C  zunmqr(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, k)); %} ]
-             <- ( n >  (k+1) ) ? A1 ztsmqr(k, n-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, k)); %} ]
+  RW    A1   <- ( n == (k+1) ) ? C  zunmqr(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
+             <- ( n >  (k+1) ) ? A1 ztsmqr(k, n-1, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
              -> ( n <  (descB->nt-1) ) ? A1 ztsmqr(k, n+1, m)
              -> ( n == (descB->nt-1) ) ? A1 ztsmqr_out_data_B0(k, m)
-  RW    A2   <- ( k == 0 ) ? ddescB(m,n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(B, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(B, m, n)); %} ]
-             <- ( k >  0 ) ? A2 ztsmqr(k-1, n, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, n)); %} ]
-             ->  (k == (descA->nt-1)) ? ddescB(m,n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A2, B, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, n)->opaque_dtt); %} ]
+  RW    A2   <- ( k == 0 ) ? ddescB(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
+             <- ( k >  0 ) ? A2 ztsmqr(k-1, n, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, n); %} ]
+             ->  (k == (descA->nt-1)) ? ddescB(m,n)  [ shape = %{ SHAPE_WRITE_TILE(A2, B, m, n); %} ]
              -> ((k <  (descA->nt-1)) & (n == (k+1))) ? C  zunmqr(k+1, m)
              -> ((k <  (descA->nt-1)) & (n >  (k+1))) ? A2 ztsmqr(k+1, n, m)
-  READ  V    <- V ztsmqr_in_data_A1(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, n, k)); %} ]
-  READ  T    <- T ztsmqr_in_data_T2(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(T, n, k)); %} ]
+  READ  V    <- V ztsmqr_in_data_A1(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+  READ  T    <- T ztsmqr_in_data_T2(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(T, n, k); %} ]
 
 BODY
 {
@@ -180,7 +181,7 @@ ztsmqr_in_data_T2(k, n) [profile = off]
   /* Locality */
   : descT(n,k)
 
-  READ  T    <- ddescT(n,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(T, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(T, n, k)); %} ]
+  READ  T    <- ddescT(n,k)  [ shape = %{ SHAPE_FROM_LOCAL(T, n, k); %} ]
              -> T ztsmqr(k, n, 0 .. descB->mt-1)
 
 BODY
@@ -197,7 +198,7 @@ ztsmqr_in_data_A1(k, n) [profile = off]
   /* Locality */
   : descA(n,k)
 
-  READ  V    <- ddescA(n,k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, n, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, n, k)); %} ]
+  READ  V    <- ddescA(n,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
              -> V ztsmqr(k, n, 0 .. descB->mt-1)
 
 BODY
@@ -214,8 +215,8 @@ ztsmqr_out_data_B0(k, m) [profile = off]
   /* Locality */
   : descB(m,k)
 
-  READ  A1   <- A1 ztsmqr(k, descB->nt-1, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(B, m, k)); %} ]
-             -> ddescB(m,k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A1, B, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(B, m, k)->opaque_dtt); %} ]
+  READ  A1   <- A1 ztsmqr(k, descB->nt-1, m)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
+             -> ddescB(m,k)  [ shape = %{ SHAPE_WRITE_TILE(A1, B, m, k); %} ]
 
 BODY
 {

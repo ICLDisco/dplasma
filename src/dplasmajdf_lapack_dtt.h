@@ -142,10 +142,21 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
  *   ADTT_MEM_OUT(F, M, i, j)        the data of flow F a memory output dep writes back (spec->task)
  *   ADTT_MEM_OUT_DATA(M, i, j)      the tile a memory output dep writes to (spec->data)
  *
- * Two dependencies that describe the same data must write their shape with
- * the same text, white space included: parsec-ptgpp compares the text to
- * decide whether they share a datatype, and with it one payload when they
- * send to the same process.
+ * A dependency names these through a SHAPE_* macro inside
+ * [ shape = %{ ... %} ]. parsec-ptgpp compares that invocation, white
+ * space included (jdf_compare_expr on the shape text), to decide whether
+ * two dependencies share a datatype, and with it one payload when they
+ * send to the same process. Spell every invocation with a single space
+ * after each comma. The C compiler expands the macro later.
+ *
+ *   SHAPE_FROM_REMOTE(M, i, j)      input from a task
+ *   SHAPE_FROM_LOCAL(M, i, j)       input from the collection on this process
+ *   SHAPE_WRITE_TILE(F, M, i, j)    output to the collection
+ *
+ * A shaped tile, a segment, a named arena datatype, a NEW buffer or a
+ * send whose local side is a chosen arena uses SHAPE_DATA, SHAPE_READ,
+ * SHAPE_WRITE, SHAPE_NEW or SHAPE_SEND, which take the arena datatypes
+ * directly.
  *
  * The JDF must define M_SHAPE for each matrix. A matrix that is used with
  * several shapes in the same JDF (e.g. the LOWER and UPPER parts of A in
@@ -173,6 +184,37 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
 #define ADTT_MEM_IN_DATA(M, i, j)    ADTT_MEM_IN_DATA_S(M, M##_SHAPE, i, j)
 #define ADTT_MEM_OUT(F, M, i, j)     ADTT_MEM_OUT_S(F, M, M##_SHAPE, i, j)
 #define ADTT_MEM_OUT_DATA(M, i, j)   ADTT_MEM_OUT_DATA_S(M, M##_SHAPE, i, j)
+
+/* What is received from another task, or sent on the wire. */
+#define SHAPE_DATA(adt) \
+    parsec_dep_type_set_adt(&spec->data, (adt))
+
+/* A tile read from a collection: the tile, then what the task is handed. */
+#define SHAPE_READ(tile, seen) \
+    parsec_dep_type_set_adt(&spec->data, (tile)); \
+    parsec_dep_type_set_adt(&spec->task, (seen))
+
+/* A tile written back. Layouts only; the arena is the one the flow already has. */
+#define SHAPE_WRITE(seen, tile) \
+    parsec_dep_type_set_datatype(&spec->task, (seen)->opaque_dtt); \
+    parsec_dep_type_set_datatype(&spec->data, (tile)->opaque_dtt)
+
+/* A NEW buffer. Only the task side exists. */
+#define SHAPE_NEW(seen) \
+    parsec_dep_type_set_adt(&spec->task, (seen))
+
+/* Sent to another task: the local arena, and the datatype on the wire. */
+#define SHAPE_SEND(task_arena, adt) \
+    parsec_dep_type_set_arena(&spec->task, (task_arena)); \
+    parsec_dep_type_set_adt(&spec->data, (adt))
+
+/* From another task. */
+#define SHAPE_FROM_REMOTE(M, i, j)  SHAPE_DATA(ADTT_REMOTE(M, i, j))
+/* From the collection on this process. */
+#define SHAPE_FROM_LOCAL(M, i, j)   SHAPE_READ(ADTT_MEM_IN_DATA(M, i, j), ADTT_MEM_IN(M, i, j))
+/* Written back to the collection. F is the flow, M the matrix. */
+#define SHAPE_WRITE_TILE(F, M, i, j) \
+    SHAPE_WRITE(ADTT_MEM_OUT(F, M, i, j), ADTT_MEM_OUT_DATA(M, i, j))
 
 /* Obtain number of rows give datacopy and datacollection */
 static inline

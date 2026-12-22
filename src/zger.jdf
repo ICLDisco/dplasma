@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -51,8 +52,8 @@ m = 0 .. descX->mt-1
 
 : descX(m)
 
-READ X <- descX(m)                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zger_VECTOR_ADT); parsec_dep_type_set_adt(&spec->task, PARSEC_zger_VECTOR_ADT); %} ]
-       -> X GER(m, 0..descA->nt-1)   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zger_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zger_VECTOR_ADT); %} ]
+READ X <- descX(m)                   [ shape = %{ SHAPE_READ(PARSEC_zger_VECTOR_ADT, PARSEC_zger_VECTOR_ADT); %} ]
+       -> X GER(m, 0..descA->nt-1)   [ shape = %{ SHAPE_SEND(PARSEC_zger_DEFAULT_ADT->arena, PARSEC_zger_VECTOR_ADT); %} ]
 BODY
 {
     printlog("X(%d)\n", m );
@@ -71,7 +72,7 @@ m = 0 .. descY->mt-1
 /* No type here: VECTOR has X->mb elements and a tile of Y has A->nb, so
  * reshaping Y to VECTOR truncates it when mb < nb. */
 READ Y <- descY(m)                   /*[type = VECTOR type_data = VECTOR]*/
-       -> Y GER(0..descA->mt-1, m)   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zger_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zger_VECTOR_ADT); %} ]
+       -> Y GER(0..descA->mt-1, m)   [ shape = %{ SHAPE_SEND(PARSEC_zger_DEFAULT_ADT->arena, PARSEC_zger_VECTOR_ADT); %} ]
 BODY
 {
     printlog("read Y(%d)\n", m );
@@ -92,10 +93,10 @@ n = 0 .. descA->nt-1
 : ddescA(m, n)
 
 // Parameters
-READ X <- X READ_X(m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zger_VECTOR_ADT); %} ]
-READ Y <- Y READ_Y(n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zger_VECTOR_ADT); %} ]
-RW   A <- ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-       -> ddescA(m, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(A, A, m, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, n)->opaque_dtt); %} ]
+READ X <- X READ_X(m)  [ shape = %{ SHAPE_DATA(PARSEC_zger_VECTOR_ADT); %} ]
+READ Y <- Y READ_Y(n)  [ shape = %{ SHAPE_DATA(PARSEC_zger_VECTOR_ADT); %} ]
+RW   A <- ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+       -> ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
 BODY
 {
     int tempmm = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb;

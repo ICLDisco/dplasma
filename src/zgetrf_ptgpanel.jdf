@@ -3,6 +3,7 @@ extern "C" %{
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation. All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2010-2017 Bordeaux INP, CNRS (LaBRI UMR 5800), Inria,
  *                         Univ. Bordeaux. All rights reserved.
  *
@@ -162,7 +163,7 @@ r = inline_c %{ return (k+m) % P; %}
 :descIPIV(r, k)
 
 // Parameters
-READ  IP <- ddescIPIV( r, k )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(IPIV, r, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(IPIV, r, k)); %} ]
+READ  IP <- ddescIPIV( r, k )  [ shape = %{ SHAPE_FROM_LOCAL(IPIV, r, k); %} ]
          -> IP GETRF_MAX(k, (k+m) .. (descA->mt-1) .. P, 0)
 
 ; inline_c %{ return get_priority(k, k); %}
@@ -187,8 +188,8 @@ r = inline_c %{ return (k+m) % P; %}
 :descIPIV(r, k)
 
 // Parameters
-READ  IP <- IP GETRF_FNL(k, k+m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(IPIV, r, k)); %} ]
-         -> ddescIPIV(r, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(IP, IPIV, r, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(IPIV, r, k)->opaque_dtt); %} ]
+READ  IP <- IP GETRF_FNL(k, k+m)  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, r, k); %} ]
+         -> ddescIPIV(r, k)  [ shape = %{ SHAPE_WRITE_TILE(IP, IPIV, r, k); %} ]
 
 ;inline_c %{ return get_priority(k, k); %}
 
@@ -211,7 +212,7 @@ m = 0 .. inline_c %{ return dplasma_imin( descA->mt-k-1, P-1 ); %}
 :descA(k+m, k%Q)
 
 // Parameters
-WRITE  U -> U GETRF_MAX(k, (k+m) .. (descA->mt-1) .. P, 0)  [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_UMES_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+WRITE  U -> U GETRF_MAX(k, (k+m) .. (descA->mt-1) .. P, 0)  [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_UMES_ADT, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
 
 ;inline_c %{ return get_priority(k, k); %}
 
@@ -256,9 +257,9 @@ dmax = inline_c %{
 :descA(m, k)
 
  /* Tile A(m, k) we are working on */
-RW  T <- ((h == 0) && (k == 0)) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, k)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, k)); %} ]
-      <- ((h == 0) && (k != 0)) ? C GEMM(k-1, m, k )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-      <-  (h != 0) ? T GETRF_MAX(k, m, h-1 )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+RW  T <- ((h == 0) && (k == 0)) ? ddescA(m, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+      <- ((h == 0) && (k != 0)) ? C GEMM(k-1, m, k )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+      <-  (h != 0) ? T GETRF_MAX(k, m, h-1 )  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
 
       ->  (h != hmax) ? T GETRF_MAX(k, m, h+1 )
       ->  (h == hmax) ? T GETRF_FNL(k, m )
@@ -266,30 +267,30 @@ RW  T <- ((h == 0) && (k == 0)) ? ddescA(m, k)  [ shape = %{ parsec_dep_type_set
       -> ( (m-k) < P ) ? A GETRF_SVM(k, h, m-k )
 
  /* Buffer keeping the diagonal row and the maximum of step h-1 */
-READ V <- (h != 0) ? T GETRF_SND(k, h-1, dmax, lr ) : NULL                                  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+READ V <- (h != 0) ? T GETRF_SND(k, h-1, dmax, lr ) : NULL                                  [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
 
 /****************************************************************/
 
  /* Buffer keeping the diagonal row and the maximum of step h-1 */
-RW  IP <- ( h == 0 ) ? IP IP_in( k, lr )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(IPIV, (k+lr)%P, k)); %} ]
-       <- ( h != 0 ) ? IP GETRF_MAX( k, m, h-1 )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(IPIV, (k+lr)%P, k)); %} ]
+RW  IP <- ( h == 0 ) ? IP IP_in( k, lr )  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, (k+lr)%P, k); %} ]
+       <- ( h != 0 ) ? IP GETRF_MAX( k, m, h-1 )  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, (k+lr)%P, k); %} ]
        -> ( h <  hmax ) ? IP GETRF_MAX(k, m, h+1)
        -> ( h == hmax ) ? IP GETRF_FNL(k, m)
 
  /* Stores locally the factorized diagonal tile U */
-RW  U <-  (h == 0)                 ? U U_in(k, lr)                                          [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
-      <- ((h != 0) && (h%IB == 0)) ? U GETRF_MDL(k,lr,(h/IB)-1)                             [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
-      <- ((h != 0) && (h%IB != 0)) ? U GETRF_MAX(k,m,h-1)                                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+RW  U <-  (h == 0)                 ? U U_in(k, lr)                                          [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+      <- ((h != 0) && (h%IB == 0)) ? U GETRF_MDL(k,lr,(h/IB)-1)                             [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+      <- ((h != 0) && (h%IB != 0)) ? U GETRF_MAX(k,m,h-1)                                   [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
 
-      -> (((h%IB == IB-1) || (h == hmax)) && (m-k<P)) ? U GETRF_MDL(k, lr, h/IB)            [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
-      ->  ((h%IB != IB-1) && (h != hmax))             ? U GETRF_MAX(k, m,  h+1)             [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+      -> (((h%IB == IB-1) || (h == hmax)) && (m-k<P)) ? U GETRF_MDL(k, lr, h/IB)            [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+      ->  ((h%IB != IB-1) && (h != hmax))             ? U GETRF_MAX(k, m,  h+1)             [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
 
  /* Store the selected i and the associated row for comparison with other tiles */
  /* Send to the reduction tree ( left, middle, right ) */
-WRITE  M -> (size == 1) ? M GETRF_SVM(k, h, lr)                                             [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_MAXL_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         -> (size != 1) && (lm <= lmmax)                ? Mm GETRF_RDC(k, h, lr, lm       ) [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_MAXL_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         -> (size != 1) && (lm >  lmmax) && (lm%2 == 1) ? Mg GETRF_RDC(k, h, lr, (lm-1)/2 ) [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_MAXL_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         -> (size != 1) && (lm >  lmmax) && (lm%2 == 0) ? Md GETRF_RDC(k, h, lr, (lm-1)/2 ) [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_MAXL_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+WRITE  M -> (size == 1) ? M GETRF_SVM(k, h, lr)                                             [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_MAXL_ADT, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         -> (size != 1) && (lm <= lmmax)                ? Mm GETRF_RDC(k, h, lr, lm       ) [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_MAXL_ADT, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         -> (size != 1) && (lm >  lmmax) && (lm%2 == 1) ? Mg GETRF_RDC(k, h, lr, (lm-1)/2 ) [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_MAXL_ADT, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         -> (size != 1) && (lm >  lmmax) && (lm%2 == 0) ? Md GETRF_RDC(k, h, lr, (lm-1)/2 ) [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_MAXL_ADT, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
 
 // Priority
 ;inline_c %{ return get_priority(k, k); %}
@@ -423,17 +424,17 @@ md = inline_c %{ return 2 * m + 2; %}
 // Parallel partitioning
 :descA(k+r, k)
 
-RW    Mm <- M GETRF_MAX(k, k+r+P*m, h)                                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         -> (m == 0) ? M GETRF_SVM(k, h, r)                              [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         -> (m != 0) && ((m%2) == 1) ? Mg GETRF_RDC(k, h, r, (m-1)/2 )   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         -> (m != 0) && ((m%2) == 0) ? Md GETRF_RDC(k, h, r, (m-1)/2 )   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+RW    Mm <- M GETRF_MAX(k, k+r+P*m, h)                                   [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         -> (m == 0) ? M GETRF_SVM(k, h, r)                              [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         -> (m != 0) && ((m%2) == 1) ? Mg GETRF_RDC(k, h, r, (m-1)/2 )   [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         -> (m != 0) && ((m%2) == 0) ? Md GETRF_RDC(k, h, r, (m-1)/2 )   [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
 
-READ  Mg <- (mg <= mmax) ? Mm GETRF_RDC(k, h, r, mg )                    [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         <- (mg >  mmax) && (mg <  size) ? M GETRF_MAX(k, k+r+P*mg, h )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+READ  Mg <- (mg <= mmax) ? Mm GETRF_RDC(k, h, r, mg )                    [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         <- (mg >  mmax) && (mg <  size) ? M GETRF_MAX(k, k+r+P*mg, h )  [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
          <- NULL
 
-READ  Md <- (md <= mmax) ? Mm GETRF_RDC(k, h, r, md )                    [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-         <- (md >  mmax) && (md <  size) ? M GETRF_MAX(k, k+r+P*md, h )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+READ  Md <- (md <= mmax) ? Mm GETRF_RDC(k, h, r, md )                    [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+         <- (md >  mmax) && (md <  size) ? M GETRF_MAX(k, k+r+P*md, h )  [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
          <- NULL
 
 // Priority
@@ -499,13 +500,13 @@ size = inline_c %{ int ret = (descA->mt-k) / P;
 // Parallel partitioning
 :descA(k+r, k)
 
-READ  A <- T GETRF_MAX(k, k+r, h)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k+r, k)); %} ]
+READ  A <- T GETRF_MAX(k, k+r, h)  [ shape = %{ SHAPE_FROM_REMOTE(A, k+r, k); %} ]
 
-READ  M <- (size == 1) ? M  GETRF_MAX(k, k+r, h)       [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
-        <- (size != 1) ? Mm GETRF_RDC(k, h, r, 0)      [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+READ  M <- (size == 1) ? M  GETRF_MAX(k, k+r, h)       [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
+        <- (size != 1) ? Mm GETRF_RDC(k, h, r, 0)      [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_MAXL_ADT); %} ]
 
-WRITE V1 -> T  GETRF_SND(k, h, 0, r          )         [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_SWAP_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ] /* Local  */
-WRITE V2 -> B  GETRF_SND(k, h, 0, (r+1)%rmax )         [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_SWAP_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ] /* Remote */
+WRITE V1 -> T  GETRF_SND(k, h, 0, r          )         [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_SWAP_ADT, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ] /* Local  */
+WRITE V2 -> B  GETRF_SND(k, h, 0, (r+1)%rmax )         [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_SWAP_ADT, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ] /* Remote */
 
 // Priority
 ;inline_c %{ return get_priority(k, k); %}
@@ -568,17 +569,17 @@ pui = inline_c %{ return 1 << d; %}
 :descA(k+r, k)
 
         /* Local forward of T */
-RW    T <- (d >  0   ) ? T GETRF_SND(k, h, d-1, r) : V1 GETRF_SVM(k, h, r)             [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+RW    T <- (d >  0   ) ? T GETRF_SND(k, h, d-1, r) : V1 GETRF_SVM(k, h, r)             [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
 
-        -> (d <  dmax) ? T GETRF_SND(k, h, d+1, r)                                     [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
-        -> (d == dmax) && ((h == hmax) || ((h+1)%IB == 0)) ? V GETRF_MDL(k, r, h/IB)   [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
-        -> (d == dmax) &&  (h != hmax) ? V GETRF_MAX(k, (k+r)..(descA->mt-1)..P, h+1)  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+        -> (d <  dmax) ? T GETRF_SND(k, h, d+1, r)                                     [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+        -> (d == dmax) && ((h == hmax) || ((h+1)%IB == 0)) ? V GETRF_MDL(k, r, h/IB)   [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+        -> (d == dmax) &&  (h != hmax) ? V GETRF_MAX(k, (k+r)..(descA->mt-1)..P, h+1)  [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
 
         /* Send T to the bottom */
-RW    B <- (d == 0)    ? V2 GETRF_SVM(k, h,      (rmax+r-1)  %rmax )                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
-        <- (d != 0)    ? B  GETRF_SND(k, h, d-1, (rmax+r-pui)%rmax )                   [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+RW    B <- (d == 0)    ? V2 GETRF_SVM(k, h,      (rmax+r-1)  %rmax )                   [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+        <- (d != 0)    ? B  GETRF_SND(k, h, d-1, (rmax+r-pui)%rmax )                   [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
 
-        -> (d <  dmax) ? B  GETRF_SND(k, h, d+1, (r+2*pui)%rmax)                       [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+        -> (d <  dmax) ? B  GETRF_SND(k, h, d+1, (r+2*pui)%rmax)                       [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
 
 // Priority
 ;inline_c %{ return get_priority(k, k); %}
@@ -642,10 +643,10 @@ sender = inline_c %{ return ((h == hmax) ? minmn-1 : ((h+1)*IB)-1); %}
 // Parallel partitioning
 :descA(k+r, k)
 
-READ  V <- T GETRF_SND(k, sender, dmax, r)                                              [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
-        -> (h == hmax) ? V GETRF_FNL(k, (k+r) .. (descA->mt-1) .. P)                    [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
-RW    U <- U GETRF_MAX(k, k+r, sender)                                                  [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
-        -> (h != hmax) ? U GETRF_MAX(k, (k+r) .. (descA->mt-1) .. P, ((h+1)*IB))        [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+READ  V <- T GETRF_SND(k, sender, dmax, r)                                              [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+        -> (h == hmax) ? V GETRF_FNL(k, (k+r) .. (descA->mt-1) .. P)                    [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+RW    U <- U GETRF_MAX(k, k+r, sender)                                                  [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
+        -> (h != hmax) ? U GETRF_MAX(k, (k+r) .. (descA->mt-1) .. P, ((h+1)*IB))        [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_UMES_ADT); %} ]
 
 // Priority
 ;inline_c %{ return get_priority(k, k); %}
@@ -694,17 +695,17 @@ imax = inline_c %{ return ((minmn%IB) == 0)? (minmn/IB-1) : minmn/IB; %}
 // Parallel partitioning
 :descA(m, k)
 
-RW    T <- T GETRF_MAX(k, m, minmn-1)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
+RW    T <- T GETRF_MAX(k, m, minmn-1)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
         -> (m == k) ? T TRSM_U(k, (k+1) .. (descA->nt-1))
         -> !(m == k) ? A GEMM(k, m, (k+1) .. (descA->nt-1))
-        -> ddescA(m, k)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(T, A, m, k)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, m, k)->opaque_dtt); %} ]
+        -> ddescA(m, k)  [ shape = %{ SHAPE_WRITE_TILE(T, A, m, k); %} ]
 
-READ  V <- V GETRF_MDL(k,(m-k)%P,imax)                                                         [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
+READ  V <- V GETRF_MDL(k,(m-k)%P,imax)                                                         [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_SWAP_ADT); %} ]
 
-RW   IP <- IP GETRF_MAX( k, m, minmn-1 )  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(IPIV, (k+((m-k)%P))%P, k)); %} ]
+RW   IP <- IP GETRF_MAX( k, m, minmn-1 )  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, (k+((m-k)%P))%P, k); %} ]
         -> ((m-k) < P) ? IP IP_out(k,(m-k))
 
-WRITE PERM -> ((m-k) < P) ? PERM SWAP_COLLECT(k, m .. (descA->mt-1) .. P, (k+1) .. (descA->nt-1))   [ shape = %{ parsec_dep_type_set_adt(&spec->task, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+WRITE PERM -> ((m-k) < P) ? PERM SWAP_COLLECT(k, m .. (descA->mt-1) .. P, (k+1) .. (descA->nt-1))   [ shape = %{ SHAPE_READ(PARSEC_zgetrf_ptgpanel_PERMUT_ADT, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
 
 // Priority
 ;inline_c %{ return get_priority(k, k); %}
@@ -764,8 +765,8 @@ n = k+1 .. descA->nt-1
 :descA(k, n)
 
 // Parameters
-READ     A <-  (k == 0) ? ddescA(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, k, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, k, n)); %} ]
-           <-  !(k == 0) ? C GEMM(k-1, k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
+READ     A <-  (k == 0) ? ddescA(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
+           <-  !(k == 0) ? C GEMM(k-1, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
            ->  C TRSM_U(k, n)
 
 WRITE    ACOPY ->  U SWAP_RECV(k, k+1 .. descA->mt-1, n)
@@ -806,9 +807,9 @@ n = k+1 .. descA->nt-1
 // Parameters
 READ      U <- ACOPY SWAP_COPY(k, n)
 
-READ   PERM <-  PERM SWAP_COLLECT(k, m, n)      [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+READ   PERM <-  PERM SWAP_COLLECT(k, m, n)      [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
 
-RW        T <-  T    SWAP_COLLECT(k, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+RW        T <-  T    SWAP_COLLECT(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
             ->  (m > k) ? C GEMM(k, m, n)
 
 ;inline_c %{ return get_priority(k, n); %}
@@ -869,13 +870,13 @@ RW    BUF   <-  ((m-k) <  P ) ? NULL
             ->  ((m-k) >= P) && ((descA->mt-m-1) <  P) && (i%2 == 1) ? Rbottom SWAP_SND(k, 1, i/2, n )
 
 READ  T     <-  (k == m) ? ACOPY SWAP_COPY(k, n)
-            <-  (k != m) && (k == 0) ? ddescA(m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_MEM_IN_DATA(A, m, n)); parsec_dep_type_set_adt(&spec->task, ADTT_MEM_IN(A, m, n)); %} ]
-            <-  (k != m) && (k != 0) ? C GEMM(k-1, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+            <-  (k != m) && (k == 0) ? ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+            <-  (k != m) && (k != 0) ? C GEMM(k-1, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
             ->  (m > k) ? T SWAP_RECV(k,m,n)
 
-READ  PERM  <-  PERM GETRF_FNL(k, k + i )                                              [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
-            ->  PERM SWAP_RECV(k, m, n )                                               [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
-            ->  (((descA->mt-m-1) <  P) && (i%2 == 0) ) ? PERM SWAP_SND(k, 1, i/2, n ) [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+READ  PERM  <-  PERM GETRF_FNL(k, k + i )                                              [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+            ->  PERM SWAP_RECV(k, m, n )                                               [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+            ->  (((descA->mt-m-1) <  P) && (i%2 == 0) ) ? PERM SWAP_SND(k, 1, i/2, n ) [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
 
 WRITE BUFIN ->  ((m-k) < P) && ((descA->mt-m-1) >= P) ? BUF SWAP_COLLECT(k, m+P .. (descA->mt-1) .. P, n)
             ->  ((m-k) < P) && ((descA->mt-m-1) <  P) && (i%2 == 0) ? Rtop    SWAP_SND(k, 1, i/2, n )
@@ -964,9 +965,9 @@ READ     Rbottom <- (l == 1) && (iB <  height) && ((mB-k) <  P) ? BUFIN SWAP_COL
                  <- (l != 1) && (iB >= height) ? NULL
                  <- (l != 1) && (iB <  height) ? Rtop SWAP_SND( k, l-1, 2*i+1, n )
 
-READ     PERM    <- (l == 1) ? PERM SWAP_COLLECT( k, mT, n )                            [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
-                 <- (l != 1) ? PERM SWAP_SND( k, l-1, 2*i, n )                          [ shape = %{ parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
-                 -> (( l < depth) && (0 == (i % 2))) ? PERM SWAP_SND( k, l+1, i/2, n )  [ shape = %{ parsec_dep_type_set_arena(&spec->task, PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena); parsec_dep_type_set_adt(&spec->data, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+READ     PERM    <- (l == 1) ? PERM SWAP_COLLECT( k, mT, n )                            [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+                 <- (l != 1) ? PERM SWAP_SND( k, l-1, 2*i, n )                          [ shape = %{ SHAPE_DATA(PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
+                 -> (( l < depth) && (0 == (i % 2))) ? PERM SWAP_SND( k, l+1, i/2, n )  [ shape = %{ SHAPE_SEND(PARSEC_zgetrf_ptgpanel_DEFAULT_ADT->arena, PARSEC_zgetrf_ptgpanel_PERMUT_ADT); %} ]
 
 
 ;inline_c %{ return get_priority(k, n); %}
@@ -1021,10 +1022,10 @@ depth = inline_c %{ int height = dplasma_imax(dplasma_imin( descA->mt-k, P ),2);
 : descA(k, n)
 
 // Parameters
-READ    T <- T GETRF_FNL(k, k)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, k)); %} ]
-RW      C <- A SWAP_COPY(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
+READ    T <- T GETRF_FNL(k, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+RW      C <- A SWAP_COPY(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
           -> B GEMM(k, k+1..descA->mt-1, n)
-          -> ddescA(k, n)  [ shape = %{ parsec_dep_type_set_datatype(&spec->task, ADTT_MEM_OUT(C, A, k, n)->opaque_dtt); parsec_dep_type_set_datatype(&spec->data, ADTT_MEM_OUT_DATA(A, k, n)->opaque_dtt); %} ]
+          -> ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, k, n); %} ]
 
 READ    B <- Rtop SWAP_SND(k, depth, 0, n)
 
@@ -1072,9 +1073,9 @@ n = k+1 .. descA->nt-1
 : descA(m, n)
 
 // Parameters
-READ  A <- T GETRF_FNL(k, m)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, k)); %} ]
-READ  B <- C TRSM_U(k, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, k, n)); %} ]
-RW    C <- T SWAP_RECV(k, m, n)  [ shape = %{ parsec_dep_type_set_adt(&spec->data, ADTT_REMOTE(A, m, n)); %} ]
+READ  A <- T GETRF_FNL(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+READ  B <- C TRSM_U(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+RW    C <- T SWAP_RECV(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
         ->  (n == k+1) ? T GETRF_MAX(k+1,m,0) /* Panel */
         -> ((n >  k+1) && (m == k+1)) ? A SWAP_COPY(k+1,n) /* Swap */
         -> ((n >  k+1) && (m >  k+1)) ? T SWAP_COLLECT(k+1,m,n) /* Everything else */
