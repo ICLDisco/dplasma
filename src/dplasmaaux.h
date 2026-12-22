@@ -10,6 +10,7 @@
 #ifndef _DPLASMAAUX_H_INCLUDED
 #define _DPLASMAAUX_H_INCLUDED
 
+#include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include "parsec/utils/debug.h"
 
 /* Called once by drivers that own the PaRSEC context, after parsec_init
@@ -19,10 +20,13 @@ void dplasma_unregister_gpu_handles(void);
 
 /* For storage allocated by DPLASMA itself. If registration fails, PaRSEC
  * can still run the taskpool on the CPU. Never free retained storage. */
-static inline int dplasma_register_workspace(parsec_tiled_matrix_t *matrix)
+static inline int dplasma_allocate_workspace(parsec_matrix_block_cyclic_t *matrix)
 {
-    return parsec_data_collection_register_memory(&matrix->super, PARSEC_DEVICES_ALL)
-           == PARSEC_SUCCESS;
+    const size_t bytes = (size_t)matrix->super.nb_local_tiles * matrix->super.bsiz *
+                         parsec_datadist_getsizeoftype(matrix->super.mtype);
+    matrix->mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
+    return 0 != bytes && PARSEC_SUCCESS == parsec_data_collection_register_memory(
+        &matrix->super.super, bytes, PARSEC_DEVICES_ALL);
 }
 
 static inline void dplasma_unregister_workspace(parsec_tiled_matrix_t *matrix, int registered)

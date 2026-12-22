@@ -477,6 +477,13 @@ static int32_t vpid_of_key(parsec_data_collection_t *desc, parsec_data_key_t key
 }
 
 /* A wrapper changes the tile datatypes, not the registered storage. */
+static void *memory_base(parsec_data_collection_t *desc)
+{
+    dplasma_data_collection_t *ddc = (dplasma_data_collection_t *)desc;
+    parsec_data_collection_t *original = &ddc->dc_original->super;
+    return original->memory_base(original);
+}
+
 static int memory_range(parsec_data_collection_t *desc, void **ptr, size_t *length)
 {
     dplasma_data_collection_t *ddc = (dplasma_data_collection_t *)desc;
@@ -513,7 +520,8 @@ dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A
     dc->rank_of_key  = rank_of_key;
     dc->vpid_of_key  = vpid_of_key;
     dc->data_of_key  = data_of_key;
-    dc->memory_range      = memory_range;
+    dc->memory_base       = (NULL != A->super.memory_base) ? memory_base : NULL;
+    dc->memory_range      = (NULL != A->super.memory_range) ? memory_range : NULL;
     dc->key_to_string     = key_to_string;
 
     ((parsec_data_collection_t *)ddc)->default_dtt = ((parsec_data_collection_t *)A)->default_dtt;

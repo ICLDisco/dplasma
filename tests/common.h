@@ -210,12 +210,12 @@ parsec_matrix_block_cyclic_lap_init(parsec_matrix_block_cyclic_t *dc,
     TYPE##_t DC;                                                     \
     if(COND) {                                                          \
         TYPE##_init INIT_PARAMS;                                        \
-        DC.mat = parsec_data_allocate((size_t)DC.super.nb_local_tiles * \
-                                        (size_t)DC.super.bsiz *      \
-                                        (size_t)parsec_datadist_getsizeoftype(DC.super.mtype)); \
+        const size_t matrix_bytes = (size_t)DC.super.nb_local_tiles * DC.super.bsiz * \
+                                    parsec_datadist_getsizeoftype(DC.super.mtype); \
+        DC.mat = (0 == matrix_bytes) ? NULL : parsec_data_allocate(matrix_bytes); \
         parsec_data_collection_set_key((parsec_data_collection_t*)&DC, #DC);          \
         int register_rc = parsec_data_collection_register_memory(      \
-            &DC.super.super, PARSEC_DEVICES_ALL);                      \
+            &DC.super.super, matrix_bytes, PARSEC_DEVICES_ALL);        \
         PARSEC_CHECK_ERROR(register_rc, "register " #DC);              \
     }
 

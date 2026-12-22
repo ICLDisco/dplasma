@@ -368,11 +368,12 @@ static void warmup_zgemm(int rank, int nodes, int random_seed, parsec_context_t 
         PARSEC_CHECK_ERROR(rc, "enqueue GPU warmup");
         dplasma_wait_until_completion(parsec);
 
-        /* A correct numerical result alone would not detect CPU fallback.
-         * Even after wait, the taskpool must still hold the registration
-         * of C on this device. The final free checks the converse. */
+        /* A retained range is shared across devices. Check that this GPU
+         * survived startup as well as checking the lifetime of C. */
         parsec_device_module_t *device = parsec_mca_device_get(did);
         if( NULL != device->memory_is_registered && NULL != device->memory_register ) {
+            if( !PARSEC_DEVICE_MASK_CONTAINS(zgemm->devices_index_mask, did) )
+                parsec_fatal("GEMM excluded %s during startup", device->name);
             rc = parsec_data_collection_unregister_memory(&dcC.super.super, UINT32_C(1) << did);
             if( PARSEC_ERR_BUSY != rc )
                 parsec_fatal("GEMM did not retain C on %s (unregister returned %d)", device->name, rc);

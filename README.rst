@@ -50,17 +50,22 @@ Registering matrices for accelerators
 =====================================
 
 The application registers each matrix once, before running any PTG or DTD
-taskpool that uses it. Initialize the descriptor and assign its local storage
-first. On NUMA systems, touch the pages on the intended nodes before
-registration to preserve their placement. For a block-cyclic matrix
-``matrix``, use::
+taskpool that uses it. Pass the same byte count used for allocation,
+including padding. For a block-cyclic matrix ``matrix`` in tile storage,
+initialize the descriptor first, then allocate and register its storage::
 
+    const size_t bytes = (size_t)matrix.super.nb_local_tiles * matrix.super.bsiz *
+                         parsec_datadist_getsizeoftype(matrix.super.mtype);
+    matrix.mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
+    /* On NUMA systems, first touch the pages on the intended nodes here. */
     int rc = parsec_data_collection_register_memory(&matrix.super.super,
-                                                    PARSEC_DEVICES_ALL);
+                                                    bytes, PARSEC_DEVICES_ALL);
 
-Check the return code. PaRSEC can exclude a GPU from a taskpool if the
-matrix is not registered on that device. Submatrices and DPLASMA's datatype
-wrappers share the original registration; do not register them separately.
+Keep the base address ``NULL`` on ranks with no local storage so that
+unregistration is a no-op. Check the return code. PaRSEC can exclude a GPU
+from a taskpool if the matrix is not registered on that device. Submatrices
+and DPLASMA's datatype wrappers share the original registration; do not
+register them separately.
 
 After destroying the last taskpool that uses the matrix, and before freeing
 its storage, call::

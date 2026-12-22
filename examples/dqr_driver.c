@@ -154,13 +154,10 @@ int main(int argc, char ** argv)
                               M, N, P, world/P, 4, 1, 0, 0);
     /** Give a name to this matrix, for debugging and tracing purposes */
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcA, "A");
-    /** Allocate memory for the local view of the matrix.
-     *  Equivalent to malloc( (M * N) / (P * Q) * sizeof(double))
-     *  but manages limits at the borders
-     */
-    dcA.mat = malloc((size_t)dcA.super.nb_local_tiles *
-                        (size_t)dcA.super.bsiz *
-                        (size_t)parsec_datadist_getsizeoftype(dcA.super.mtype));
+    /* Include the padding of boundary tiles. A rank with no tiles has
+     * no registration to remove, so keep its base address NULL. */
+    const size_t matrix_bytes = (size_t)dcA.super.nb_local_tiles * dcA.super.bsiz * sizeof(double);
+    dcA.mat = (0 == matrix_bytes) ? NULL : malloc(matrix_bytes);
 
     /** Declare matrix Work, which serves as workspace memory for the QR
      *  factorization (see http://www.netlib.org/lapack/explore-3.1.1-html/dgeqrf.f.html)
@@ -172,14 +169,13 @@ int main(int argc, char ** argv)
     /** Give a name to this matrix, for debugging and tracing purposes */
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcWork, "Work");
     /** Allocate memory for the workspace */
-    dcWork.mat = malloc((size_t)dcWork.super.nb_local_tiles *
-                           (size_t)dcWork.super.bsiz *
-                           (size_t)parsec_datadist_getsizeoftype(dcWork.super.mtype));
+    const size_t work_bytes = (size_t)dcWork.super.nb_local_tiles * dcWork.super.bsiz * sizeof(double);
+    dcWork.mat = (0 == work_bytes) ? NULL : malloc(work_bytes);
 
     /* Register each allocation once, before the first taskpool uses it. */
-    int rc = parsec_data_collection_register_memory(&dcA.super.super, PARSEC_DEVICES_ALL);
+    int rc = parsec_data_collection_register_memory(&dcA.super.super, matrix_bytes, PARSEC_DEVICES_ALL);
     PARSEC_CHECK_ERROR(rc, "register A");
-    rc = parsec_data_collection_register_memory(&dcWork.super.super, PARSEC_DEVICES_ALL);
+    rc = parsec_data_collection_register_memory(&dcWork.super.super, work_bytes, PARSEC_DEVICES_ALL);
     PARSEC_CHECK_ERROR(rc, "register Work");
 
     /* Initialize the matrix A with random values, using the

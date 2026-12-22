@@ -107,12 +107,9 @@ dplasma_zheev_New(dplasma_enum_t jobz, dplasma_enum_t uplo,
         parsec_matrix_block_cyclic_init(T, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
              A->super.myrank, ib, A->nb, A->mt*ib, A->n, 0, 0,
              A->mt*ib, A->n, As->grid.rows, As->grid.cols, As->grid.krows, As->grid.krows, As->grid.ip, As->grid.jq);
-        T->mat = parsec_data_allocate((size_t)T->super.nb_local_tiles *
-                                     (size_t)T->super.bsiz *
-                                     (size_t)parsec_datadist_getsizeoftype(T->super.mtype));
         parsec_data_collection_set_key((parsec_data_collection_t*)T, "zheev_dcT");
 
-        int workspace_registered = dplasma_register_workspace(&T->super);
+        int workspace_registered = dplasma_allocate_workspace(T);
         zherbt_obj = (parsec_taskpool_t*)dplasma_zherbt_New( uplo, ib, A, (parsec_tiled_matrix_t*)T );
         band2rect_obj = parsec_diag_band_to_rect_new((parsec_matrix_sym_block_cyclic_t*)A, (parsec_matrix_block_cyclic_t*)W,
                 A->mt, A->nt, A->mb, A->nb, sizeof(dplasma_complex64_t));

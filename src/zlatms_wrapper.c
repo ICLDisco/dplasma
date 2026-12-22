@@ -163,20 +163,14 @@ dplasma_zlatms( parsec_context_t *parsec,
     /* Init the random matrix R */
     parsec_matrix_block_cyclic_init( &Q, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, mb, nb, m, n, 0, 0, m, n, P, nodes/P, 1, 1, IP, JQ );
-    Q.mat = parsec_data_allocate((size_t)Q.super.nb_local_tiles *
-                                (size_t)Q.super.bsiz *
-                                (size_t)parsec_datadist_getsizeoftype(Q.super.mtype));
     parsec_data_collection_set_key((parsec_data_collection_t*)&Q, "Q");
-    int basis_registered = dplasma_register_workspace(&Q.super);
+    int basis_registered = dplasma_allocate_workspace(&Q);
 
     /* Init the T matrix */
     parsec_matrix_block_cyclic_init( &T, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, 32, nb, mt*32, n, 0, 0, mt*32, n, P, nodes/P, 1, 1, IP, JQ );
-    T.mat = parsec_data_allocate((size_t)T.super.nb_local_tiles *
-                                (size_t)T.super.bsiz *
-                                (size_t)parsec_datadist_getsizeoftype(T.super.mtype));
     parsec_data_collection_set_key((parsec_data_collection_t*)&T, "T");
-    int factor_registered = dplasma_register_workspace(&T.super);
+    int factor_registered = dplasma_allocate_workspace(&T);
 
     if ( mtxtype == dplasmaGeneral ) {
         if ( m >= n ) {

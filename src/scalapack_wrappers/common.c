@@ -33,12 +33,17 @@ int count_PDTRSM = 0;
 
 uint32_t register_lapack_matrix(parsec_matrix_block_cyclic_t *matrix)
 {
+    /* The caller's leading dimension includes padding between columns. */
+    const size_t bytes = (size_t)matrix->super.llm * matrix->super.lln *
+                         parsec_datadist_getsizeoftype(matrix->super.mtype);
+    if( 0 == matrix->super.nb_local_tiles || 0 == bytes || NULL == matrix->mat ) return 0;
+
     uint32_t registered = 0;
     for( unsigned int index = 0; index < parsec_nb_devices && index < 32; index++ ) {
         parsec_device_module_t *device = parsec_mca_device_get(index);
         if( NULL == device || NULL == device->memory_register ) continue;
         uint32_t mask = UINT32_C(1) << index;
-        if( PARSEC_SUCCESS == parsec_data_collection_register_memory(&matrix->super.super, mask) )
+        if( PARSEC_SUCCESS == parsec_data_collection_register_memory(&matrix->super.super, bytes, mask) )
             registered |= mask;
     }
     return registered;
@@ -91,14 +96,13 @@ redistribute_lapack_input_internal(parsec_matrix_block_cyclic_t * dc_lapack,
                                   0, 0  /*dc_lapack->grid.ip,    dc_lapack->grid.jq*/
                                   );
 
-        dc_out->mat = parsec_data_allocate(
-                    (size_t)dc_out->super.nb_local_tiles *
-                    (size_t)dc_out->super.bsiz *
-                    (size_t)parsec_datadist_getsizeoftype(dc_out->super.mtype));
+        const size_t bytes = (size_t)dc_out->super.nb_local_tiles * dc_out->super.bsiz *
+                             parsec_datadist_getsizeoftype(dc_out->super.mtype);
+        dc_out->mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
         if(NULL != name) {
             parsec_data_collection_set_key(&dc_out->super.super, name);
         }
-        int rc = parsec_data_collection_register_memory(&dc_out->super.super, PARSEC_DEVICES_ALL);
+        int rc = parsec_data_collection_register_memory(&dc_out->super.super, bytes, PARSEC_DEVICES_ALL);
         PARSEC_CHECK_ERROR(rc, "register redistributed matrix");
 
         REDIS_TIME_INI(comm);
