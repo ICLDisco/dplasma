@@ -35,6 +35,18 @@ _Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_ddescA) == offsetof(parse
                "zherk: the UC taskpool does not have the layout of the LN one");
 _Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_ddescC) == offsetof(parsec_zherk_UC_taskpool_t, _g_ddescC),
                "zherk: the UC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_cuda_handles_infokey) == offsetof(parsec_zherk_LC_taskpool_t, _g_cuda_handles_infokey),
+               "zherk: the LC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_hip_handles_infokey) == offsetof(parsec_zherk_LC_taskpool_t, _g_hip_handles_infokey),
+               "zherk: the LC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_cuda_handles_infokey) == offsetof(parsec_zherk_UN_taskpool_t, _g_cuda_handles_infokey),
+               "zherk: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_hip_handles_infokey) == offsetof(parsec_zherk_UN_taskpool_t, _g_hip_handles_infokey),
+               "zherk: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_cuda_handles_infokey) == offsetof(parsec_zherk_UC_taskpool_t, _g_cuda_handles_infokey),
+               "zherk: the UC taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zherk_LN_taskpool_t, _g_hip_handles_infokey) == offsetof(parsec_zherk_UC_taskpool_t, _g_hip_handles_infokey),
+               "zherk: the UC taskpool does not have the layout of the LN one");
 
 
 /**
@@ -151,6 +163,21 @@ dplasma_zherk_New( dplasma_enum_t uplo,
                                1,
                                &shape);
     assert(shape == MAX_SHAPES);
+
+#if defined(DPLASMA_HAVE_CUDA)
+    ((parsec_zherk_LN_taskpool_t*)tp)->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    ((parsec_zherk_LN_taskpool_t*)tp)->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    ((parsec_zherk_LN_taskpool_t*)tp)->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    ((parsec_zherk_LN_taskpool_t*)tp)->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+
+    dplasma_taskpool_trim_chores_from_mca( tp );
 
     return tp;
 }

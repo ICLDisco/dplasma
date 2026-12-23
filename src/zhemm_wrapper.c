@@ -123,6 +123,21 @@ dplasma_zhemm_New( dplasma_enum_t side,
                                &shape);
     assert(shape == MAX_SHAPES);
 
+#if defined(DPLASMA_HAVE_CUDA)
+    ((parsec_zhemm_taskpool_t*)tp)->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    ((parsec_zhemm_taskpool_t*)tp)->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    ((parsec_zhemm_taskpool_t*)tp)->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    ((parsec_zhemm_taskpool_t*)tp)->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+
+    dplasma_taskpool_trim_chores_from_mca( tp );
+
     return tp;
 }
 
