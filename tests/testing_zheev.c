@@ -59,6 +59,7 @@ int main(int argc, char *argv[])
         /* Fill A with randomness */
         dplasma_zplghe( parsec, (double)N, uplo,
                         (parsec_tiled_matrix_t *)&dcA, random_seed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
 #ifdef PRINTF_HEAVY
         printf("########### A (initial, tile storage)\n");
         dplasma_zprint( parsec, uplo, (parsec_tiled_matrix_t *)&dcA );
@@ -124,6 +125,7 @@ goto fin;
                                          MB+1, (NB+2)*NT, 1, 1, 1, 1, IP, JQ));
         if( P*Q > 1 ) {
             dplasma_zlacpy(parsec, dplasmaUpperLower, &dcBAND.super, &dcW.super);
+            PASTE_CODE_REGISTER_MATRIX(dcW);
             band = dcW.mat;
         }
         else {
@@ -177,6 +179,7 @@ goto fin;
                                                           N, N, 1, 1, 1, 1, IP, JQ));
         /* Fill A0 again */
         dplasma_zlaset( parsec, dplasmaUpperLower, 0.0, 0.0, &dcA0t.super);
+        PASTE_CODE_REGISTER_MATRIX(dcA0t);
         dplasma_zplghe( parsec, (double)N, uplo, (parsec_tiled_matrix_t *)&dcA0t, 3872);
         /* Convert into Lapack format */
         PASTE_CODE_ALLOCATE_MATRIX(dcA0, 1,
@@ -184,6 +187,7 @@ goto fin;
                                                           rank, MB, NB, LDA, N, 0, 0,
                                                           N, N, 1, 1, 1, 1, IP, JQ));
         dplasma_zlacpy( parsec, uplo, &dcA0t.super, &dcA0.super);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
         PASTE_CODE_FREE_MATRIX(dcA0t);
 #ifdef PRINTF_HEAVY
         printf("########### A0 (initial, lapack storage)\n");
@@ -329,6 +333,7 @@ static void warmup_zherbt(int rank, int random_seed, int uplo, parsec_context_t 
 
     /* Do the CPU warmup first */
     dplasma_zplghe( parsec, (double)N, uplo, (parsec_tiled_matrix_t *)&dcA, random_seed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     parsec_taskpool_t *zherbt = dplasma_zherbt_New(uplo, IB,
                                 (parsec_tiled_matrix_t*)&dcA,
                                 (parsec_tiled_matrix_t*)&dcT);

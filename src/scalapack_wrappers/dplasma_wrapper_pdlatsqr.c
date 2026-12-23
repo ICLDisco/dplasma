@@ -320,15 +320,11 @@ void pdlatsqr_w(int * M,
 
     dcT_lapack.mat = malloc( (size_t)LLD_T * (size_t)nloc_T *
             (size_t)parsec_datadist_getsizeoftype(dcT_lapack.super.mtype));
+    dplasma_dlaset(parsec_ctx, dplasmaUpperLower, 0., 0., &dcT_lapack.super);
     uint32_t dcT_devices = register_lapack_matrix(&dcT_lapack);
 
     PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcA", (&dcA_lapack));
     PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcT", (&dcT_lapack));
-
-#ifdef CHECK_RESULTS
-    dplasma_dlaset( parsec_ctx, PlasmaUpperLower,
-            0., 0., (parsec_tiled_matrix_t *)&dcT_lapack);
-#endif
 
 #ifdef CHECK_RESULTS
     int check = 1;
@@ -365,6 +361,7 @@ void pdlatsqr_w(int * M,
 
     if( check ){
         dcopy_lapack_tile(parsec_ctx, &dcA_lapack, &dcA0, mloc_A, nloc_A);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
     }
 #endif
 
@@ -388,7 +385,9 @@ void pdlatsqr_w(int * M,
 #ifdef CHECK_RESULTS
     if( check ) {
         dcopy_lapack_tile(parsec_ctx, dcA, &dcA_out, mloc_A, nloc_A);
+        PASTE_CODE_REGISTER_MATRIX(dcA_out);
         dcopy_lapack_tile(parsec_ctx, dcT, &dcT_out, dcT->super.llm, dcT->super.lln);
+        PASTE_CODE_REGISTER_MATRIX(dcT_out);
         int loud=5;
         int ret;
         if (*M >= *N) {
@@ -397,14 +396,17 @@ void pdlatsqr_w(int * M,
                             (parsec_tiled_matrix_t *)&dcA_out,
                             (parsec_tiled_matrix_t *)&dcT_out,
                             (parsec_tiled_matrix_t *)&dcQ);
+            PASTE_CODE_REGISTER_MATRIX(dcQ);
 
             if(loud > 2) printf("Done\n");
 
             if(loud > 2) printf("+++ Solve the system ...");
             dplasma_dplrnt( parsec_ctx, 0, (parsec_tiled_matrix_t *)&dcX, 2354);
+            PASTE_CODE_REGISTER_MATRIX(dcX);
             dplasma_dlacpy( parsec_ctx, PlasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcX,
                             (parsec_tiled_matrix_t *)&dcB );
+            PASTE_CODE_REGISTER_MATRIX(dcB);
             dplasma_dgeqrs( parsec_ctx,
                             (parsec_tiled_matrix_t *)&dcA_out,
                             (parsec_tiled_matrix_t *)&dcT_out,
@@ -470,6 +472,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
                                twodQ->grid.rows, twodQ->grid.cols, twodQ->grid.krows, twodQ->grid.kcols, twodQ->grid.ip, twodQ->grid.jq));
 
     dplasma_dlaset( parsec, PlasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&Id);
+    PASTE_CODE_REGISTER_MATRIX(Id);
 
     /* Perform Id - Q'Q */
     if ( M >= N ) {
@@ -539,9 +542,11 @@ check_factorization(parsec_context_t *parsec, int loud,
 
     /* Copy the original A in Residual */
     dplasma_dlacpy( parsec, PlasmaUpperLower, Aorig, (parsec_tiled_matrix_t *)&Residual );
+    PASTE_CODE_REGISTER_MATRIX(Residual);
 
     /* Extract the R */
     dplasma_dlaset( parsec, PlasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&R);
+    PASTE_CODE_REGISTER_MATRIX(R);
 
     subA = parsec_tiled_matrix_submatrix( A, 0, 0, N, N );
     dplasma_dlacpy( parsec, PlasmaUpper, subA, (parsec_tiled_matrix_t *)&R );

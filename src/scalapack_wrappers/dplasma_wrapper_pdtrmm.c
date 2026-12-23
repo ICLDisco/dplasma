@@ -439,7 +439,9 @@ static int check_solution( parsec_context_t *parsec, int loud,
                                M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_dplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_dplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC, Cseed );
+    PASTE_CODE_REGISTER_MATRIX(dcC);
 
     Anorm        = dplasma_dlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcA );
     Cinitnorm    = dplasma_dlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcC );

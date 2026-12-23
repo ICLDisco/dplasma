@@ -47,6 +47,7 @@ int main(int argc, char *argv[])
                                                       MB+1, (NB+2)*NT, 1, nodes, 1, KQ, IP, JQ /* 1D cyclic */ ));
 
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
 
     PASTE_CODE_ENQUEUE_KERNEL(parsec, zhbrdt,
                               ((parsec_tiled_matrix_t*)&dcA));
@@ -64,6 +65,7 @@ int main(int argc, char *argv[])
                                                           rank, MB+1, NB+2, MB+1, (NB+2)*NT,
                                                           0, 0, MB+1, (NB+2)*NT, 1, nodes, 1, KQ, IP, JQ));
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcAcpy, 3872);
+        PASTE_CODE_REGISTER_MATRIX(dcAcpy);
 
         /* Gather Acpy on rank 0 */
         PASTE_CODE_ALLOCATE_MATRIX(dcLAcpy, 1,

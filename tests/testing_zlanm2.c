@@ -118,7 +118,9 @@ int main(int argc, char ** argv)
         /* matrix generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA0, 3872);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  3872);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         if(loud > 2) printf("Done\n");
 
         if ( rank == 0 ) {

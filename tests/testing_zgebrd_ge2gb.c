@@ -314,6 +314,7 @@ int RunOneTest( parsec_context_t *parsec, int nodes, int cores, int rank, int lo
 
         /* Generate the matrix on rank 0 */
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
 
         /* Create Parsec */
         PASTE_CODE_ENQUEUE_KERNEL(parsec, zgebrd_ge2gbx,

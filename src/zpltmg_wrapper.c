@@ -335,7 +335,7 @@ dplasma_zpltmg_condex( parsec_context_t *parsec,
                                A->super.myrank,
                                A->mb, A->nb, A->mb*A->mt, 3, 0, 0, A->m, 3, 1, 1, twodA->grid.krows, twodA->grid.kcols, twodA->grid.ip, twodA->grid.jq );
     parsec_data_collection_set_key((parsec_data_collection_t*)&Q, "Q");
-    int basis_registered = dplasma_allocate_workspace(&Q);
+    const size_t basis_bytes = dplasma_allocate_workspace(&Q);
 
     if (A->super.myrank == 0) {
         dplasma_complex64_t *Qmat;
@@ -369,6 +369,7 @@ dplasma_zpltmg_condex( parsec_context_t *parsec,
         }
     }
 
+    int basis_registered = dplasma_register_workspace(&Q, basis_bytes);
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1. + theta, A );
     dplasma_zgemm( parsec, dplasmaNoTrans, dplasmaConjTrans,
                    -theta, (parsec_tiled_matrix_t*)&Q,

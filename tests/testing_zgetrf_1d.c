@@ -68,6 +68,7 @@ int main(int argc, char ** argv)
         /* matrix (re)generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, random_seed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         if(loud > 2) printf("Done\n");
 
         parsec_devices_release_memory();
@@ -96,6 +97,7 @@ int main(int argc, char ** argv)
                                    rank, MB, NB, LDA, N, 0, 0,
                                    M, N, P, nodes/P, KP, KQ, IP, JQ));
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA0, random_seed);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
 
         /* First check: Ax=B */
         PASTE_CODE_ALLOCATE_MATRIX(dcB, check,
@@ -107,9 +109,11 @@ int main(int argc, char ** argv)
                                    rank, MB, NB, LDB, NRHS, 0, 0,
                                    M, NRHS, P, nodes/P, KP, KQ, IP, JQ));
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, random_seed+1);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcB,
                         (parsec_tiled_matrix_t *)&dcX );
+        PASTE_CODE_REGISTER_MATRIX(dcX);
 
         dplasma_zgetrs(parsec, dplasmaNoTrans,
                        (parsec_tiled_matrix_t *)&dcA,
@@ -134,7 +138,9 @@ int main(int argc, char ** argv)
                                        rank, MB, NB, LDA, N, 0, 0,
                                        M, N, P, nodes/P, KP, KQ, IP, JQ));
             dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcI);
+            PASTE_CODE_REGISTER_MATRIX(dcI);
             dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcInvA);
+            PASTE_CODE_REGISTER_MATRIX(dcInvA);
 
             dplasma_zgetrs(parsec, dplasmaNoTrans,
                            (parsec_tiled_matrix_t *)&dcA,

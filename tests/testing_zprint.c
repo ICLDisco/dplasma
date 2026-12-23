@@ -47,7 +47,9 @@ int main(int argc, char ** argv)
     if(loud > 2) printf("+++ Generate matrices ... ");
     ret |= dplasma_zplghe( parsec, (double)(N), uplo,
                     (parsec_tiled_matrix_t *)&dcA, 3872);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     ret |= dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, 2354);
+    PASTE_CODE_REGISTER_MATRIX(dcB);
     if(loud > 2) printf("Done\n");
 
     ret |= dplasma_zprint( parsec, uplo,             (parsec_tiled_matrix_t *)&dcA );

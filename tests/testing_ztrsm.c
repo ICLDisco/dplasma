@@ -58,14 +58,18 @@ int main(int argc, char ** argv)
     if(loud > 2) printf("+++ Generate matrices ... ");
     /* Generate matrix A with diagonal dominance to keep stability during computation */
     dplasma_zplrnt( parsec, 1, (parsec_tiled_matrix_t *)&dcA0, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA0);
     /* Scale down the full matrix to keep stability in diag = dplasmaUnit case */
     dplasma_zlascal( parsec, dplasmaUpperLower,
                      1. / (dplasma_complex64_t)Am,
                      (parsec_tiled_matrix_t *)&dcA0 );
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC, Cseed);
-    if (check)
+    PASTE_CODE_REGISTER_MATRIX(dcC);
+    if (check) {
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcC, (parsec_tiled_matrix_t *)&dcC0 );
+        PASTE_CODE_REGISTER_MATRIX(dcC0);
+    }
     if(loud > 2) printf("Done\n");
 
     if(!check)

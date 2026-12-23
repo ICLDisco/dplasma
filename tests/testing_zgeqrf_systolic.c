@@ -94,11 +94,16 @@ int main(int argc, char ** argv)
         /* matrix generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
-        if( check )
+        PASTE_CODE_REGISTER_MATRIX(dcA);
+        if( check ) {
             dplasma_zlacpy( parsec, dplasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcA, (parsec_tiled_matrix_t *)&dcA0 );
+            PASTE_CODE_REGISTER_MATRIX(dcA0);
+        }
         dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTS);
+        PASTE_CODE_REGISTER_MATRIX(dcTS);
         dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTT);
+        PASTE_CODE_REGISTER_MATRIX(dcTT);
         if(loud > 2) printf("Done\n");
 
         /* Create PaRSEC */
@@ -158,13 +163,16 @@ int main(int argc, char ** argv)
                                   (parsec_tiled_matrix_t *)&dcTS,
                                   (parsec_tiled_matrix_t *)&dcTT,
                                   (parsec_tiled_matrix_t *)&dcQ);
+            PASTE_CODE_REGISTER_MATRIX(dcQ);
             if(loud > 2) printf("Done\n");
 
             if(loud > 2) printf("+++ Solve the system ...");
             dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcX, 2354);
+            PASTE_CODE_REGISTER_MATRIX(dcX);
             dplasma_zlacpy( parsec, dplasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcX,
                             (parsec_tiled_matrix_t *)&dcB );
+            PASTE_CODE_REGISTER_MATRIX(dcB);
             dplasma_zgeqrs_param( parsec, &qrtree,
                                   (parsec_tiled_matrix_t *)&dcA,
                                   (parsec_tiled_matrix_t *)&dcTS,
@@ -226,6 +234,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
                                minMN, minMN, twodQ->grid.rows, twodQ->grid.cols, twodQ->grid.krows, twodQ->grid.kcols, twodQ->grid.ip, twodQ->grid.jq));
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&Id);
+    PASTE_CODE_REGISTER_MATRIX(Id);
 
     /* Perform Id - Q'Q */
     if ( M >= N ) {
@@ -288,9 +297,11 @@ static int check_factorization(parsec_context_t *parsec, int loud, parsec_tiled_
 
     /* Copy the original A in Residual */
     dplasma_zlacpy( parsec, dplasmaUpperLower, Aorig, (parsec_tiled_matrix_t *)&Residual );
+    PASTE_CODE_REGISTER_MATRIX(Residual);
 
     /* Extract the R */
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&R);
+    PASTE_CODE_REGISTER_MATRIX(R);
 
     subA = parsec_tiled_matrix_submatrix( A, 0, 0, N, N );
     dplasma_zlacpy( parsec, dplasmaUpper, subA, (parsec_tiled_matrix_t *)&R );
@@ -426,8 +437,11 @@ static void warmup_zgeqrf_systolic(int rank, int random_seed, int *iparam, parse
 
     /* Do the CPU warmup first */
     dplasma_zpltmg( parsec, iparam[IPARAM_MATRIX_INIT], (parsec_tiled_matrix_t *)&dcA, random_seed );
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTS);
+    PASTE_CODE_REGISTER_MATRIX(dcTS);
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTT);
+    PASTE_CODE_REGISTER_MATRIX(dcTT);
 
     dplasma_systolic_init( &qrtree,
                            dplasmaNoTrans, (parsec_tiled_matrix_t *)&dcA,

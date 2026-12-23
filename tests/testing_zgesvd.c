@@ -98,9 +98,11 @@ int main(int argc, char ** argv)
             }
 
             dplasma_zlatms( parsec, dplasmaGeneral, (double)N, (parsec_tiled_matrix_t *)&dcA, 3872);
+            PASTE_CODE_REGISTER_MATRIX(dcA);
         }
         else {
             dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+            PASTE_CODE_REGISTER_MATRIX(dcA);
         }
 
         /* Create Parsec */
@@ -304,6 +306,7 @@ static void warmup_zgesvd(int rank, int random_seed, parsec_context_t *parsec)
 
     /* Do the CPU warmup first */
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, random_seed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     parsec_taskpool_t *zgesvd = dplasma_zgebrd_ge2gb_New(IB,
                                (parsec_tiled_matrix_t*)&dcA,
                                (parsec_tiled_matrix_t*)&dcBand);

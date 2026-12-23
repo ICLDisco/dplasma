@@ -18,13 +18,18 @@
 int dplasma_register_gpu_handles(void);
 void dplasma_unregister_gpu_handles(void);
 
-/* For storage allocated by DPLASMA itself. If registration fails, PaRSEC
- * can still run the taskpool on the CPU. Never free retained storage. */
-static inline int dplasma_allocate_workspace(parsec_matrix_block_cyclic_t *matrix)
+/* Only for DPLASMA-owned storage. Pin after the first parallel fill, not
+ * here: the registering thread would otherwise fault in every page. */
+static inline size_t dplasma_allocate_workspace(parsec_matrix_block_cyclic_t *matrix)
 {
     const size_t bytes = (size_t)matrix->super.nb_local_tiles * matrix->super.bsiz *
                          parsec_datadist_getsizeoftype(matrix->super.mtype);
     matrix->mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
+    return bytes;
+}
+
+static inline int dplasma_register_workspace(parsec_matrix_block_cyclic_t *matrix, size_t bytes)
+{
     return 0 != bytes && PARSEC_SUCCESS == parsec_data_collection_register_memory(
         &matrix->super.super, bytes, PARSEC_DEVICES_ALL);
 }

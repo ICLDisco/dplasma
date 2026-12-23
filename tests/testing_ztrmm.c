@@ -71,7 +71,9 @@ int main(int argc, char ** argv)
         /* matrix generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplghe( parsec, 0., uplo, dcA, Aseed);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0,        (parsec_tiled_matrix_t *)&dcC, Cseed);
+        PASTE_CODE_REGISTER_MATRIX(dcC);
         if(loud > 2) printf("Done\n");
 
         int t;
@@ -99,6 +101,7 @@ int main(int argc, char ** argv)
                                    M, N, P, nodes/P, KP, KQ, IP, JQ));
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC2, Cseed);
+        PASTE_CODE_REGISTER_MATRIX(dcC2);
 
         for (s=0; s<2; s++) {
             /* Make A square */
@@ -110,6 +113,7 @@ int main(int argc, char ** argv)
                 dcA = parsec_tiled_matrix_submatrix( (parsec_tiled_matrix_t *)&dcA0, 0, 0, N, N );
             }
             dplasma_zplghe( parsec, 0., dplasmaUpperLower, dcA, Aseed);
+            PASTE_CODE_REGISTER_MATRIX(dcA0);
             for (u=0; u<2; u++) {
 #if defined(PRECISION_z) || defined(PRECISION_c)
                 for (t=0; t<3; t++) {
@@ -128,6 +132,7 @@ int main(int argc, char ** argv)
                         printf("Generate matrices ... ");
                         dplasma_zlacpy( parsec, dplasmaUpperLower,
                                         (parsec_tiled_matrix_t *)&dcC2, (parsec_tiled_matrix_t *)&dcC );
+                        PASTE_CODE_REGISTER_MATRIX(dcC);
                         printf("Done\n");
 
                         /* Compute */
@@ -206,7 +211,9 @@ static int check_solution( parsec_context_t *parsec, int loud,
                                M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_zplghe( parsec, 0., dplasmaUpperLower, (parsec_tiled_matrix_t *)&dcA, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC, Cseed );
+    PASTE_CODE_REGISTER_MATRIX(dcC);
 
     Anorm        = dplasma_zlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcA );
     Cinitnorm    = dplasma_zlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcC );
