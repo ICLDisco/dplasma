@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  */
@@ -28,6 +29,19 @@ dplasma_map2_datatype( const parsec_tiled_matrix_t *M )
     case PARSEC_MATRIX_INTEGER:
     default:                           return parsec_datatype_int_t;
     }
+}
+
+/* The device operator may be set until the taskpool is enqueued, and chores
+ * taken away cannot come back: decide then, before any task is generated. */
+static int
+dplasma_map2_trim_gpu_chores( parsec_taskpool_t *tp, void *cb_data )
+{
+    parsec_map2_taskpool_t *omap2 = (parsec_map2_taskpool_t *)tp;
+    (void)cb_data;
+    if( NULL == omap2->_g_gpu_operator ) {
+        (void)parsec_taskpool_trim_chores( tp, "*:gpu" );
+    }
+    return PARSEC_SUCCESS;
 }
 
 /**
@@ -156,7 +170,67 @@ dplasma_map2_New( dplasma_enum_t uplo,
                                 &shape );
     assert( shape == MAX_SHAPES );
 
+    parsec_taskpool_set_enqueue_callback( (parsec_taskpool_t*)parsec_map2,
+                                          dplasma_map2_trim_gpu_chores, NULL );
     return (parsec_taskpool_t*)parsec_map2;
+}
+
+/**
+ *******************************************************************************
+ *
+ * @ingroup dplasma
+ *
+ * dplasma_map2_set_gpu_operator - Gives a taskpool created with
+ * dplasma_map2_New() a device version of its operator. The tasks can then run
+ * on the GPUs, when the memory of A and B is registered with them. The tiles
+ * of a LAPACK-layout matrix then reach the operators packed, on the CPU as
+ * well. Call it before the taskpool is added to the context.
+ *
+ *******************************************************************************
+ *
+ * @param[in,out] taskpool
+ *          The map2 taskpool.
+ *
+ * @param[in] op
+ *          The device operator, called with the same tiles and arguments as
+ *          the operator given to dplasma_map2_New(), but with device pointers.
+ *          It runs on every type of GPU, CUDA and HIP alike, and tells them
+ *          apart through gpu_device->super.type when it has to.
+ *          NULL keeps the tasks off the GPUs.
+ *
+ *******************************************************************************
+ *
+ * @return
+ *          \retval PARSEC_SUCCESS if the operator is set.
+ *          \retval PARSEC_ERR_NOT_SUPPORTED if DPLASMA was built without
+ *          GPU support.
+ *          \retval PARSEC_ERR_BAD_PARAM if the taskpool is NULL.
+ *
+ *******************************************************************************
+ *
+ * @sa dplasma_map2_New
+ *
+ ******************************************************************************/
+int
+dplasma_map2_set_gpu_operator( parsec_taskpool_t *tp,
+                               dplasma_map2_gpu_op_t op )
+{
+    parsec_map2_taskpool_t *omap2 = (parsec_map2_taskpool_t *)tp;
+
+    if( NULL == tp ) {
+        return PARSEC_ERR_BAD_PARAM;
+    }
+#if !defined(DPLASMA_HAVE_CUDA) && !defined(DPLASMA_HAVE_HIP)
+    if( NULL != op ) {
+        return PARSEC_ERR_NOT_SUPPORTED;
+    }
+#endif
+    omap2->_g_gpu_operator = op;
+    if( NULL != op ) {
+        dplasma_data_collection_use_gpu_layout( omap2->_g_ddescA );
+        dplasma_data_collection_use_gpu_layout( omap2->_g_ddescB );
+    }
+    return PARSEC_SUCCESS;
 }
 
 /**
