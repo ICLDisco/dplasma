@@ -115,6 +115,21 @@ foreach(prec ${DPLASMA_PRECISIONS} )
       dplasma_add_test(herk             lange   shm -M 287 -N 283 -K 97 -t 56 ${OPTIONS})
       dplasma_add_test(her2k            lange   shm -M 287 -N 283 -K 97 -t 56 ${OPTIONS})
     endif()
+    # The same routines on a device. M, N and K are not tile multiples, so the
+    # partial tiles take the device path too.
+    set(blas3_gpu_tests symm syrk syr2k)
+    if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
+      list(APPEND blas3_gpu_tests hemm herk her2k)
+    endif()
+    foreach(backend cuda hip)
+      string(TOUPPER "${backend}" backend_upper)
+      if(DPLASMA_HAVE_${backend_upper})
+        foreach(routine ${blas3_gpu_tests})
+          dplasma_add_test(${routine} ${routine} 1gpu_${backend}_shm -M 1300 -N 1940 -K 970 -t 320 ${OPTIONS} -g 1
+            -- --mca device_${backend}_memory_number_of_blocks 4096)
+        endforeach()
+      endif()
+    endforeach()
 
     # Cholesky
     dplasma_add_test(potrf              trsm    shm -N 378 -t 93        ${OPTIONS})

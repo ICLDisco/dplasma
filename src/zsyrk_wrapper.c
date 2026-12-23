@@ -34,6 +34,18 @@ _Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_ddescA) == offsetof(parse
                "zsyrk: the UT taskpool does not have the layout of the LN one");
 _Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_ddescC) == offsetof(parsec_zsyrk_UT_taskpool_t, _g_ddescC),
                "zsyrk: the UT taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_cuda_handles_infokey) == offsetof(parsec_zsyrk_LT_taskpool_t, _g_cuda_handles_infokey),
+               "zsyrk: the LT taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_hip_handles_infokey) == offsetof(parsec_zsyrk_LT_taskpool_t, _g_hip_handles_infokey),
+               "zsyrk: the LT taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_cuda_handles_infokey) == offsetof(parsec_zsyrk_UN_taskpool_t, _g_cuda_handles_infokey),
+               "zsyrk: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_hip_handles_infokey) == offsetof(parsec_zsyrk_UN_taskpool_t, _g_hip_handles_infokey),
+               "zsyrk: the UN taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_cuda_handles_infokey) == offsetof(parsec_zsyrk_UT_taskpool_t, _g_cuda_handles_infokey),
+               "zsyrk: the UT taskpool does not have the layout of the LN one");
+_Static_assert(offsetof(parsec_zsyrk_LN_taskpool_t, _g_hip_handles_infokey) == offsetof(parsec_zsyrk_UT_taskpool_t, _g_hip_handles_infokey),
+               "zsyrk: the UT taskpool does not have the layout of the LN one");
 
 
 /**
@@ -107,8 +119,8 @@ dplasma_zsyrk_New( dplasma_enum_t uplo,
 {
     parsec_taskpool_t* tp;
 
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_C = dplasma_wrap_gpu_data_collection(C);
 
     if ( uplo == dplasmaLower ) {
         if ( trans == dplasmaNoTrans ) {
@@ -151,6 +163,21 @@ dplasma_zsyrk_New( dplasma_enum_t uplo,
                                1,
                                &shape);
     assert(shape == MAX_SHAPES);
+
+#if defined(DPLASMA_HAVE_CUDA)
+    ((parsec_zsyrk_LN_taskpool_t*)tp)->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    ((parsec_zsyrk_LN_taskpool_t*)tp)->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    ((parsec_zsyrk_LN_taskpool_t*)tp)->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    ((parsec_zsyrk_LN_taskpool_t*)tp)->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+
+    dplasma_taskpool_trim_chores_from_mca( tp );
 
     return tp;
 }

@@ -22,6 +22,11 @@
 #define QUOTEME_(x) #x
 #define QUOTEME(x) QUOTEME_(x)
 
+/* cuBLAS and hipBLAS read their complex scalars as 16-byte aligned
+ * cuDoubleComplex/hipblasDoubleComplex, while a C complex is only aligned
+ * on its components: scalars passed to them must be declared with this. */
+#define DPLASMA_GPU_SCALAR _Alignas(16)
+
 
 #ifdef DPLASMA_TRACE_KERNELS
 #   include <stdlib.h>
