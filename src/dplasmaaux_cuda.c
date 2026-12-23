@@ -2,6 +2,7 @@
  * Copyright (c) 2023-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  */
 #include "dplasma/config.h"
@@ -106,5 +107,44 @@ void dplasma_destroy_cuda_handles(void *_h, void *_n)
     cublasDestroy_v2(handles->cublas_handle);
     cusolverDnDestroy(handles->cusolverDn_handle);
     free(handles);
+}
+
+/* The info word goes first; this offset keeps the buffer after it aligned
+ * as cudaMalloc would. */
+#define DPLASMA_SOLVER_INFO_SPACE 256
+
+void *dplasma_create_cuda_solver_workspace(size_t device_size, size_t host_size)
+{
+    dplasma_cuda_solver_workspace_t *ws;
+    void *device_memory;
+    int device;
+
+    /* See zpotrf_create_cuda_workspace for why this bypasses the tile zone. */
+    if( cudaSuccess != cudaGetDevice(&device) ||
+        cudaSuccess != cudaMalloc(&device_memory, DPLASMA_SOLVER_INFO_SPACE + device_size) )
+        return NULL;
+
+    ws = malloc(sizeof(dplasma_cuda_solver_workspace_t));
+    ws->device_info   = (int*)device_memory;
+    ws->device_buffer = (char*)device_memory + DPLASMA_SOLVER_INFO_SPACE;
+    ws->device_size   = device_size;
+    ws->host_buffer   = (host_size > 0) ? malloc(host_size) : NULL;
+    ws->host_size     = host_size;
+    ws->device        = device;
+    return ws;
+}
+
+void dplasma_destroy_cuda_solver_workspace(void *_ws, void *_n)
+{
+    dplasma_cuda_solver_workspace_t *ws = (dplasma_cuda_solver_workspace_t*)_ws;
+    int current = ws->device;
+    (void)_n;
+
+    cudaGetDevice(&current);
+    if( current != ws->device ) cudaSetDevice(ws->device);
+    cudaFree(ws->device_info);
+    if( current != ws->device ) cudaSetDevice(current);
+    free(ws->host_buffer);
+    free(ws);
 }
 

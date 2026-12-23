@@ -62,6 +62,22 @@ typedef struct {
 void *dplasma_create_cuda_handles(void *obj, void *user);
 void dplasma_destroy_cuda_handles(void *_h, void *_n);
 
+/* Scratch for the cuSOLVER calls of one execution stream. Tasks running
+ * concurrently on a device use different streams, so they never share it. */
+typedef struct {
+    void   *device_buffer;
+    size_t  device_size;
+    void   *host_buffer;
+    size_t  host_size;
+    int    *device_info;
+    int     device;
+} dplasma_cuda_solver_workspace_t;
+
+/* Allocates on the current device: call it from a per-stream info
+ * constructor, which runs in a task body. */
+void *dplasma_create_cuda_solver_workspace(size_t device_size, size_t host_size);
+void dplasma_destroy_cuda_solver_workspace(void *_ws, void *_n);
+
 const char *dplasma_cublas_error_to_string(cublasStatus_t cublas_status);
 
 #define DPLASMA_CUBLAS_CHECK_STATUS( STR, STATUS, CODE )                     \

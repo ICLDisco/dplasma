@@ -42,6 +42,8 @@ cuda_handles_infokey     [type = "int" hidden = on default = -1]
 cuda_workspaces_infokey  [type = "int" hidden = on default = -1]
 hip_handles_infokey      [type = "int" hidden = on default = -1]
 hip_workspaces_infokey   [type = "int" hidden = on default = -1]
+cuda_solver_infokey      [type = "int" hidden = on default = -1]
+hip_solver_infokey       [type = "int" hidden = on default = -1]
 
 potrf_zpotrf(k)
   /* Execution Space */
@@ -668,6 +670,45 @@ trtri_ztrtri(k)
   CTL   ctl7 <- (k >  0) ? ctl7 trtri_ztrsmL(k, 0..(k-1))
 
 ; 30
+
+BODY [type=CUDA]
+{
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    dplasma_cuda_solver_workspace_t *ws = parsec_info_get(&gpu_stream->infos, cuda_solver_infokey);
+    cusolverStatus_t status;
+    assert(NULL != handles);
+    if( NULL == ws ) return PARSEC_HOOK_RETURN_DISABLE;
+
+    status = cusolverDnXtrtri( handles->cusolverDn_handle,
+                               CUBLAS_FILL_MODE_LOWER, CUBLAS_DIAG_NON_UNIT,
+                               tempkn, CUDA_C_64F, A, ldak,
+                               ws->device_buffer, ws->device_size,
+                               ws->host_buffer, ws->host_size,
+                               ws->device_info );
+    DPLASMA_CUSOLVER_CHECK_STATUS( "cusolverDnXtrtri ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    dplasma_hip_solver_workspace_t *ws = parsec_info_get(&gpu_stream->infos, hip_solver_infokey);
+    rocblas_status status;
+    assert(NULL != handles);
+    if( NULL == ws ) return PARSEC_HOOK_RETURN_DISABLE;
+
+    status = rocsolver_ztrtri( (rocblas_handle)handles->hipblas_handle,
+                               rocblas_fill_lower, rocblas_diagonal_non_unit,
+                               tempkn, A, ldak, ws->device_info );
+    DPLASMA_ROCBLAS_CHECK_ERROR( "rocsolver_ztrtri ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {

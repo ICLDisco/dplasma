@@ -42,6 +42,11 @@ descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_co
 INFO      [type = "int*"]
 
 
+cuda_handles_infokey [type = "int" hidden = on default = -1 ]
+hip_handles_infokey  [type = "int" hidden = on default = -1 ]
+cuda_solver_infokey  [type = "int" hidden = on default = -1 ]
+hip_solver_infokey   [type = "int" hidden = on default = -1 ]
+
 ztrsmL(k, n) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, descA->mb, CLEAN_NB(descA, n)); %}]
   /* Execution Space */
   k = 0     .. (descA->nt-2)
@@ -62,6 +67,49 @@ ztrsmL(k, n) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, descA->mb, CLE
                  /* RW tasks */
              -> (n == (k+1)) ? B ztrsmR(k+1, k)
              -> (n >  (k+1)) ? C zgemm(k+1, k, n)
+
+BODY [type=CUDA]
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t mzone = -1.0;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    status = cublasZtrsm_v2( handles->cublas_handle,
+                             CUBLAS_SIDE_LEFT, dplasma_cublas_fill(uplo), CUBLAS_OP_N, dplasma_cublas_diag(diag),
+                             tempkm, tempnn,
+                             (const cuDoubleComplex*)&mzone, A, ldak,
+                             B, ldak_B );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+    int ldak_B = LDA(ddescA, B);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t mzone = -1.0;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    status = hipblasZtrsm( handles->hipblas_handle,
+                           HIPBLAS_SIDE_LEFT, dplasma_hipblas_fill(uplo), HIPBLAS_OP_N, dplasma_hipblas_diag(diag),
+                           tempkm, tempnn,
+                           (const hipblasDoubleComplex*)&mzone, (hipblasDoubleComplex*)A, ldak,
+                           (hipblasDoubleComplex*)B, ldak_B );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZtrsm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {
@@ -113,6 +161,55 @@ zgemm(k, m, n) [ flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, CLEAN_NB(descA
              -> (n >  (k+1)) ? C zgemm(k+1, m, n)
              -> (n == (k+1)) &  (k < (descA->mt-2)) ? A zgemm(k+1, m, (n+1)..(descA->nt-1))
 
+BODY [type=CUDA]
+{
+    int tempmm = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n*descA->nb) : descA->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, B);
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zone = 1.0;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    status = cublasZgemm_v2( handles->cublas_handle,
+                             CUBLAS_OP_N, CUBLAS_OP_N,
+                             tempmm, tempnn, tempkn,
+                             (const cuDoubleComplex*)&zone, A, ldam,
+                             B, ldak,
+                             (const cuDoubleComplex*)&zone, C, ldam_C );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempmm = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n*descA->nb) : descA->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, B);
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zone = 1.0;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    status = hipblasZgemm( handles->hipblas_handle,
+                           HIPBLAS_OP_N, HIPBLAS_OP_N,
+                           tempmm, tempnn, tempkn,
+                           (const hipblasDoubleComplex*)&zone, (hipblasDoubleComplex*)A, ldam,
+                           (hipblasDoubleComplex*)B, ldak,
+                           (const hipblasDoubleComplex*)&zone, (hipblasDoubleComplex*)C, ldam_C );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgemm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
 BODY
 {
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb;
@@ -155,6 +252,47 @@ ztrsmR(k, m) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaRight, descA->mb, CL
   RW    B    <- (k == (m+1)) ? B ztrsmL(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
              <- (k >  (m+1)) ? C zgemm(k-1, m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
              -> ddescA(m, k)  [ shape = %{ SHAPE_WRITE_TILE(B, A, m, k); %} ]
+
+BODY [type=CUDA]
+{
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zone = 1.0;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    status = cublasZtrsm_v2( handles->cublas_handle,
+                             CUBLAS_SIDE_RIGHT, dplasma_cublas_fill(uplo), CUBLAS_OP_N, dplasma_cublas_diag(diag),
+                             descA->mb, tempkn,
+                             (const cuDoubleComplex*)&zone, A, ldak,
+                             B, ldam );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+    int ldam = LDA(ddescA, B);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zone = 1.0;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    status = hipblasZtrsm( handles->hipblas_handle,
+                           HIPBLAS_SIDE_RIGHT, dplasma_hipblas_fill(uplo), HIPBLAS_OP_N, dplasma_hipblas_diag(diag),
+                           descA->mb, tempkn,
+                           (const hipblasDoubleComplex*)&zone, (hipblasDoubleComplex*)A, ldak,
+                           (hipblasDoubleComplex*)B, ldam );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZtrsm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {
@@ -208,6 +346,46 @@ ztrtri(k) [ flops = inline_c %{ return FLOPS_ZTRTRI(CLEAN_NB(descA, k)); %} ]
   /* A enters the DAG only through ztrsm_in_A. */
   RW    A    <- A ztrsm_in_A(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, k, k)); %} ]
              -> ddescA(k,k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_UPPER, k, k), ADTT_MEM_OUT_DATA_S(A, A_UPPER, k, k)); %} ]
+
+BODY [type=CUDA]
+{
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    dplasma_cuda_solver_workspace_t *ws = parsec_info_get(&gpu_stream->infos, cuda_solver_infokey);
+    cusolverStatus_t status;
+    assert(NULL != handles);
+    if( NULL == ws ) return PARSEC_HOOK_RETURN_DISABLE;
+
+    status = cusolverDnXtrtri( handles->cusolverDn_handle,
+                               dplasma_cublas_fill(uplo), dplasma_cublas_diag(diag),
+                               tempkn, CUDA_C_64F, A, ldak,
+                               ws->device_buffer, ws->device_size,
+                               ws->host_buffer, ws->host_size,
+                               ws->device_info );
+    DPLASMA_CUSOLVER_CHECK_STATUS( "cusolverDnXtrtri ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
+    int ldak = LDA(ddescA, A);
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    dplasma_hip_solver_workspace_t *ws = parsec_info_get(&gpu_stream->infos, hip_solver_infokey);
+    rocblas_status status;
+    assert(NULL != handles);
+    if( NULL == ws ) return PARSEC_HOOK_RETURN_DISABLE;
+
+    status = rocsolver_ztrtri( (rocblas_handle)handles->hipblas_handle,
+                               (dplasmaLower == uplo) ? rocblas_fill_lower : rocblas_fill_upper,
+                               (dplasmaUnit == diag) ? rocblas_diagonal_unit : rocblas_diagonal_non_unit,
+                               tempkn, A, ldak, ws->device_info );
+    DPLASMA_ROCBLAS_CHECK_ERROR( "rocsolver_ztrtri ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {

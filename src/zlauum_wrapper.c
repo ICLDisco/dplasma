@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -14,8 +15,17 @@
 
 #include "zlauum_L.h"
 #include "zlauum_U.h"
+#include <stddef.h>
 
 #define MAX_SHAPES 2
+
+/* Both taskpools are handled through the L type */
+_Static_assert(offsetof(parsec_zlauum_L_taskpool_t, _g_cuda_handles_infokey) ==
+               offsetof(parsec_zlauum_U_taskpool_t, _g_cuda_handles_infokey),
+               "zlauum: the U taskpool does not have the layout of the L one");
+_Static_assert(offsetof(parsec_zlauum_L_taskpool_t, _g_hip_handles_infokey) ==
+               offsetof(parsec_zlauum_U_taskpool_t, _g_hip_handles_infokey),
+               "zlauum: the U taskpool does not have the layout of the L one");
 
 /**
  *******************************************************************************
@@ -73,7 +83,7 @@ dplasma_zlauum_New( dplasma_enum_t uplo,
                     parsec_tiled_matrix_t *A )
 {
     parsec_taskpool_t *parsec_lauum = NULL;
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection(A);
     int shape = 0;
 
     if ( uplo == dplasmaLower ) {
@@ -106,6 +116,21 @@ dplasma_zlauum_New( dplasma_enum_t uplo,
                                 &shape);
     }
     assert(shape == MAX_SHAPES);
+
+#if defined(DPLASMA_HAVE_CUDA)
+    ((parsec_zlauum_L_taskpool_t*)parsec_lauum)->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    ((parsec_zlauum_L_taskpool_t*)parsec_lauum)->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    ((parsec_zlauum_L_taskpool_t*)parsec_lauum)->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    ((parsec_zlauum_L_taskpool_t*)parsec_lauum)->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+
+    dplasma_taskpool_trim_chores_from_mca( parsec_lauum );
 
     return parsec_lauum;
 }

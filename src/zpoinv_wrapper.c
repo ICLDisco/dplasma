@@ -67,6 +67,26 @@ static void zpoinv_destroy_cuda_workspace(void *_ws, void *_n)
     free(ws);
     (void)_n;
 }
+
+/* The TRTRI of the diagonal tiles can run concurrently on one device, so
+ * unlike the POTRF they need a workspace per stream. */
+static void *zpoinv_create_cuda_solver_workspace(void *obj, void *user)
+{
+    parsec_gpu_exec_stream_t *gpu_stream = (parsec_gpu_exec_stream_t *)obj;
+    parsec_zpoinv_L_taskpool_t *tp = (parsec_zpoinv_L_taskpool_t *)user;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, tp->_g_cuda_handles_infokey);
+    int nb = tp->_g_descA->nb;
+    size_t device_size, host_size;
+
+    if( NULL == handles ||
+        CUSOLVER_STATUS_SUCCESS != cusolverDnXtrtri_bufferSize(handles->cusolverDn_handle,
+                                                               dplasma_cublas_fill(tp->_g_uplo),
+                                                               CUBLAS_DIAG_NON_UNIT,
+                                                               nb, CUDA_C_64F, NULL, nb,
+                                                               &device_size, &host_size) )
+        return NULL;
+    return dplasma_create_cuda_solver_workspace(device_size, host_size);
+}
 #endif
 
 #if defined(DPLASMA_HAVE_HIP)
@@ -96,6 +116,12 @@ static void zpoinv_destroy_hip_workspace(void *_ws, void *_n)
     gpu_device->memory_free(gpu_device, ws->tmpmem);
     free(ws);
     (void)_n;
+}
+
+static void *zpoinv_create_hip_solver_workspace(void *obj, void *user)
+{
+    (void)obj; (void)user;
+    return dplasma_create_hip_solver_workspace();
 }
 #endif
 
@@ -187,9 +213,15 @@ dplasma_zpoinv_New( dplasma_enum_t uplo,
                                                            zpoinv_destroy_cuda_workspace, NULL,
                                                            zpoinv_create_cuda_workspace, parsec_zpoinv,
                                                            NULL);
+    snprintf(workspace_info_name, 64, "DPLASMA::ZPOINV(%d)::CUDA::SOLVER", uid++);
+    parsec_zpoinv->_g_cuda_solver_infokey = parsec_info_register(&parsec_per_stream_infos, workspace_info_name,
+                                                                 dplasma_destroy_cuda_solver_workspace, NULL,
+                                                                 zpoinv_create_cuda_solver_workspace, parsec_zpoinv,
+                                                                 NULL);
 #else
     parsec_zpoinv->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpoinv->_g_cuda_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
+    parsec_zpoinv->_g_cuda_solver_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 #if defined(DPLASMA_HAVE_HIP)
     /* It doesn't cost anything to define these infos if we have HIP but
@@ -200,9 +232,15 @@ dplasma_zpoinv_New( dplasma_enum_t uplo,
                                                           zpoinv_destroy_hip_workspace, NULL,
                                                           zpoinv_create_hip_workspace, parsec_zpoinv,
                                                           NULL);
+    snprintf(workspace_info_name, 64, "DPLASMA::ZPOINV(%d)::HIP::SOLVER", uid++);
+    parsec_zpoinv->_g_hip_solver_infokey = parsec_info_register(&parsec_per_stream_infos, workspace_info_name,
+                                                                dplasma_destroy_hip_solver_workspace, NULL,
+                                                                zpoinv_create_hip_solver_workspace, NULL,
+                                                                NULL);
 #else
     parsec_zpoinv->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpoinv->_g_hip_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
+    parsec_zpoinv->_g_hip_solver_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 
     int shape = 0;
@@ -245,9 +283,11 @@ dplasma_zpoinv_Destruct( parsec_taskpool_t *tp )
     dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
 #if defined(DPLASMA_HAVE_CUDA)
     parsec_info_unregister(&parsec_per_device_infos, parsec_zpoinv->_g_cuda_workspaces_infokey, NULL);
+    parsec_info_unregister(&parsec_per_stream_infos, parsec_zpoinv->_g_cuda_solver_infokey, NULL);
 #endif
 #if defined(DPLASMA_HAVE_HIP)
     parsec_info_unregister(&parsec_per_device_infos, parsec_zpoinv->_g_hip_workspaces_infokey, NULL);
+    parsec_info_unregister(&parsec_per_stream_infos, parsec_zpoinv->_g_hip_solver_infokey, NULL);
 #endif
     parsec_taskpool_free(tp);
     dplasma_unwrap_data_collection(ddc_A);

@@ -54,6 +54,18 @@ typedef struct {
 void *dplasma_create_hip_handles(void *obj, void *user);
 void dplasma_destroy_hip_handles(void *_h, void *_n);
 
+/* Output of the rocSOLVER calls of one execution stream; rocSOLVER manages
+ * its own scratch through the rocBLAS handle. */
+typedef struct {
+    int *device_info;
+    int  device;
+} dplasma_hip_solver_workspace_t;
+
+/* Allocates on the current device: call it from a per-stream info
+ * constructor, which runs in a task body. */
+void *dplasma_create_hip_solver_workspace(void);
+void dplasma_destroy_hip_solver_workspace(void *_ws, void *_n);
+
 #define DPLASMA_ROCBLAS_CHECK_ERROR(STR, ERROR, CODE) \
     do { \
         rocblas_status __error = (rocblas_status) (ERROR); \

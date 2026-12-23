@@ -121,6 +121,23 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(posv               trsm    shm -N 378 -t 93 -K 367 ${OPTIONS})
     dplasma_add_test(trtri              potrf   shm -N 378 -t 93        ${OPTIONS})
     dplasma_add_test(poinv              potrf   shm -N 378 -t 93        ${OPTIONS})
+    # The inversions on a device. poinv runs its fused DAG, and with --sync the
+    # potrf, trtri and lauum taskpools one after the other, for both triangles
+    # (the trtri testing goes through both on its own). N is not a tile
+    # multiple, so the partial tiles take the device path too.
+    foreach(backend cuda hip)
+      string(TOUPPER "${backend}" backend_upper)
+      if(DPLASMA_HAVE_${backend_upper})
+        dplasma_add_test(trtri potrf 1gpu_${backend}_shm -N 1940 -t 320 ${OPTIONS} -g 1
+          -- --mca device_${backend}_memory_number_of_blocks 4096)
+        foreach(uplo L U)
+          dplasma_add_test(poinv potrf 1gpu_${backend}_${uplo}_shm -N 1940 -t 320 ${OPTIONS} -g 1 --uplo ${uplo}
+            -- --mca device_${backend}_memory_number_of_blocks 4096)
+          dplasma_add_test(poinv potrf 1gpu_${backend}_${uplo}_sync_shm -N 1940 -t 320 ${OPTIONS} -g 1 --uplo ${uplo} --sync
+            -- --mca device_${backend}_memory_number_of_blocks 4096)
+        endforeach()
+      endif()
+    endforeach()
 
     # QR / LQ
     dplasma_add_test(geqrf              gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
@@ -157,6 +174,13 @@ foreach(prec ${DPLASMA_PRECISIONS} )
 
     # LU
     dplasma_add_test(getrf_nopiv        gemm    shm -N 378 -t 93       ${OPTIONS})
+    foreach(backend cuda hip)
+      string(TOUPPER "${backend}" backend_upper)
+      if(DPLASMA_HAVE_${backend_upper})
+        dplasma_add_test(getrf_nopiv gemm 1gpu_${backend}_shm -N 1940 -t 320 ${OPTIONS} -g 1
+          -- --mca device_${backend}_memory_number_of_blocks 4096)
+      endif()
+    endforeach()
     dplasma_add_test(getrf_1d           gemm    shm -N 378 -t 93       ${OPTIONS})
     dplasma_add_test(getrf_ptgpanel     gemm    shm -N 378 -t 93       ${OPTIONS})
     dplasma_add_test(getrf_incpiv       gemm    shm -N 378 -t 93 -i 17 ${OPTIONS})
