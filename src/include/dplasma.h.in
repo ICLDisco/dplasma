@@ -50,6 +50,22 @@ parsec_taskpool_t *dplasma_map2_New( dplasma_enum_t uplo, dplasma_enum_t trans, 
 void dplasma_map2_Destruct( parsec_taskpool_t *o );
 
 /*
+ * Device version of a map2 operator. It receives device pointers and queues its
+ * work on gpu_stream; returns 0 on success.
+ */
+struct parsec_device_gpu_module_s;
+struct parsec_gpu_exec_stream_s;
+typedef int (*dplasma_map2_gpu_op_t)( struct parsec_device_gpu_module_s *gpu_device,
+                                      struct parsec_gpu_exec_stream_s *gpu_stream,
+                                      const parsec_tiled_matrix_t *descA,
+                                      const parsec_tiled_matrix_t *descB,
+                                      const void *A, void *B,
+                                      int uplo, int m, int n,
+                                      void *op_args );
+
+int dplasma_map2_set_gpu_operator( parsec_taskpool_t *o, dplasma_map2_gpu_op_t op );
+
+/*
  * Linear Algebra Operations
  */
 

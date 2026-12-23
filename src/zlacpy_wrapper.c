@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
@@ -39,6 +40,38 @@ dplasma_zlacpy_operator( parsec_execution_stream_t *es,
 
     return 0;
 }
+
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+static int
+dplasma_zlacpy_gpu_operator( parsec_device_gpu_module_t *gpu_device,
+                             parsec_gpu_exec_stream_t *gpu_stream,
+                             const parsec_tiled_matrix_t *descA,
+                             const parsec_tiled_matrix_t *descB,
+                             const void *A, void *B,
+                             int uplo, int m, int n,
+                             void *args )
+{
+    int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
+    int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
+    (void)args;
+
+#if defined(DPLASMA_HAVE_CUDA)
+    if( PARSEC_DEV_CUDA == gpu_device->super.type ) {
+        return dplasma_cuda_lacpy( uplo, tempmm, tempnn, sizeof(dplasma_complex64_t),
+                                   A, BLKLDD( descA, m ), B, BLKLDD( descB, m ),
+                                   ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
+    }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_DEV_HIP == gpu_device->super.type ) {
+        return dplasma_hip_lacpy( uplo, tempmm, tempnn, sizeof(dplasma_complex64_t),
+                                  A, BLKLDD( descA, m ), B, BLKLDD( descB, m ),
+                                  ((parsec_hip_exec_stream_t*)gpu_stream)->hip_stream );
+    }
+#endif
+    return -1;
+}
+#endif  /* defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP) */
 
 /**
  *******************************************************************************
@@ -95,6 +128,9 @@ dplasma_zlacpy_New( dplasma_enum_t uplo,
 
     tp = dplasma_map2_New(uplo, dplasmaNoTrans, A, B,
                           dplasma_zlacpy_operator, NULL );
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    dplasma_map2_set_gpu_operator(tp, dplasma_zlacpy_gpu_operator);
+#endif
 
     return tp;
 }

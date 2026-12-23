@@ -54,6 +54,12 @@ typedef struct {
 void *dplasma_create_hip_handles(void *obj, void *user);
 void dplasma_destroy_hip_handles(void *_h, void *_n);
 
+/* Copies the uplo part of an m-by-n matrix between two device buffers.
+ * Returns 0 once the copy is queued on the stream, -1 otherwise. */
+int dplasma_hip_lacpy(int uplo, int m, int n, size_t elem_size,
+                      const void *A, int lda, void *B, int ldb,
+                      hipStream_t stream);
+
 #define DPLASMA_ROCBLAS_CHECK_ERROR(STR, ERROR, CODE) \
     do { \
         rocblas_status __error = (rocblas_status) (ERROR); \

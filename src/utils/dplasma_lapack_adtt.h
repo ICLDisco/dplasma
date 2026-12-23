@@ -102,6 +102,7 @@ typedef struct dplasma_data_collection_s {
 
 dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A);
 dplasma_data_collection_t *dplasma_wrap_gpu_data_collection(parsec_tiled_matrix_t *matrix);
+void dplasma_data_collection_use_gpu_layout(dplasma_data_collection_t *ddc);
 void dplasma_unwrap_data_collection(dplasma_data_collection_t *ddc);
 
 #endif  /* DPLASMA_LAPACK_ADT_H_HAS_BEEN_INCLUDED */
