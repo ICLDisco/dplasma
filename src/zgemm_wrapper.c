@@ -48,9 +48,9 @@ dplasma_zgemm_summa_new(dplasma_enum_t transA, dplasma_enum_t transB,
     IP = ((parsec_matrix_block_cyclic_t*)C)->grid.ip;
     JQ = ((parsec_matrix_block_cyclic_t*)C)->grid.jq;
 
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t * ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
-    dplasma_data_collection_t * ddc_C = dplasma_wrap_data_collection(C);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t * ddc_C = dplasma_wrap_gpu_data_collection(C);
 
     m = dplasma_imax(C->mt, P);
     n = dplasma_imax(C->nt, Q);
@@ -167,9 +167,9 @@ dplasma_zgemm_default_new(dplasma_enum_t transA, dplasma_enum_t transB,
 {
     parsec_taskpool_t* zgemm_tp;
 
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t * ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
-    dplasma_data_collection_t * ddc_C = dplasma_wrap_data_collection(C);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t * ddc_C = dplasma_wrap_gpu_data_collection(C);
 
     if( dplasmaNoTrans == transA ) {
         if( dplasmaNoTrans == transB ) {
@@ -426,9 +426,9 @@ dplasma_zgemm_gpu_new( dplasma_enum_t transA, dplasma_enum_t transB,
     assert( c >= 1 && (c-1)*q < C->nt );
 
     {
-        dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-        dplasma_data_collection_t * ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
-        dplasma_data_collection_t * ddc_C = dplasma_wrap_data_collection(C);
+        dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+        dplasma_data_collection_t * ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
+        dplasma_data_collection_t * ddc_C = dplasma_wrap_gpu_data_collection(C);
 
         PARSEC_DEBUG_VERBOSE(3, parsec_debug_output, "zgemm_NN_gpu");
         parsec_zgemm_NN_gpu_taskpool_t *tp;
@@ -592,7 +592,10 @@ dplasma_zgemm_New_ex( dplasma_enum_t transA, dplasma_enum_t transB,
                     gpu_mem_nb_blocks = gpu_device->mem_nb_blocks;
             }
         }
-        if(0 < nb_gpu_devices) {
+        /* The memory-limited NN kernel assumes packed tiles, including in
+         * its CPU body. SUMMA supports reshaped LAPACK operands. */
+        if( 0 < nb_gpu_devices && A->storage == PARSEC_MATRIX_TILE &&
+            B->storage == PARSEC_MATRIX_TILE && C->storage == PARSEC_MATRIX_TILE ) {
             int64_t tile_size = A->mb*A->nb*sizeof(dplasma_complex64_t);
             int64_t nb_block_per_tile = (tile_size + gpu_mem_block_size -1 ) / gpu_mem_block_size;
             int64_t nb_tile_per_gpu = gpu_mem_nb_blocks / nb_block_per_tile;
