@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
@@ -14,6 +15,10 @@
 #include "dplasmaaux.h"
 
 #include "map2.h"
+
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+#include "parsec/data_internal.h"
+#endif
 
 static int
 dplasma_zlacpy_operator( parsec_execution_stream_t *es,
@@ -40,6 +45,72 @@ dplasma_zlacpy_operator( parsec_execution_stream_t *es,
     return 0;
 }
 
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+/* Registration only permits transfers. Look for GPU preference or ownership
+ * on either operand before map2 commits to moving the tiles. Inspect only
+ * existing local handles: querying data_of would create missing ones. */
+static int
+lacpy_gpu_bound( const parsec_taskpool_t *taskpool, dplasma_enum_t uplo,
+                 const parsec_tiled_matrix_t *matrix )
+{
+    unsigned int gpu_types = 0;
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    gpu_types |= PARSEC_DEV_CUDA;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    gpu_types |= PARSEC_DEV_HIP;
+#endif
+    if( NULL == matrix->data_map || 0 == matrix->lmt )
+        return 0;
+
+    for( int i = 0; i < matrix->nb_local_tiles; ++i ) {
+        const parsec_data_t *tile = matrix->data_map[i];
+        if( NULL == tile || NULL == parsec_select_device_for_write_data(taskpool, tile, gpu_types) )
+            continue;
+
+        /* Submatrices share the parent's data map and column-major keys. */
+        int row = (int)(tile->key % matrix->lmt) - matrix->i / matrix->mb;
+        int col = (int)(tile->key / matrix->lmt) - matrix->j / matrix->nb;
+        if( row < 0 || row >= matrix->mt || col < 0 || col >= matrix->nt )
+            continue;
+        if( (uplo == dplasmaUpper && row > col) || (uplo == dplasmaLower && row < col) )
+            continue;
+        return 1;
+    }
+    return 0;
+}
+
+static int
+dplasma_zlacpy_gpu_operator( parsec_device_gpu_module_t *gpu_device,
+                             parsec_gpu_exec_stream_t *gpu_stream,
+                             const parsec_tiled_matrix_t *descA,
+                             const parsec_tiled_matrix_t *descB,
+                             const void *A, void *B,
+                             int uplo, int m, int n,
+                             void *args )
+{
+    int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
+    int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
+    (void)args;
+
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    if( PARSEC_DEV_CUDA == gpu_device->super.type ) {
+        return dplasma_cuda_lacpy( uplo, tempmm, tempnn, sizeof(dplasma_complex64_t),
+                                   A, BLKLDD( descA, m ), B, BLKLDD( descB, m ),
+                                   ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
+    }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_DEV_HIP == gpu_device->super.type ) {
+        return dplasma_hip_lacpy( uplo, tempmm, tempnn, sizeof(dplasma_complex64_t),
+                                  A, BLKLDD( descA, m ), B, BLKLDD( descB, m ),
+                                  ((parsec_hip_exec_stream_t*)gpu_stream)->hip_stream );
+    }
+#endif
+    return -1;
+}
+#endif  /* defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP) */
+
 /**
  *******************************************************************************
  *
@@ -47,6 +118,10 @@ dplasma_zlacpy_operator( parsec_execution_stream_t *es,
  *
  * dplasma_zlacpy_New - Generates an taskpool that performs a copy of the matrix A
  * into the matrix B.
+ *
+ * The copy stays on the CPU unless a local tile in the requested part of A
+ * or B has a GPU owner or a preferred GPU when the taskpool is created.
+ * Registering host memory alone does not enable GPU copies.
  *
  * See dplasma_map2_New() for further information.
  *
@@ -95,6 +170,11 @@ dplasma_zlacpy_New( dplasma_enum_t uplo,
 
     tp = dplasma_map2_New(uplo, dplasmaNoTrans, A, B,
                           dplasma_zlacpy_operator, NULL );
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+    if( NULL != tp && (lacpy_gpu_bound(tp, uplo, A) || lacpy_gpu_bound(tp, uplo, B)) ) {
+        dplasma_map2_set_gpu_operator(tp, dplasma_zlacpy_gpu_operator);
+    }
+#endif
 
     return tp;
 }

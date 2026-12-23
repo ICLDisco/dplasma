@@ -47,6 +47,9 @@ descB    [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_
 operator [type = "parsec_tiled_matrix_binary_op_t" ]
 op_args  [type = "void *" ]
 
+/* Set through dplasma_map2_set_gpu_operator(); without one, the tasks stay on the CPU. */
+gpu_operator [type = "dplasma_map2_gpu_op_t" hidden = on default = "NULL"]
+
 plasma_upper   [type="dplasma_enum_t" hidden=on default=dplasmaUpper ]
 plasma_lower   [type="dplasma_enum_t" hidden=on default=dplasmaLower ]
 plasma_notrans [type="dplasma_enum_t" hidden=on default=dplasmaNoTrans ]
@@ -83,6 +86,28 @@ MAP_L(m, n)  [profile = off]
           <- (trans != plasma_notrans) ? A map_u_in_Amn(n, m) [ shape = %{ SHAPE_FROM_REMOTE(A, n, m); %} ]
   RW    B <- ddescB(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
           -> ddescB(m, n)  [ shape = %{ SHAPE_WRITE_TILE(B, B, m, n); %} ]
+
+BODY [type=CUDA]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA, &viewB,
+                           A, B, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA, &viewB,
+                           A, B, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
 
 BODY
 {
@@ -125,6 +150,28 @@ MAP_U(m, n)  [profile = off]
   RW    B <- ddescB(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
           -> ddescB(m, n)  [ shape = %{ SHAPE_WRITE_TILE(B, B, m, n); %} ]
 
+BODY [type=CUDA]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA, &viewB,
+                           A, B, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA, &viewB,
+                           A, B, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
 BODY
 {
     parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
@@ -161,6 +208,28 @@ MAP_DIAG(k) [profile = off]
   READ  A <- A map_diag_in_Akk(k) [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
   RW    B <- ddescB(k, k)  [ shape = %{ SHAPE_FROM_LOCAL(B, k, k); %} ]
           -> ddescB(k, k)  [ shape = %{ SHAPE_WRITE_TILE(B, B, k, k); %} ]
+
+BODY [type=CUDA]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA, &viewB,
+                           A, B, uplo, k, k, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA, &viewB,
+                           A, B, uplo, k, k, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
 
 BODY
 {
