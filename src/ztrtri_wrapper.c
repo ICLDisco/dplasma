@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -15,8 +16,52 @@
 
 #include "ztrtri_L.h"
 #include "ztrtri_U.h"
+#include <stddef.h>
 
 #define MAX_SHAPES 2
+
+/* Both taskpools are handled through the L type */
+#define ZTRTRI_SAME_LAYOUT(field)                                                   \
+    _Static_assert(offsetof(parsec_ztrtri_L_taskpool_t, field) ==                    \
+                   offsetof(parsec_ztrtri_U_taskpool_t, field),                     \
+                   "ztrtri: the U taskpool does not have the layout of the L one")
+ZTRTRI_SAME_LAYOUT(_g_uplo);
+ZTRTRI_SAME_LAYOUT(_g_diag);
+ZTRTRI_SAME_LAYOUT(_g_ddescA);
+ZTRTRI_SAME_LAYOUT(_g_descA);
+ZTRTRI_SAME_LAYOUT(_g_cuda_handles_infokey);
+ZTRTRI_SAME_LAYOUT(_g_hip_handles_infokey);
+ZTRTRI_SAME_LAYOUT(_g_cuda_solver_infokey);
+ZTRTRI_SAME_LAYOUT(_g_hip_solver_infokey);
+ZTRTRI_SAME_LAYOUT(_g_step_info);
+
+#if defined(DPLASMA_HAVE_CUDA)
+static void *ztrtri_create_cuda_solver_workspace(void *obj, void *user)
+{
+    parsec_gpu_exec_stream_t *gpu_stream = (parsec_gpu_exec_stream_t *)obj;
+    parsec_ztrtri_L_taskpool_t *tp = (parsec_ztrtri_L_taskpool_t *)user;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, tp->_g_cuda_handles_infokey);
+    int nb = tp->_g_descA->nb;
+    size_t device_size, host_size;
+
+    if( NULL == handles ||
+        CUSOLVER_STATUS_SUCCESS != cusolverDnXtrtri_bufferSize(handles->cusolverDn_handle,
+                                                               dplasma_cublas_fill(tp->_g_uplo),
+                                                               dplasma_cublas_diag(tp->_g_diag),
+                                                               nb, CUDA_C_64F, NULL, nb,
+                                                               &device_size, &host_size) )
+        return NULL;
+    return dplasma_create_cuda_solver_workspace(device_size, host_size);
+}
+#endif
+
+#if defined(DPLASMA_HAVE_HIP)
+static void *ztrtri_create_hip_solver_workspace(void *obj, void *user)
+{
+    (void)obj; (void)user;
+    return dplasma_create_hip_solver_workspace();
+}
+#endif
 
 /**
  *******************************************************************************
@@ -81,6 +126,11 @@ dplasma_ztrtri_New( dplasma_enum_t uplo,
                     int *INFO )
 {
     parsec_taskpool_t *parsec_trtri = NULL;
+    parsec_ztrtri_L_taskpool_t *tp;
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    char workspace_info_name[64];
+    static int uid = 0;
+#endif
     dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
     int shape = 0;
 
@@ -115,6 +165,37 @@ dplasma_ztrtri_New( dplasma_enum_t uplo,
     }
     assert(shape == MAX_SHAPES);
 
+    tp = (parsec_ztrtri_L_taskpool_t*)parsec_trtri;
+    tp->_g_step_info = dplasma_step_info_new(parsec_trtri, A->nt, A->mb, INFO);
+#if defined(DPLASMA_HAVE_CUDA)
+    tp->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+    snprintf(workspace_info_name, 64, "DPLASMA::ZTRTRI(%d)::CUDA::WS", uid++);
+    tp->_g_cuda_solver_infokey =
+        parsec_info_register(&parsec_per_stream_infos, workspace_info_name,
+                             dplasma_destroy_cuda_solver_workspace, NULL,
+                             ztrtri_create_cuda_solver_workspace, tp,
+                             NULL);
+#else
+    tp->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+    tp->_g_cuda_solver_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    tp->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+    snprintf(workspace_info_name, 64, "DPLASMA::ZTRTRI(%d)::HIP::WS", uid++);
+    tp->_g_hip_solver_infokey =
+        parsec_info_register(&parsec_per_stream_infos, workspace_info_name,
+                             dplasma_destroy_hip_solver_workspace, NULL,
+                             ztrtri_create_hip_solver_workspace, NULL,
+                             NULL);
+#else
+    tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+    tp->_g_hip_solver_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+
+    dplasma_taskpool_trim_chores_from_mca( parsec_trtri );
+
     return parsec_trtri;
 }
 
@@ -144,9 +225,17 @@ dplasma_ztrtri_Destruct( parsec_taskpool_t *tp )
     parsec_ztrtri_L_taskpool_t *otrtri = (parsec_ztrtri_L_taskpool_t *)tp;
 
     dplasma_data_collection_t *ddc_A = otrtri->_g_ddescA;
+    dplasma_step_info_t *step_info = otrtri->_g_step_info;
 
     dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
+#if defined(DPLASMA_HAVE_CUDA)
+    parsec_info_unregister(&parsec_per_stream_infos, otrtri->_g_cuda_solver_infokey, NULL);
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    parsec_info_unregister(&parsec_per_stream_infos, otrtri->_g_hip_solver_infokey, NULL);
+#endif
     parsec_taskpool_free(tp);
+    dplasma_step_info_free(step_info);
     dplasma_unwrap_data_collection(ddc_A);
 }
 

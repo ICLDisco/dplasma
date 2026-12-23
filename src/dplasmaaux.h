@@ -154,6 +154,28 @@ extern void *dplasma_pcomm;
  */
 int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp);
 
+/**
+ * Report to INFO the first failure of the diagonal steps of a taskpool, such
+ * as a zero pivot, whether the step ran on the CPU or on a device.
+ *
+ * @details
+ *   Each step stores its LAPACK info, a 1-based index within the step or 0,
+ *   in its own slot: a CPU body directly, a device body with an asynchronous
+ *   copy of its solver info word on its stream. When the taskpool completes,
+ *   the first positive slot becomes step * step_rows + slot in INFO, unless
+ *   INFO already holds a smaller index, so the result does not depend on the
+ *   order or placement of the steps. This happens before the wait on the
+ *   taskpool returns. A completion callback set before the taskpool is
+ *   enqueued, including the one of parsec_compose(), is called afterwards;
+ *   the enqueue callback is taken for this. The slots are pinned when the
+ *   process has a GPU.
+ */
+typedef struct dplasma_step_info_s dplasma_step_info_t;
+dplasma_step_info_t *dplasma_step_info_new(parsec_taskpool_t *tp, int steps,
+                                           int step_rows, int *INFO);
+int *dplasma_step_info_slot(dplasma_step_info_t *info, int step);
+void dplasma_step_info_free(dplasma_step_info_t *info);
+
 #define dplasma_wait_until_completion( object ) \
     do {                                        \
         parsec_context_start( object );         \

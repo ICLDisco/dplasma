@@ -35,6 +35,18 @@ static inline hipblasFillMode_t dplasma_hipblas_fill(int fill) {
     return (fill == dplasmaLower) ? HIPBLAS_FILL_MODE_LOWER : HIPBLAS_FILL_MODE_UPPER;
 }
 
+/* JDFs must not spell rocblas_diagonal_*: the precision generator turns
+ * "cblas_d" into "cblas_s" anywhere, including inside that name. */
+static inline rocblas_diagonal dplasma_rocsolver_diag(int diag) {
+    assert( (diag == dplasmaNonUnit) || (diag == dplasmaUnit) );
+    return (diag == dplasmaNonUnit) ? rocblas_diagonal_non_unit : rocblas_diagonal_unit;
+}
+
+static inline rocblas_fill dplasma_rocsolver_fill(int fill) {
+    assert( (fill == dplasmaLower) || (fill == dplasmaUpper) );
+    return (fill == dplasmaLower) ? rocblas_fill_lower : rocblas_fill_upper;
+}
+
 static inline hipblasOperation_t dplasma_hipblas_op(int trans) {
 #if defined(PRECISION_d) || defined(PRECISION_s)
     assert( (trans == dplasmaNoTrans) || (trans == dplasmaTrans) );
@@ -53,6 +65,18 @@ typedef struct {
 
 void *dplasma_create_hip_handles(void *obj, void *user);
 void dplasma_destroy_hip_handles(void *_h, void *_n);
+
+/* Output of the rocSOLVER calls of one execution stream; rocSOLVER manages
+ * its own scratch through the rocBLAS handle. */
+typedef struct {
+    int *device_info;
+    int  device;
+} dplasma_hip_solver_workspace_t;
+
+/* Allocates on the current device: call it from a per-stream info
+ * constructor, which runs in a task body. */
+void *dplasma_create_hip_solver_workspace(void);
+void dplasma_destroy_hip_solver_workspace(void *_ws, void *_n);
 
 #define DPLASMA_ROCBLAS_CHECK_ERROR(STR, ERROR, CODE) \
     do { \

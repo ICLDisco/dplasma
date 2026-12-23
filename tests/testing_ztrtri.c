@@ -10,11 +10,15 @@
 
 #include "common.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+#include "parsec/data_dist/matrix/apply.h"
 
 static int check_solution( parsec_context_t *parsec, int loud,
                            dplasma_enum_t uplo, dplasma_enum_t diag, int N,
                            parsec_tiled_matrix_t *A,
                            parsec_tiled_matrix_t *Ainv );
+
+static int check_zero_diagonal( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
+                                parsec_tiled_matrix_t *A, int p );
 
 int main(int argc, char ** argv)
 {
@@ -27,7 +31,6 @@ int main(int argc, char ** argv)
     iparam_default_gemm(iparam);
     iparam_default_ibnbmb(iparam, 0, 200, 200);
     iparam[IPARAM_UPLO] = dplasmaLower;
-    iparam[IPARAM_NGPUS] = DPLASMA_ERR_NOT_SUPPORTED;
 
     /* Initialize PaRSEC */
     parsec = setup_parsec(argc, argv, iparam);
@@ -126,6 +129,16 @@ int main(int argc, char ** argv)
             }
         }
 
+        /* A zero on the diagonal is reported, wherever its tile runs */
+        int zeros[3] = { 0, MB + 1, Am - 1 };
+        for (u=0; u<2; u++) {
+            for( int i = 0; i < 3; i++ ) {
+                if( zeros[i] < Am )
+                    ret |= check_zero_diagonal( parsec, rank == 0 ? loud : 0, uplos[u],
+                                                (parsec_tiled_matrix_t *)&dcAinv, zeros[i] );
+            }
+        }
+
         PASTE_CODE_FREE_MATRIX(dcAinv);
     }
 
@@ -211,4 +224,55 @@ static int check_solution( parsec_context_t *parsec, int loud,
     PASTE_CODE_FREE_MATRIX(A0);
 
     return info_solution;
+}
+
+static int zero_element_operator( parsec_execution_stream_t *es,
+                                  const parsec_tiled_matrix_t *descA, void *_A,
+                                  dplasma_enum_t uplo, int m, int n, void *args )
+{
+    int p = *(int *)args;
+    dplasma_complex64_t *A = (dplasma_complex64_t *)_A;
+    if( (m == p / descA->mb) && (n == p / descA->nb) )
+        A[(p % descA->nb) * BLKLDD(descA, m) + (p % descA->mb)] = 0.;
+    (void)es; (void)uplo;
+    return 0;
+}
+
+/* The identity, with A(p,p) = 0. */
+static void set_singular_identity( parsec_context_t *parsec,
+                                   parsec_tiled_matrix_t *A, int p )
+{
+    parsec_taskpool_t *tp;
+
+    dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., A );
+    tp = parsec_apply_New( dplasmaUpperLower, A, zero_element_operator, &p );
+    parsec_context_add_taskpool( parsec, tp );
+    parsec_context_start( parsec );
+    parsec_context_wait( parsec );
+    parsec_apply_Destruct( tp );
+}
+
+/*------------------------------------------------------------------------
+ *  The identity with A(p,p) = 0: the inversion must report p+1, on the rank
+ *  that inverts the tile of p.
+ */
+static int check_zero_diagonal( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
+                                parsec_tiled_matrix_t *A, int p )
+{
+    int info;
+
+    set_singular_identity( parsec, A, p );
+
+    info = dplasma_ztrtri( parsec, uplo, dplasmaNonUnit, A );
+#if defined(PARSEC_HAVE_MPI)
+    MPI_Allreduce( MPI_IN_PLACE, &info, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD );
+#endif
+    if ( info != p + 1 ) {
+        if ( loud ) printf(" ---- TESTING ZTRTRI (%s, zero A(%d,%d)) ... FAILED: info = %d !\n",
+                           (uplo == dplasmaLower) ? "Lower" : "Upper", p, p, info);
+        return 1;
+    }
+    if ( loud ) printf(" ---- TESTING ZTRTRI (%s, zero A(%d,%d)) ...... PASSED !\n",
+                       (uplo == dplasmaLower) ? "Lower" : "Upper", p, p);
+    return 0;
 }

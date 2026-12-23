@@ -105,7 +105,7 @@ CORE_zgetf2_nopiv(int M, int N,
                 }
             }
         } else if ( info == 0 ) {
-            info = i;
+            info = i + 1;
             goto end;
         }
 
