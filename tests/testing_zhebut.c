@@ -84,23 +84,29 @@ int main(int argc, char ** argv)
     if(loud > 2) printf("+++ Generate matrices ... ");
     dplasma_zplghe( parsec, (double)(0), uplo,
                     (parsec_tiled_matrix_t *)&dcA, 1358);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
 
     if( check ){
         dplasma_zlacpy( parsec, uplo,
                         (parsec_tiled_matrix_t *)&dcA,
                         (parsec_tiled_matrix_t *)&dcA0);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
 
 #if defined(CHECK_B)
         dplasma_zplrnt( parsec, 0,
                         (parsec_tiled_matrix_t *)&dcB, 3872);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
 
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcB,
                         (parsec_tiled_matrix_t *)&dcX);
+        PASTE_CODE_REGISTER_MATRIX(dcX);
 #endif
         if (check_inv) {
             dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcInvA);
+            PASTE_CODE_REGISTER_MATRIX(dcInvA);
             dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcI);
+            PASTE_CODE_REGISTER_MATRIX(dcI);
         }
     }
     if(loud > 2) printf("Done\n");

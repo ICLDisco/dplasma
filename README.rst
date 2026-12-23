@@ -49,15 +49,16 @@ instructions. In addition, the `PaRSEC wiki`_ might contain additional informati
 Registering matrices for accelerators
 =====================================
 
-The application registers each matrix once, before running any PTG or DTD
-taskpool that uses it. Pass the same byte count used for allocation,
-including padding. For a block-cyclic matrix ``matrix`` in tile storage,
-initialize the descriptor first, then allocate and register its storage::
+Register each allocation once, **after its first parallel fill** and before
+the first PTG or DTD taskpool that needs it on an accelerator. Pinning
+untouched pages can place them all on the registering thread's NUMA node.
+Use the allocation size including padding. For example, for a double
+precision block-cyclic matrix ``matrix`` in tile storage::
 
     const size_t bytes = (size_t)matrix.super.nb_local_tiles * matrix.super.bsiz *
                          parsec_datadist_getsizeoftype(matrix.super.mtype);
     matrix.mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
-    /* On NUMA systems, first touch the pages on the intended nodes here. */
+    dplasma_dplrnt(parsec, 0, &matrix.super, 3872);
     int rc = parsec_data_collection_register_memory(&matrix.super.super,
                                                     bytes, PARSEC_DEVICES_ALL);
 

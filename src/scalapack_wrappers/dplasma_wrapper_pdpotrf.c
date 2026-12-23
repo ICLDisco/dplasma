@@ -209,6 +209,7 @@ void pdpotrf_w(char * UPLO,
 
     if( check ) {
         dcopy_lapack_tile(parsec_ctx, &dcA_lapack, &dcA0, mloc_A, nloc_A);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
     }
 #endif
 
@@ -248,6 +249,7 @@ void pdpotrf_w(char * UPLO,
                                    KP, KQ,
                                    0, 0));
         dcopy_lapack_tile(parsec_ctx, dcA, &dcA_out, mloc_A, nloc_A);
+        PASTE_CODE_REGISTER_MATRIX(dcA_out);
 
         int ret = 0;
         ret |= check_dpotrf( parsec_ctx, (rank_A == 0) ? loud : 0, uplo_parsec,
@@ -264,6 +266,7 @@ void pdpotrf_w(char * UPLO,
                                    rank_A, MB_A, NB_A, LDB, NRHS, 0, 0,
                                    *N, NRHS, P_A, Q_A, KP, KQ, 0, 0));
         dplasma_dplrnt( parsec_ctx, 0, (parsec_tiled_matrix_t *)&dcB, random_seed+1);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
 
         PASTE_CODE_ALLOCATE_MATRIX(dcX, check,
             parsec_matrix_block_cyclic, (&dcX, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_TILE,
@@ -271,6 +274,7 @@ void pdpotrf_w(char * UPLO,
                                    *N, NRHS, P_A, Q_A, KP, KQ, 0, 0));
         dplasma_dlacpy( parsec_ctx, PlasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcB, (parsec_tiled_matrix_t *)&dcX );
+        PASTE_CODE_REGISTER_MATRIX(dcX);
 
         dplasma_dpotrs(parsec_ctx, uplo_parsec,
                        (parsec_tiled_matrix_t *)&dcA_out,

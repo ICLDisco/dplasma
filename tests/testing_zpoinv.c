@@ -50,6 +50,7 @@ int main(int argc, char ** argv)
         if(loud > 3) printf("+++ Generate matrices ... ");
         dplasma_zplghe( parsec, (double)(N), uplo,
                         (parsec_tiled_matrix_t *)&dcA, random_seed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         if(loud > 3) printf("Done\n");
 
         if (async) {
@@ -78,6 +79,7 @@ int main(int argc, char ** argv)
                                    MB, NB, LDA, N, 0, 0, N, N, P, nodes/P, 1, 1, IP, JQ));
         dplasma_zplghe( parsec, (double)(N), dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcA0, random_seed);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
 
         ret |= check_zpoinv( parsec, (rank == 0) ? loud : 0, uplo,
                              (parsec_tiled_matrix_t *)&dcA0,
@@ -132,6 +134,7 @@ static void warmup_zpoinv(int rank, dplasma_enum_t uplo, int random_seed, parsec
 
     /* Do the CPU warmup first */
     dplasma_zplghe(parsec, (double)(N), uplo, &dcA.super, random_seed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     parsec_taskpool_t *zpoinv = dplasma_zpoinv_New(uplo, &dcA.super, &info );
     zpoinv->devices_index_mask = 1<<0; /* Only CPU ! */
     parsec_context_add_taskpool(parsec, zpoinv);

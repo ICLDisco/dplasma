@@ -205,25 +205,37 @@ parsec_matrix_block_cyclic_lap_init(parsec_matrix_block_cyclic_t *dc,
                                            m, n, P, Q, kp, kq, ip, jq, lm, ln);
 }
 
-/* Register the allocation once, before any PTG or DTD taskpool uses it. */
-#define PASTE_CODE_ALLOCATE_MATRIX(DC, COND, TYPE, INIT_PARAMS)      \
-    TYPE##_t DC;                                                     \
-    if(COND) {                                                          \
-        TYPE##_init INIT_PARAMS;                                        \
-        const size_t matrix_bytes = (size_t)DC.super.nb_local_tiles * DC.super.bsiz * \
-                                    parsec_datadist_getsizeoftype(DC.super.mtype); \
-        DC.mat = (0 == matrix_bytes) ? NULL : parsec_data_allocate(matrix_bytes); \
-        parsec_data_collection_set_key((parsec_data_collection_t*)&DC, #DC);          \
-        int register_rc = parsec_data_collection_register_memory(      \
-            &DC.super.super, matrix_bytes, PARSEC_DEVICES_ALL);        \
-        PARSEC_CHECK_ERROR(register_rc, "register " #DC);              \
+/* Let the workers that fill the matrix place its pages before pinning them.
+ * Keep the allocation size and ownership local to this descriptor's scope. */
+#define PASTE_CODE_ALLOCATE_MATRIX(DC, COND, TYPE, INIT_PARAMS)         \
+    TYPE##_t DC;                                                      \
+    size_t DC##_bytes = 0;                                            \
+    int DC##_registered = 0;                                          \
+    if(COND) {                                                        \
+        TYPE##_init INIT_PARAMS;                                      \
+        DC##_bytes = (size_t)DC.super.nb_local_tiles * DC.super.bsiz * \
+                     parsec_datadist_getsizeoftype(DC.super.mtype);   \
+        DC.mat = (0 == DC##_bytes) ? NULL : parsec_data_allocate(DC##_bytes); \
+        parsec_data_collection_set_key(&DC.super.super, #DC);         \
     }
 
+/* A repeated fill (nruns, warmups or a new transpose) reuses the pin. */
+#define PASTE_CODE_REGISTER_MATRIX(DC) do {                            \
+    if( DC##_bytes && !DC##_registered ) {                            \
+        int register_rc = parsec_data_collection_register_memory(     \
+            &DC.super.super, DC##_bytes, PARSEC_DEVICES_ALL);         \
+        PARSEC_CHECK_ERROR(register_rc, "register " #DC);             \
+        DC##_registered = 1;                                         \
+    }                                                                 \
+} while (0)
+
 /* Destroy the taskpools first: a retained registration cannot be removed. */
-#define PASTE_CODE_FREE_MATRIX(DC) do {                                \
-    int unregister_rc = parsec_data_collection_unregister_memory(      \
-        &(DC).super.super, PARSEC_DEVICES_ALL);                         \
-    PARSEC_CHECK_ERROR(unregister_rc, "unregister " #DC);               \
+#define PASTE_CODE_FREE_MATRIX(DC) do {                               \
+    if( DC##_registered ) {                                           \
+        int unregister_rc = parsec_data_collection_unregister_memory( \
+            &DC.super.super, PARSEC_DEVICES_ALL);                     \
+        PARSEC_CHECK_ERROR(unregister_rc, "unregister " #DC);         \
+    }                                                                 \
     parsec_data_free((DC).mat);                                        \
     (DC).mat = NULL;                                                   \
     parsec_tiled_matrix_destroy(&(DC).super);                          \

@@ -62,7 +62,9 @@ int main(int argc, char ** argv)
                                LM, LN, 1, 1, 1, 1, 0, 0));
 
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA0, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA0);
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB0, Bseed);
+    PASTE_CODE_REGISTER_MATRIX(dcB0);
 
     /* Keep the initial content of B to build the reference */
     size_t nelem = (size_t)LM * (size_t)LN;

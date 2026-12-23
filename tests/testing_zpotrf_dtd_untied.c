@@ -366,6 +366,7 @@ int main(int argc, char **argv)
     if(loud > 3) printf("+++ Generate matrices ... ");
     dplasma_zplghe( parsec, (double)(N), uplo,
                     (parsec_tiled_matrix_t *)&dcA, random_seed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     if(loud > 3) printf("Done\n");
 
     parsec_taskpool_t *dtd_tp = parsec_dtd_taskpool_new( );
@@ -441,6 +442,7 @@ int main(int argc, char **argv)
                                        N, N, P, nodes/P, uplo));
         dplasma_zplghe( parsec, (double)(N), uplo,
                         (parsec_tiled_matrix_t *)&dcA0, random_seed);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
 
         ret |= check_zpotrf( parsec, (rank == 0) ? loud : 0, uplo,
                              (parsec_tiled_matrix_t *)&dcA,
@@ -452,6 +454,7 @@ int main(int argc, char **argv)
                                    rank, MB, NB, LDB, NRHS, 0, 0,
                                    N, NRHS, P, nodes/P, KP, KQ, IP, JQ));
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, random_seed+1);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
 
         PASTE_CODE_ALLOCATE_MATRIX(dcX, check,
             parsec_matrix_block_cyclic, (&dcX, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
@@ -459,6 +462,7 @@ int main(int argc, char **argv)
                                    N, NRHS, P, nodes/P, KP, KQ, IP, JQ));
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcB, (parsec_tiled_matrix_t *)&dcX );
+        PASTE_CODE_REGISTER_MATRIX(dcX);
 
         dplasma_zpotrs(parsec, uplo,
                        (parsec_tiled_matrix_t *)&dcA,
@@ -514,6 +518,7 @@ static void warmup_zpotrf(int rank, dplasma_enum_t uplo, int random_seed, parsec
 
     /* Do the CPU warmup first */
     dplasma_zplghe(parsec, (double)(N), uplo, &dcA.super, random_seed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     parsec_taskpool_t *zpotrf = dplasma_zpotrf_New(uplo, &dcA.super, &info );
     zpotrf->devices_index_mask = 1<<0; /* Only CPU ! */
     parsec_context_add_taskpool(parsec, zpotrf);

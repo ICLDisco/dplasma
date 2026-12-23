@@ -104,8 +104,11 @@ int main(int argc, char ** argv)
         /* matrix generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, Bseed);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC, Cseed);
+        PASTE_CODE_REGISTER_MATRIX(dcC);
         if(loud > 2) printf("Done\n");
 
         int m, n, k;
@@ -277,6 +280,7 @@ int main(int argc, char ** argv)
                                    M, N, P, nodes/P, KP, KQ, IP, JQ));
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC2, Cseed);
+        PASTE_CODE_REGISTER_MATRIX(dcC2);
 
 #if defined(PRECISION_z) || defined(PRECISION_c)
         for(tA=0; tA<3; tA++) {
@@ -328,7 +332,9 @@ int main(int argc, char ** argv)
                                         parsec_datatype_double_complex_t, dcA.super.mb );
 
                 dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+                PASTE_CODE_REGISTER_MATRIX(dcA);
                 dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, Bseed);
+                PASTE_CODE_REGISTER_MATRIX(dcB);
 
                 if ( rank == 0 ) {
                     printf("***************************************************\n");
@@ -340,6 +346,7 @@ int main(int argc, char ** argv)
                 if(loud) printf("Generate matrices ... ");
                 dplasma_zlacpy( parsec, dplasmaUpperLower,
                                 (parsec_tiled_matrix_t *)&dcC2, (parsec_tiled_matrix_t *)&dcC );
+                PASTE_CODE_REGISTER_MATRIX(dcC);
                 if(loud) printf("Done\n");
 
                 /* Create GEMM PaRSEC */
@@ -587,8 +594,11 @@ static int check_solution( parsec_context_t *parsec, int loud,
                                M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed );
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, Bseed );
+    PASTE_CODE_REGISTER_MATRIX(dcB);
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC, Cseed );
+    PASTE_CODE_REGISTER_MATRIX(dcC);
 
     Anorm        = dplasma_zlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcA );
     Bnorm        = dplasma_zlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcB );
@@ -677,8 +687,11 @@ static void warmup_zgemm(int rank, int nodes, int random_seed, parsec_context_t 
 
     /* Do the CPU warmup first */
     dplasma_zplrnt( parsec, 0, &dcA.super, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zplrnt( parsec, 0, &dcB.super, Bseed);
+    PASTE_CODE_REGISTER_MATRIX(dcB);
     dplasma_zplrnt( parsec, 0, &dcC.super, Cseed);
+    PASTE_CODE_REGISTER_MATRIX(dcC);
     parsec_taskpool_t *zgemm = dplasma_zgemm_New(tA, tB, alpha, &dcA.super, &dcB.super, beta, &dcC.super);
     zgemm->devices_index_mask = 1<<0; /* Only CPU ! */
     parsec_context_add_taskpool(parsec, zgemm);

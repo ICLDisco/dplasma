@@ -71,6 +71,7 @@ int main(int argc, char ** argv)
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
 
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC0, Cseed);
+    PASTE_CODE_REGISTER_MATRIX(dcC0);
 
 #if defined(PRECISION_z) || defined(PRECISION_c)
     for(tA=0; tA<3; tA++) {
@@ -89,6 +90,7 @@ int main(int argc, char ** argv)
                                    Am, An, P, nodes/P, KP, KQ, IP, JQ));
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
 
         for (u=0; u<2; u++) {
             if ( rank == 0 ) {
@@ -101,6 +103,7 @@ int main(int argc, char ** argv)
             if(loud) printf("Generate matrices ... ");
             dplasma_zlacpy( parsec, dplasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcC0, (parsec_tiled_matrix_t *)&dcC );
+            PASTE_CODE_REGISTER_MATRIX(dcC);
             if(loud) printf("Done\n");
 
             /* Create GEMM PaRSEC */
@@ -153,6 +156,7 @@ int main(int argc, char ** argv)
                                                           Am, An, P, nodes/P, KP, KQ, IP, JQ));
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
 
         if ( rank == 0 ) {
             printf("***************************************************\n");
@@ -164,6 +168,7 @@ int main(int argc, char ** argv)
         if(loud) printf("Generate matrices ... ");
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcC0, (parsec_tiled_matrix_t *)&dcC );
+        PASTE_CODE_REGISTER_MATRIX(dcC);
         if(loud) printf("Done\n");
 
         /* Create GEMM PaRSEC */
@@ -258,8 +263,11 @@ static int check_tr_solution( parsec_context_t *parsec, int loud,
                                                       M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_zlacpy( parsec, dplasmaUpperLower, dcA,  (parsec_tiled_matrix_t *)&localA  );
+    PASTE_CODE_REGISTER_MATRIX(localA);
     dplasma_zlacpy( parsec, dplasmaUpperLower, dcC,  (parsec_tiled_matrix_t *)&localC  );
+    PASTE_CODE_REGISTER_MATRIX(localC);
     dplasma_zlacpy( parsec, dplasmaUpperLower, dcC2, (parsec_tiled_matrix_t *)&localC2 );
+    PASTE_CODE_REGISTER_MATRIX(localC2);
 
     if ( rank == 0 ) {
         dplasma_complex64_t *A  = localA.mat;
@@ -341,8 +349,11 @@ static int check_ge_solution( parsec_context_t *parsec, int loud,
                                                       M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_zlacpy( parsec, dplasmaUpperLower, dcA,  (parsec_tiled_matrix_t *)&localA  );
+    PASTE_CODE_REGISTER_MATRIX(localA);
     dplasma_zlacpy( parsec, dplasmaUpperLower, dcC,  (parsec_tiled_matrix_t *)&localC  );
+    PASTE_CODE_REGISTER_MATRIX(localC);
     dplasma_zlacpy( parsec, dplasmaUpperLower, dcC2, (parsec_tiled_matrix_t *)&localC2 );
+    PASTE_CODE_REGISTER_MATRIX(localC2);
 
     if ( rank == 0 ) {
         dplasma_complex64_t *A  = localA.mat;

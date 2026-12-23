@@ -217,18 +217,24 @@ int main(int argc, char ** argv)
     /* matrix generation */
     if(loud > 2) printf("+++ Generate matrices ... ");
     dplasma_zpltmg( parsec, matrix_init, (parsec_tiled_matrix_t *)&dcA, random_seed );
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     if ( check ) {
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcA,
                         (parsec_tiled_matrix_t *)&dcA0 );
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, random_seed + 1 );
+        PASTE_CODE_REGISTER_MATRIX(dcB);
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcB,
                         (parsec_tiled_matrix_t *)&dcX );
+        PASTE_CODE_REGISTER_MATRIX(dcX);
     }
     if ( check_inv ) {
         dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcI);
+        PASTE_CODE_REGISTER_MATRIX(dcI);
         dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcInvA);
+        PASTE_CODE_REGISTER_MATRIX(dcInvA);
     }
     if(loud > 2) printf("Done\n");
 
@@ -596,6 +602,7 @@ static void warmup_zgetrf(int rank, int random_seed, parsec_context_t *parsec)
 
     /* Do the CPU warmup first */
     dplasma_zpltmg( parsec, matrix_init, (parsec_tiled_matrix_t *)&dcA, random_seed );
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     parsec_taskpool_t *zgetrf_incpiv = dplasma_zgetrf_incpiv_New((parsec_tiled_matrix_t*)&dcA,
                             (parsec_tiled_matrix_t*)&dcL,
                             (parsec_tiled_matrix_t*)&dcIPIV,

@@ -58,7 +58,9 @@ int main(int argc, char ** argv)
     /* matrix generation */
     if(loud > 3) printf("+++ Generate matrices ... ");
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcT);
+    PASTE_CODE_REGISTER_MATRIX(dcT);
     if(loud > 3) printf("Done\n");
 
     if(loud > 3) printf("+++ Factorize A ... ");
@@ -72,6 +74,7 @@ int main(int argc, char ** argv)
                     (parsec_tiled_matrix_t *)&dcA,
                     (parsec_tiled_matrix_t *)&dcT,
                     (parsec_tiled_matrix_t *)&dcQ);
+    PASTE_CODE_REGISTER_MATRIX(dcQ);
     if(loud > 3) printf("Done\n");
 
     for (s=0; s<2; s++) {
@@ -90,6 +93,7 @@ int main(int argc, char ** argv)
                                    Cm, Cn, P, nodes/P, KP, KQ, IP, JQ));
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC0, 2354);
+        PASTE_CODE_REGISTER_MATRIX(dcC0);
         Cnorm = dplasma_zlange(parsec, dplasmaOneNorm, (parsec_tiled_matrix_t *)&dcC0);
 
         if (Cnorm == 0.)
@@ -103,6 +107,7 @@ int main(int argc, char ** argv)
             dplasma_zlacpy( parsec, dplasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcC0,
                             (parsec_tiled_matrix_t *)&dcC);
+            PASTE_CODE_REGISTER_MATRIX(dcC);
 
             dplasma_zunmqr( parsec, sides[s], trans[t],
                             (parsec_tiled_matrix_t *)&dcA,

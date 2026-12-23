@@ -74,8 +74,11 @@ int main(int argc, char ** argv)
         /* matrix generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  Aseed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB,  Bseed);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
         dplasma_zplgsy( parsec, 0., uplo, (parsec_tiled_matrix_t *)&dcC, Cseed);
+        PASTE_CODE_REGISTER_MATRIX(dcC);
         if(loud > 2) printf("Done\n");
 
         /* Create PaRSEC */
@@ -124,8 +127,11 @@ int main(int argc, char ** argv)
 
                 if (loud > 2) printf("Generate matrices ... ");
                 dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+                PASTE_CODE_REGISTER_MATRIX(dcA);
                 dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, Bseed);
+                PASTE_CODE_REGISTER_MATRIX(dcB);
                 dplasma_zplgsy( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcC, Cseed);
+                PASTE_CODE_REGISTER_MATRIX(dcC);
                 if (loud > 2) printf("Done\n");
 
                 /* Compute */
@@ -207,8 +213,11 @@ static int check_solution( parsec_context_t *parsec, int loud,
                                M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, Bseed);
+    PASTE_CODE_REGISTER_MATRIX(dcB);
     dplasma_zplgsy( parsec, 0., dplasmaUpperLower, (parsec_tiled_matrix_t *)&dcC, Cseed );
+    PASTE_CODE_REGISTER_MATRIX(dcC);
 
     Anorm        = dplasma_zlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcA );
     Bnorm        = dplasma_zlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcB );

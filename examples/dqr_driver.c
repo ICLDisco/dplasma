@@ -172,18 +172,14 @@ int main(int argc, char ** argv)
     const size_t work_bytes = (size_t)dcWork.super.nb_local_tiles * dcWork.super.bsiz * sizeof(double);
     dcWork.mat = (0 == work_bytes) ? NULL : malloc(work_bytes);
 
-    /* Register each allocation once, before the first taskpool uses it. */
+    /* Let the CPU workers place the pages before the GPU driver pins them. */
+    dplasma_dplrnt(parsec, 0, &dcA.super, 3872);
+    dplasma_dlaset(parsec, dplasmaUpperLower, 0., 0., &dcWork.super);
+
     int rc = parsec_data_collection_register_memory(&dcA.super.super, matrix_bytes, PARSEC_DEVICES_ALL);
     PARSEC_CHECK_ERROR(rc, "register A");
     rc = parsec_data_collection_register_memory(&dcWork.super.super, work_bytes, PARSEC_DEVICES_ALL);
     PARSEC_CHECK_ERROR(rc, "register Work");
-
-    /* Initialize the matrix A with random values, using the
-     * blocking DPLASMA interface
-     * See $DPLASMA_INSTALL_DIR/include/dplasma.h for all possible
-     * functions
-     */
-    dplasma_dplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
 
     /** Perform the QR operation using the non-blocking interface
      *  Measure the time taken, reduce the max, and compute the

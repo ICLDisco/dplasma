@@ -102,19 +102,21 @@ redistribute_lapack_input_internal(parsec_matrix_block_cyclic_t * dc_lapack,
         if(NULL != name) {
             parsec_data_collection_set_key(&dc_out->super.super, name);
         }
-        int rc = parsec_data_collection_register_memory(&dc_out->super.super, bytes, PARSEC_DEVICES_ALL);
-        PARSEC_CHECK_ERROR(rc, "register redistributed matrix");
-
         REDIS_TIME_INI(comm);
 
-        parsec_redistribute(parsec_ctx,
+        int rc = parsec_redistribute(parsec_ctx,
                             (parsec_tiled_matrix_t *)dc_lapack,
                             (parsec_tiled_matrix_t *)dc_out,
                             dc_lapack->super.m, dc_lapack->super.n,
                             dc_lapack->super.i % dc_lapack->super.mb, dc_lapack->super.j % dc_lapack->super.nb,
                             0, 0);
+        PARSEC_CHECK_ERROR(rc, "redistribute input matrix");
 
         REDIS_TIME_FINI(comm, rank, name);
+
+        /* Redistribute first so the receiving workers place the pages. */
+        rc = parsec_data_collection_register_memory(&dc_out->super.super, bytes, PARSEC_DEVICES_ALL);
+        PARSEC_CHECK_ERROR(rc, "register redistributed matrix");
     }
 #endif
     return dc_out;
@@ -158,7 +160,10 @@ redistribute_lapack_output_cleanup(parsec_matrix_block_cyclic_t * dc_lapack, par
           REDIS_TIME_FINI(comm, rank, name);
         }
         /* Clean up */
-        PASTE_CODE_FREE_MATRIX(*dc_redis);
+        int rc = parsec_data_collection_unregister_memory(&dc_redis->super.super, PARSEC_DEVICES_ALL);
+        PARSEC_CHECK_ERROR(rc, "unregister redistributed matrix");
+        parsec_data_free(dc_redis->mat);
+        parsec_tiled_matrix_destroy(&dc_redis->super);
         free(dc_redis);
     }
 #endif

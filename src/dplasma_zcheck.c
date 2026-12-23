@@ -83,9 +83,10 @@ int check_zpotrf( parsec_context_t *parsec, int loud,
                               A->mb, A->nb, M, N, 0, 0,
                               M, N, twodA->grid.rows, twodA->grid.cols, twodA->grid.krows, twodA->grid.kcols, twodA->grid.ip, twodA->grid.jq);
 
-    int product_registered = dplasma_allocate_workspace(&LLt);
+    const size_t product_bytes = dplasma_allocate_workspace(&LLt);
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0.,(parsec_tiled_matrix_t *)&LLt );
+    int product_registered = dplasma_register_workspace(&LLt, product_bytes);
     dplasma_zlacpy( parsec, uplo, A, (parsec_tiled_matrix_t *)&LLt );
 
     /* Compute LL' or U'U  */
@@ -280,9 +281,10 @@ int check_zpoinv( parsec_context_t *parsec, int loud,
                                A->mb, A->nb, A->n, A->n, 0, 0,
                                A->n, A->n, twodA->grid.rows, twodA->grid.cols, twodA->grid.krows, twodA->grid.kcols, twodA->grid.ip, twodA->grid.jq);
 
-    int identity_registered = dplasma_allocate_workspace(&Id);
+    const size_t identity_bytes = dplasma_allocate_workspace(&Id);
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&Id);
+    int identity_registered = dplasma_register_workspace(&Id, identity_bytes);
 
     /* Id - A^-1 * A */
     dplasma_zhemm(parsec, dplasmaLeft, uplo,

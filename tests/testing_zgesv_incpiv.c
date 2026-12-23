@@ -68,6 +68,7 @@ int main(int argc, char ** argv)
     /* matrix generation */
     if(loud > 2) printf("+++ Generate matrices ... ");
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA0, 3872);
+    PASTE_CODE_REGISTER_MATRIX(dcA0);
     if(loud > 2) printf("Done\n");
 
     /*********************************************************************
@@ -81,9 +82,12 @@ int main(int argc, char ** argv)
     if( loud > 2 ) printf("Generate matrices ... ");
     dplasma_zlacpy( parsec, dplasmaUpperLower,
                     (parsec_tiled_matrix_t *)&dcA0, (parsec_tiled_matrix_t *)&dcA );
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, 3872);
+    PASTE_CODE_REGISTER_MATRIX(dcB);
     dplasma_zlacpy( parsec, dplasmaUpperLower,
                     (parsec_tiled_matrix_t *)&dcB, (parsec_tiled_matrix_t *)&dcX );
+    PASTE_CODE_REGISTER_MATRIX(dcX);
     if( loud > 2 ) printf("Done\n");
 
     /* Compute */

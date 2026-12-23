@@ -51,6 +51,7 @@ int main(int argc, char ** argv)
     if(loud > 2) printf("+++ Generate matrices ... ");
     /* Generate matrix A with diagonal dominance to keep stability during computation */
     dplasma_zplrnt( parsec, 1, (parsec_tiled_matrix_t *)&dcA, Aseed);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     /* Scale down the full matrix to keep stability in diag = dplasmaUnit case */
     dplasma_zlascal( parsec, dplasmaUpperLower,
                      1. / (dplasma_complex64_t)Am,
@@ -91,6 +92,7 @@ int main(int argc, char ** argv)
                 dplasma_zlacpy( parsec, dplasmaUpperLower,
                                 (parsec_tiled_matrix_t *)&dcA,
                                 (parsec_tiled_matrix_t *)&dcAinv );
+                PASTE_CODE_REGISTER_MATRIX(dcAinv);
                 printf("Done\n");
 
                 /* Compute */
@@ -168,6 +170,7 @@ static int check_solution( parsec_context_t *parsec, int loud,
                                N, N, twodA->grid.rows, twodA->grid.cols, twodA->grid.krows, twodA->grid.kcols, twodA->grid.ip, twodA->grid.jq));
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&Id);
+    PASTE_CODE_REGISTER_MATRIX(Id);
     if ( diag == dplasmaNonUnit ) {
         dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&A0);
         dplasma_zlacpy( parsec, uplo, Ainv, (parsec_tiled_matrix_t *)&A0 );
@@ -177,6 +180,7 @@ static int check_solution( parsec_context_t *parsec, int loud,
         dplasma_zlacpy( parsec, uplo,  Ainv,   (parsec_tiled_matrix_t *)&A0 );
         dplasma_zlaset( parsec, nuplo, 0., 1., (parsec_tiled_matrix_t *)&A0 );
     }
+    PASTE_CODE_REGISTER_MATRIX(A0);
     dplasma_ztrmm(parsec, dplasmaLeft, uplo, dplasmaNoTrans, diag,
                   1., A, (parsec_tiled_matrix_t *)&A0 );
 

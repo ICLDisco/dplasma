@@ -32,6 +32,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
                                minMN, minMN, twodQ->grid.rows, twodQ->grid.cols, twodQ->grid.krows, twodQ->grid.kcols, twodQ->grid.ip, twodQ->grid.jq));
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&Id);
+    PASTE_CODE_REGISTER_MATRIX(Id);
 
     /* Perform Id - Q'Q */
     if ( M >= N ) {
@@ -116,8 +117,11 @@ int main(int argc, char ** argv)
     /* matrix generation */
     if(loud > 3) printf("+++ Generate matrices ... ");
     dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTS);
+    PASTE_CODE_REGISTER_MATRIX(dcTS);
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTT);
+    PASTE_CODE_REGISTER_MATRIX(dcTT);
     if(loud > 3) printf("Done\n");
 
     dplasma_hqr_init( &qrtree,
@@ -139,6 +143,7 @@ int main(int argc, char ** argv)
                           (parsec_tiled_matrix_t *)&dcTS,
                           (parsec_tiled_matrix_t *)&dcTT,
                           (parsec_tiled_matrix_t *)&dcQ);
+    PASTE_CODE_REGISTER_MATRIX(dcQ);
     if(loud > 3) printf("Done\n");
 
     ret |= check_orthogonality( parsec, (rank == 0) ? loud : 0,
@@ -162,6 +167,7 @@ int main(int argc, char ** argv)
                                    Cm, Cn, P, nodes/P, KP, KQ, IP, JQ));
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC0, 2354);
+        PASTE_CODE_REGISTER_MATRIX(dcC0);
         Cnorm = dplasma_zlange(parsec, dplasmaOneNorm, (parsec_tiled_matrix_t *)&dcC0);
 
         if (Cnorm == 0.)
@@ -175,6 +181,7 @@ int main(int argc, char ** argv)
             dplasma_zlacpy( parsec, dplasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcC0,
                             (parsec_tiled_matrix_t *)&dcC);
+            PASTE_CODE_REGISTER_MATRIX(dcC);
 
             dplasma_zunmlq_param( parsec,
                                   sides[s], trans[t], &qrtree,

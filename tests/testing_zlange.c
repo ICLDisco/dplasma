@@ -57,7 +57,9 @@ int main(int argc, char ** argv)
         /* matrix generation */
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA0, 3872);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  3872);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         if(loud > 2) printf("Done\n");
 
         for(i=0; i<4; i++) {
@@ -156,6 +158,7 @@ int main(int argc, char ** argv)
 
         for(u=0; u<2; u++) {
             dplasma_zplrnt( parsec, 0., (parsec_tiled_matrix_t *)&dcA, 3872);
+            PASTE_CODE_REGISTER_MATRIX(dcA);
 
             for(d=0; d<2; d++) {
                 for(i=0; i<4; i++) {
@@ -240,6 +243,7 @@ int main(int argc, char ** argv)
                                            M, N, P, nodes/P, uplos[u]));
 
             dplasma_zplgsy( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcA, 3872);
+            PASTE_CODE_REGISTER_MATRIX(dcA);
 
             for(i=0; i<4; i++) {
                 if ( rank == 0 ) {
@@ -319,6 +323,7 @@ int main(int argc, char ** argv)
                                            M, N, P, nodes/P, uplos[u]));
 
             dplasma_zplghe( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcA, 3872);
+            PASTE_CODE_REGISTER_MATRIX(dcA);
 
             for(i=0; i<4; i++) {
                 if ( rank == 0 ) {

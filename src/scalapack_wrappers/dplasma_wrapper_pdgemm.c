@@ -422,6 +422,7 @@ void pdgemm_w( char* TRANSA, char* TRANSB,
                 rank_C, MB_C, NB_C, gM_C, gN_C, 0, 0,
                 Cm, Cn, P_C, Q_C,  KP, KQ, 0, 0));
     dcopy_lapack_tile(parsec_ctx, dcC, &dcC_out, mloc_C, nloc_C);
+    PASTE_CODE_REGISTER_MATRIX(dcC_out);
 
     int Aseed = 3872;
     int Bseed = 4674;
@@ -493,8 +494,11 @@ static int check_solution( parsec_context_t *parsec, int loud,
                                M, N, 1, 1, 1, 1, 0, 0));
 
     dplasma_dplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed );
+    PASTE_CODE_REGISTER_MATRIX(dcA);
     dplasma_dplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB, Bseed );
+    PASTE_CODE_REGISTER_MATRIX(dcB);
     dplasma_dplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcC, Cseed );
+    PASTE_CODE_REGISTER_MATRIX(dcC);
 
     Anorm        = dplasma_dlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcA );
     Bnorm        = dplasma_dlange( parsec, dplasmaInfNorm, (parsec_tiled_matrix_t*)&dcB );

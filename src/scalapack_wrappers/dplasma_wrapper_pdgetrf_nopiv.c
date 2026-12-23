@@ -261,15 +261,20 @@ void pdgetrf_w(int * M,
 
     if ( check ) {
         dcopy_lapack_tile(parsec_ctx, &dcA_lapack, &dcA0, mloc_A, nloc_A);
+        PASTE_CODE_REGISTER_MATRIX(dcA0);
 
         dplasma_dplrnt( parsec_ctx, 0, (parsec_tiled_matrix_t *)&dcB, 2354);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
         dplasma_dlacpy( parsec_ctx, PlasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcB,
                         (parsec_tiled_matrix_t *)&dcX );
+        PASTE_CODE_REGISTER_MATRIX(dcX);
     }
     if ( check_inv ) {
         dplasma_dlaset( parsec_ctx, PlasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcI);
+        PASTE_CODE_REGISTER_MATRIX(dcI);
         dplasma_dlaset( parsec_ctx, PlasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&dcInvA);
+        PASTE_CODE_REGISTER_MATRIX(dcInvA);
     }
 #endif
 
@@ -295,6 +300,7 @@ void pdgetrf_w(int * M,
     int loud=5;
     if ( check ) {
         dcopy_lapack_tile(parsec_ctx, dcA, &dcA_out, mloc_A, nloc_A);
+        PASTE_CODE_REGISTER_MATRIX(dcA_out);
 
         dplasma_dtrsm( parsec_ctx, PlasmaLeft, PlasmaLower, PlasmaNoTrans, PlasmaUnit,    1.0,
                        (parsec_tiled_matrix_t*)&dcA_out,

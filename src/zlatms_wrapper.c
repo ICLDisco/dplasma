@@ -164,15 +164,21 @@ dplasma_zlatms( parsec_context_t *parsec,
     parsec_matrix_block_cyclic_init( &Q, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, mb, nb, m, n, 0, 0, m, n, P, nodes/P, 1, 1, IP, JQ );
     parsec_data_collection_set_key((parsec_data_collection_t*)&Q, "Q");
-    int basis_registered = dplasma_allocate_workspace(&Q);
+    const size_t basis_bytes = dplasma_allocate_workspace(&Q);
+    int basis_registered;
 
     /* Init the T matrix */
     parsec_matrix_block_cyclic_init( &T, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, 32, nb, mt*32, n, 0, 0, mt*32, n, P, nodes/P, 1, 1, IP, JQ );
     parsec_data_collection_set_key((parsec_data_collection_t*)&T, "T");
-    int factor_registered = dplasma_allocate_workspace(&T);
+    const size_t factor_bytes = dplasma_allocate_workspace(&T);
+    dplasma_zlaset(parsec, dplasmaUpperLower, 0., 0., &T.super);
+    int factor_registered = dplasma_register_workspace(&T, factor_bytes);
 
     if ( mtxtype == dplasmaGeneral ) {
+        /* The first random fill covers only the square submatrix. */
+        if( m != n )
+            dplasma_zlaset(parsec, dplasmaUpperLower, 0., 0., &Q.super);
         if ( m >= n ) {
             parsec_tiled_matrix_t *subA = parsec_tiled_matrix_submatrix( A, 0, 0, n, n );
             parsec_tiled_matrix_t *subQ = parsec_tiled_matrix_submatrix( (parsec_tiled_matrix_t *)&Q,
@@ -183,6 +189,7 @@ dplasma_zlatms( parsec_context_t *parsec,
 
             /* Multiply on the right by an unitary matrix */
             dplasma_zplrnt( parsec, 0, subQ, seed + 1 );
+            basis_registered = dplasma_register_workspace(&Q, basis_bytes);
             dplasma_zgeqrf( parsec, subQ, subT );
             dplasma_zunmqr( parsec, dplasmaRight, dplasmaNoTrans,
                             subQ, subT, subA );
@@ -209,6 +216,7 @@ dplasma_zlatms( parsec_context_t *parsec,
 
             /* Multiply on the left by an unitary matrix */
             dplasma_zplrnt( parsec, 0, subQ, seed );
+            basis_registered = dplasma_register_workspace(&Q, basis_bytes);
             dplasma_zgeqrf( parsec, subQ, subT );
             dplasma_zunmqr( parsec, dplasmaLeft, dplasmaNoTrans,
                             subQ, subT, subA );
@@ -231,6 +239,7 @@ dplasma_zlatms( parsec_context_t *parsec,
         /* Init the unitary matrix */
         dplasma_zplrnt( parsec, 0,
                         (parsec_tiled_matrix_t *)&Q, seed );
+        basis_registered = dplasma_register_workspace(&Q, basis_bytes);
         dplasma_zgeqrf( parsec,
                         (parsec_tiled_matrix_t*)&Q,
                         (parsec_tiled_matrix_t*)&T );
