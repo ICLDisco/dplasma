@@ -229,9 +229,9 @@ void dcopy_lapack_lapack(parsec_context_t *parsec,
                          parsec_matrix_block_cyclic_t *dcOut,
                          int mloc, int nloc);
 
+/* The double-real wrappers accept both ScaLAPACK transpose spellings. */
 #define OP_TRANS(TRANS) ( ((TRANS=='N')||(TRANS=='n')) ? dplasmaNoTrans : \
-                          ((TRANS=='T')||(TRANS=='t')) ? dplasmaTrans : \
-                          ((TRANS=='C')||(TRANS=='c')) ? dplasmaConjTrans : -1 )
+                          ((TRANS=='T')||(TRANS=='t')||(TRANS=='C')||(TRANS=='c')) ? dplasmaTrans : -1 )
 
 
 #define OP_SIDE(SIDE) ( ((SIDE=='L')||(SIDE=='l')) ? dplasmaLeft : \
