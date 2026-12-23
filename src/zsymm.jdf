@@ -56,6 +56,9 @@ plasma_right   [type="dplasma_enum_t" hidden=on default=dplasmaRight ]
 
 c [type="int" hidden=on default="( (side == dplasmaLeft) ? ((uplo == dplasmaLower) ? 0 : 1 ) : ((uplo == dplasmaLower) ? 2 : 3) )" ]
 
+cuda_handles_infokey [type = "int" hidden = on default = -1 ]
+hip_handles_infokey  [type = "int" hidden = on default = -1 ]
+
 symm_in_A(m, n) [profile = off]
 // Execution space
 m = 0 .. descA->mt-1
@@ -119,6 +122,107 @@ RW    C <- ( k == 0 ) ? ddescC(m, n)                    [ shape = %{ SHAPE_FROM_
            ? ddescC( m, n )                             [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
         -> ( ( (side == plasma_left) && (k <  descC->mt-1) ) || ( (side == plasma_right) && (k <  descC->nt-1) ) )
            ? C SYMM(m, n, k+1)
+BODY [type=CUDA]
+{
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.0;
+    int tempmm = ( m == descC->mt-1 ) ? descC->m - m * descC->mb : descC->mb;
+    int tempnn = ( n == descC->nt-1 ) ? descC->n - n * descC->nb : descC->nb;
+    /* On the right, the flow A holds a tile of the matrix B and the flow B a
+     * tile of the matrix A (see the dependencies above). */
+    int lda = (side == dplasmaLeft) ? LDA(ddescA, A) : LDA(ddescB, A);
+    int ldb = (side == dplasmaLeft) ? LDA(ddescB, B) : LDA(ddescA, B);
+    int ldcm = LDA(ddescC, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    if (side == dplasmaLeft && k == m) {
+        status = cublasZsymm_v2( handles->cublas_handle,
+                                 dplasma_cublas_side(side), dplasma_cublas_fill(uplo),
+                                 tempmm, tempnn,
+                                 (const cuDoubleComplex*)&gpu_alpha, A, lda,
+                                 B, ldb,
+                                 (const cuDoubleComplex*)&zbeta, C, ldcm );
+        DPLASMA_CUBLAS_CHECK_STATUS( "cublasZsymm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    }
+    else if (side == dplasmaRight && k == n) {
+        status = cublasZsymm_v2( handles->cublas_handle,
+                                 dplasma_cublas_side(side), dplasma_cublas_fill(uplo),
+                                 tempmm, tempnn,
+                                 (const cuDoubleComplex*)&gpu_alpha, B, ldb,
+                                 A, lda,
+                                 (const cuDoubleComplex*)&zbeta, C, ldcm );
+        DPLASMA_CUBLAS_CHECK_STATUS( "cublasZsymm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    } else {
+        dplasma_enum_t transl = (c == 0 && k > m) || (c == 1 && k < m) ? dplasmaTrans : dplasmaNoTrans;
+        dplasma_enum_t transr = (c == 3 && k > n) || (c == 2 && k < n) ? dplasmaTrans : dplasmaNoTrans;
+        int tempk = (side == dplasmaLeft) ? (( k == descC->mt-1 ) ? descC->m - k * descC->mb : descC->mb)
+        :                              (( k == descC->nt-1 ) ? descC->n - k * descC->nb : descC->nb);
+
+        status = cublasZgemm_v2( handles->cublas_handle,
+                                 dplasma_cublas_op(transl), dplasma_cublas_op(transr),
+                                 tempmm, tempnn, tempk,
+                                 (const cuDoubleComplex*)&gpu_alpha, A, lda,
+                                 B, ldb,
+                                 (const cuDoubleComplex*)&zbeta, C, ldcm );
+        DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.0;
+    int tempmm = ( m == descC->mt-1 ) ? descC->m - m * descC->mb : descC->mb;
+    int tempnn = ( n == descC->nt-1 ) ? descC->n - n * descC->nb : descC->nb;
+    /* On the right, the flow A holds a tile of the matrix B and the flow B a
+     * tile of the matrix A (see the dependencies above). */
+    int lda = (side == dplasmaLeft) ? LDA(ddescA, A) : LDA(ddescB, A);
+    int ldb = (side == dplasmaLeft) ? LDA(ddescB, B) : LDA(ddescA, B);
+    int ldcm = LDA(ddescC, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    if (side == dplasmaLeft && k == m) {
+        status = hipblasZsymm( handles->hipblas_handle,
+                               dplasma_hipblas_side(side), dplasma_hipblas_fill(uplo),
+                               tempmm, tempnn,
+                               (const hipblasDoubleComplex*)&gpu_alpha, (hipblasDoubleComplex*)A, lda,
+                               (hipblasDoubleComplex*)B, ldb,
+                               (const hipblasDoubleComplex*)&zbeta, (hipblasDoubleComplex*)C, ldcm );
+        DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZsymm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    }
+    else if (side == dplasmaRight && k == n) {
+        status = hipblasZsymm( handles->hipblas_handle,
+                               dplasma_hipblas_side(side), dplasma_hipblas_fill(uplo),
+                               tempmm, tempnn,
+                               (const hipblasDoubleComplex*)&gpu_alpha, (hipblasDoubleComplex*)B, ldb,
+                               (hipblasDoubleComplex*)A, lda,
+                               (const hipblasDoubleComplex*)&zbeta, (hipblasDoubleComplex*)C, ldcm );
+        DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZsymm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    } else {
+        dplasma_enum_t transl = (c == 0 && k > m) || (c == 1 && k < m) ? dplasmaTrans : dplasmaNoTrans;
+        dplasma_enum_t transr = (c == 3 && k > n) || (c == 2 && k < n) ? dplasmaTrans : dplasmaNoTrans;
+        int tempk = (side == dplasmaLeft) ? (( k == descC->mt-1 ) ? descC->m - k * descC->mb : descC->mb)
+        :                              (( k == descC->nt-1 ) ? descC->n - k * descC->nb : descC->nb);
+
+        status = hipblasZgemm( handles->hipblas_handle,
+                               dplasma_hipblas_op(transl), dplasma_hipblas_op(transr),
+                               tempmm, tempnn, tempk,
+                               (const hipblasDoubleComplex*)&gpu_alpha, (hipblasDoubleComplex*)A, lda,
+                               (hipblasDoubleComplex*)B, ldb,
+                               (const hipblasDoubleComplex*)&zbeta, (hipblasDoubleComplex*)C, ldcm );
+        DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgemm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    }
+}
+END
+
 BODY
 {
     dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.0;

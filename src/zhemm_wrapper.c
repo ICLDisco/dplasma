@@ -95,9 +95,9 @@ dplasma_zhemm_New( dplasma_enum_t side,
 {
     parsec_taskpool_t* tp;
 
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
-    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t *ddc_C = dplasma_wrap_gpu_data_collection(C);
 
     tp = (parsec_taskpool_t*)
         parsec_zhemm_new(side, uplo, alpha, beta,
@@ -122,6 +122,21 @@ dplasma_zhemm_New( dplasma_enum_t side,
                                1,
                                &shape);
     assert(shape == MAX_SHAPES);
+
+#if defined(DPLASMA_HAVE_CUDA)
+    ((parsec_zhemm_taskpool_t*)tp)->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    ((parsec_zhemm_taskpool_t*)tp)->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    ((parsec_zhemm_taskpool_t*)tp)->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    ((parsec_zhemm_taskpool_t*)tp)->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+
+    dplasma_taskpool_trim_chores_from_mca( tp );
 
     return tp;
 }

@@ -320,15 +320,12 @@ void pdlatsqr_w(int * M,
 
     dcT_lapack.mat = malloc( (size_t)LLD_T * (size_t)nloc_T *
             (size_t)parsec_datadist_getsizeoftype(dcT_lapack.super.mtype));
+    /* GPU updates read full reflector blocks, including the unused triangle. */
+    dplasma_dlaset(parsec_ctx, dplasmaUpperLower, 0., 0., &dcT_lapack.super);
     uint32_t dcT_devices = register_lapack_matrix(&dcT_lapack);
 
     PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcA", (&dcA_lapack));
     PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcT", (&dcT_lapack));
-
-#ifdef CHECK_RESULTS
-    dplasma_dlaset( parsec_ctx, PlasmaUpperLower,
-            0., 0., (parsec_tiled_matrix_t *)&dcT_lapack);
-#endif
 
 #ifdef CHECK_RESULTS
     int check = 1;

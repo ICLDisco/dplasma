@@ -47,6 +47,9 @@ ddescC    [type = "dplasma_data_collection_t*"]
 descC     [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescC)->dc_original" aligned=ddescC]
 
 
+cuda_handles_infokey [type = "int" hidden = on default = -1 ]
+hip_handles_infokey  [type = "int" hidden = on default = -1 ]
+
 zsyr2k(n, k) [flops = inline_c %{ return FLOPS_ZSYR2K(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
   /* Execution Space */
   n = 0 .. descC->nt-1
@@ -61,6 +64,55 @@ zsyr2k(n, k) [flops = inline_c %{ return FLOPS_ZSYR2K(CLEAN_NB(descC, n), CLEAN_
              <- (k >  0) ? C zsyr2k(n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, n); %} ]
              -> (k <  (descA->nt-1)) ? C zsyr2k(n, k+1)
              -> (k == (descA->nt-1)) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
+
+BODY [type=CUDA]
+{
+    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldan = LDA(ddescA, A);
+    int ldbn = LDA(ddescB, B);
+    int ldcn = LDA(ddescC, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.;
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    status = cublasZsyr2k_v2( handles->cublas_handle,
+                              dplasma_cublas_fill(uplo), dplasma_cublas_op(trans),
+                              tempnn, tempkn,
+                              (const cuDoubleComplex*)&gpu_alpha, A, ldan,
+                              B, ldbn,
+                              (const cuDoubleComplex*)&zbeta, C, ldcn );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZsyr2k_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldan = LDA(ddescA, A);
+    int ldbn = LDA(ddescB, B);
+    int ldcn = LDA(ddescC, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.;
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    status = hipblasZsyr2k( handles->hipblas_handle,
+                            dplasma_hipblas_fill(uplo), dplasma_hipblas_op(trans),
+                            tempnn, tempkn,
+                            (const hipblasDoubleComplex*)&gpu_alpha, (hipblasDoubleComplex*)A, ldan,
+                            (hipblasDoubleComplex*)B, ldbn,
+                            (const hipblasDoubleComplex*)&zbeta, (hipblasDoubleComplex*)C, ldcn );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZsyr2k ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {
@@ -95,6 +147,57 @@ zgemm_AB(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
   RW    C    <- (k == 0) ? ddescC(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
              <- (k >  0) ? C zgemm_BA(m, n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> C zgemm_BA(m, n, k)
+
+BODY [type=CUDA]
+{
+    int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
+    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldam = LDA(ddescA, A);
+    int ldbn = LDA(ddescB, B);
+    int ldcm = LDA(ddescC, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.;
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    status = cublasZgemm_v2( handles->cublas_handle,
+                             CUBLAS_OP_N, CUBLAS_OP_T,
+                             tempmm, tempnn, tempkn,
+                             (const cuDoubleComplex*)&gpu_alpha, A, ldam,
+                             B, ldbn,
+                             (const cuDoubleComplex*)&zbeta, C, ldcm );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+    int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
+    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldam = LDA(ddescA, A);
+    int ldbn = LDA(ddescB, B);
+    int ldcm = LDA(ddescC, C);
+    DPLASMA_GPU_SCALAR dplasma_complex64_t zbeta = (k == 0) ? beta : (dplasma_complex64_t)1.;
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    status = hipblasZgemm( handles->hipblas_handle,
+                           HIPBLAS_OP_N, HIPBLAS_OP_T,
+                           tempmm, tempnn, tempkn,
+                           (const hipblasDoubleComplex*)&gpu_alpha, (hipblasDoubleComplex*)A, ldam,
+                           (hipblasDoubleComplex*)B, ldbn,
+                           (const hipblasDoubleComplex*)&zbeta, (hipblasDoubleComplex*)C, ldcm );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgemm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {
@@ -133,6 +236,63 @@ zgemm_BA(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
   RW    C    <- C zgemm_AB(m, n, k)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> (k <  (descA->nt-1)) ? C zgemm_AB(m, n, k+1)
              -> (k == (descA->nt-1)) ? ddescC(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
+
+BODY [type=CUDA]
+{
+    int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
+    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldan = LDA(ddescA, B);
+    int ldbm = LDA(ddescB, A);
+    int ldcm = LDA(ddescC, C);
+
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    cublasStatus_t status;
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    {
+        DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_beta = 1.;
+        status = cublasZgemm_v2( handles->cublas_handle,
+                                 CUBLAS_OP_N, CUBLAS_OP_T,
+                                 tempmm, tempnn, tempkn,
+                                 (const cuDoubleComplex*)&gpu_alpha, A, ldbm,
+                                 B, ldan,
+                                 (const cuDoubleComplex*)&gpu_beta, C, ldcm );
+        DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
+    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
+    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldan = LDA(ddescA, B);
+    int ldbm = LDA(ddescB, A);
+    int ldcm = LDA(ddescC, C);
+
+    DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_alpha = alpha;
+
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    hipblasStatus_t status;
+    assert(NULL != handles);
+
+    {
+        DPLASMA_GPU_SCALAR dplasma_complex64_t gpu_beta = 1.;
+        status = hipblasZgemm( handles->hipblas_handle,
+                               HIPBLAS_OP_N, HIPBLAS_OP_T,
+                               tempmm, tempnn, tempkn,
+                               (const hipblasDoubleComplex*)&gpu_alpha, (hipblasDoubleComplex*)A, ldbm,
+                               (hipblasDoubleComplex*)B, ldan,
+                               (const hipblasDoubleComplex*)&gpu_beta, (hipblasDoubleComplex*)C, ldcm );
+        DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgemm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    }
+}
+END
 
 BODY
 {
