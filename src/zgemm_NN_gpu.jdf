@@ -11,6 +11,7 @@ extern "C" %{
 
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "floputils.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include <math.h>
@@ -405,14 +406,15 @@ BODY [type=CUDA]
 #endif
     int cAmb = descA->mb;
     int cAnb = descA->nb;
-    int cBmb = descB->nb;
+    int cBmb = descB->mb;
     int cBnb = descB->nb;
     int cCmb = cAmb;
     int cCnb = cBnb;
 
-    int tempmm = cCmb;
-    int tempnn = cCnb;
-    int tempkk = cAnb;
+    /* Redistribution does not initialize the padding of the last K tile. */
+    int tempmm = CLEAN_MB(descC, m);
+    int tempnn = CLEAN_NB(descC, n);
+    int tempkk = CLEAN_NB(descA, k);
     int ldam = cAmb;
     int ldbk = cBmb;
     int ldcm = cCmb;
@@ -468,14 +470,14 @@ BODY [type=HIP]
 #endif
     int cAmb = descA->mb;
     int cAnb = descA->nb;
-    int cBmb = descB->nb;
+    int cBmb = descB->mb;
     int cBnb = descB->nb;
     int cCmb = cAmb;
     int cCnb = cBnb;
 
-    int tempmm = cCmb;
-    int tempnn = cCnb;
-    int tempkk = cAnb;
+    int tempmm = CLEAN_MB(descC, m);
+    int tempnn = CLEAN_NB(descC, n);
+    int tempkk = CLEAN_NB(descA, k);
     int ldam = cAmb;
     int ldbk = cBmb;
     int ldcm = cCmb;
@@ -523,15 +525,12 @@ BODY
     dplasma_complex64_t lbeta = (k == 0) ? beta : (dplasma_complex64_t)1.0;
 
     int cAmb = descA->mb;
-    int cAnb = descA->nb;
     int cBmb = descB->mb;
-    int cBnb = descB->nb;
     int cCmb = cAmb;
-    int cCnb = cBnb;
 
-    int tempmm = cCmb;
-    int tempnn = cCnb;
-    int tempkk = cAnb;
+    int tempmm = CLEAN_MB(descC, m);
+    int tempnn = CLEAN_NB(descC, n);
+    int tempkk = CLEAN_NB(descA, k);
     int ldam = cAmb;
     int ldbk = cBmb;
     int ldcm = cCmb;
