@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -116,19 +117,12 @@ goto fin;
 
         /* COMPUTE THE EIGENVALUES FROM DPLASMA (with LAPACK) */
         SYNC_TIME_START();
+        /* Gather the distributed band on rank 0, keeping it until extraction. */
+        PASTE_CODE_ALLOCATE_MATRIX(dcW, P*Q > 1,
+            parsec_matrix_block_cyclic, (&dcW, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
+                                         rank, MB+1, NB+2, MB+1, (NB+2)*NT, 0, 0,
+                                         MB+1, (NB+2)*NT, 1, 1, 1, 1, IP, JQ));
         if( P*Q > 1 ) {
-            /* We need to gather the distributed band on rank0 */
-#if 0
-            /* LAcpy doesn't taskpool differing tile sizes, so lets get simple here */
-            PASTE_CODE_ALLOCATE_MATRIX(dcW, 1,
-                                       parsec_matrix_block_cyclic, (&dcW, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
-                                                              rank, 2, N, 1, 1, 0, 0, 2, N, 1, nodes, 1, 1, IP, JQ)); /* on rank 0 only */
-#else
-            PASTE_CODE_ALLOCATE_MATRIX(dcW, 1,
-                                       parsec_matrix_block_cyclic, (&dcW, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
-                                                              rank, MB+1, NB+2, MB+1, (NB+2)*NT, 0, 0,
-                                                              MB+1, (NB+2)*NT, 1, 1, 1, 1, IP, JQ/* rank0 only */ ));
-#endif
             dplasma_zlacpy(parsec, dplasmaUpperLower, &dcBAND.super, &dcW.super);
             band = dcW.mat;
         }
@@ -170,6 +164,9 @@ goto fin;
             LAPACK_dsterf( &N, D, E, &INFO);
             assert( 0 == INFO );
         }
+        if( P*Q > 1 ) {
+            PASTE_CODE_FREE_MATRIX(dcW);
+        }
         SYNC_TIME_PRINT( rank, ("Dplasma Stage3: dsterf\n"));
 
         /* COMPUTE THE EIGENVALUES WITH LAPACK */
@@ -187,8 +184,7 @@ goto fin;
                                                           rank, MB, NB, LDA, N, 0, 0,
                                                           N, N, 1, 1, 1, 1, IP, JQ));
         dplasma_zlacpy( parsec, uplo, &dcA0t.super, &dcA0.super);
-        parsec_data_free(dcA0t.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0t);
+        PASTE_CODE_FREE_MATRIX(dcA0t);
 #ifdef PRINTF_HEAVY
         printf("########### A0 (initial, lapack storage)\n");
         dplasma_zprint( parsec, uplo, &dcA0 );
@@ -206,8 +202,7 @@ goto fin;
         printf("########### A0 (after LAPACK direct eignesolver)\n");
         dplasma_zprint( parsec, uplo, &dcA0 );
 #endif
-        parsec_data_free(dcA0.mat);
-        parsec_tiled_matrix_destroy( &dcA0.super );
+        PASTE_CODE_FREE_MATRIX(dcA0);
         if( 0 == rank ) {
 #ifdef PRINTF_HEAVY
             printf("\n###############\nDPLASMA Eignevalues\n");
@@ -250,13 +245,10 @@ goto fin;
     parsec_taskpool_free( &PARSEC_diag_band_to_rect->super );
     dplasma_zhbrdt_Destruct( PARSEC_zhbrdt );
 
-    parsec_data_free(dcBAND.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcBAND);
+    PASTE_CODE_FREE_MATRIX(dcBAND);
 fin:
-    parsec_data_free(dcA.mat);
-    parsec_data_free(dcT.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcT);
     cleanup_parsec(parsec, iparam);
 
     return EXIT_SUCCESS;
@@ -382,8 +374,6 @@ static void warmup_zherbt(int rank, int random_seed, int uplo, parsec_context_t 
 
     dplasma_zherbt_Destruct(zherbt);
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
-    parsec_data_free(dcT.mat); dcT.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT );
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcT);
 }

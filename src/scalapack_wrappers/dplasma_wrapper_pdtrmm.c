@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "common.h"
@@ -296,6 +297,7 @@ void pdtrmm_w( char* SIDE, char* UPLO, char* TRANS, char* DIAG,
                                      LLD_A, nloc_A);
     dcA_lapack.mat = A;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcA_lapack, "dcA_lapack");
+    uint32_t dcA_devices = register_lapack_matrix(&dcA_lapack);
 
     parsec_matrix_block_cyclic_t dcB_lapack;
     parsec_matrix_block_cyclic_lapack_init(&dcB_lapack, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_LAPACK,
@@ -310,6 +312,7 @@ void pdtrmm_w( char* SIDE, char* UPLO, char* TRANS, char* DIAG,
                                      LLD_B, nloc_B);
     dcB_lapack.mat = B;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcB_lapack, "dcB_lapack");
+    uint32_t dcB_devices = register_lapack_matrix(&dcB_lapack);
 
     //PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcA", (&dcA_lapack));
     PRINT(parsec_ctx, comm_B, PlasmaUpperLower, "dcB", (&dcB_lapack));
@@ -400,6 +403,8 @@ void pdtrmm_w( char* SIDE, char* UPLO, char* TRANS, char* DIAG,
     // }
 #endif
 
+    unregister_lapack_matrix(&dcB_lapack, dcB_devices);
+    unregister_lapack_matrix(&dcA_lapack, dcA_devices);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcA);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcB);
 
@@ -479,10 +484,8 @@ static int check_solution( parsec_context_t *parsec, int loud,
     MPI_Bcast(&info_solution, 1, MPI_INT, 0, MPI_COMM_WORLD);
 #endif
 
-    parsec_data_free(dcA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_data_free(dcC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcC);
 
     return info_solution;
 }

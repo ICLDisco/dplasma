@@ -46,6 +46,38 @@ instructions. In addition, the `PaRSEC wiki`_ might contain additional informati
 .. _`PaRSEC wiki`: https://github.com/icldisco/parsec/wiki
 
 
+Registering matrices for accelerators
+=====================================
+
+The application registers each matrix once, before running any PTG or DTD
+taskpool that uses it. Pass the same byte count used for allocation,
+including padding. For a block-cyclic matrix ``matrix`` in tile storage,
+initialize the descriptor first, then allocate and register its storage::
+
+    const size_t bytes = (size_t)matrix.super.nb_local_tiles * matrix.super.bsiz *
+                         parsec_datadist_getsizeoftype(matrix.super.mtype);
+    matrix.mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
+    /* On NUMA systems, first touch the pages on the intended nodes here. */
+    int rc = parsec_data_collection_register_memory(&matrix.super.super,
+                                                    bytes, PARSEC_DEVICES_ALL);
+
+Keep the base address ``NULL`` on ranks with no local storage so that
+unregistration is a no-op. Check the return code. PaRSEC can exclude a GPU
+from a taskpool if the matrix is not registered on that device. Submatrices
+and DPLASMA's datatype wrappers share the original registration; do not
+register them separately.
+
+After destroying the last taskpool that uses the matrix, and before freeing
+its storage, call::
+
+    rc = parsec_data_collection_unregister_memory(&matrix.super.super,
+                                                  PARSEC_DEVICES_ALL);
+
+Check for success before freeing the storage. ``PARSEC_ERR_BUSY`` means
+the registration is still in use; waiting for the tasks alone is not enough.
+See ``examples/dqr_driver.c`` for the complete sequence.
+
+
 Links
 =====
 

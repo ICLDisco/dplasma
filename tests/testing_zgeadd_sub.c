@@ -106,10 +106,8 @@ int main(int argc, char ** argv)
     free(B0);
     free(subA);
     free(subB);
-    parsec_data_free(dcA0.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-    parsec_data_free(dcB0.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB0);
+    PASTE_CODE_FREE_MATRIX(dcA0);
+    PASTE_CODE_FREE_MATRIX(dcB0);
 
     cleanup_parsec(parsec, iparam);
     return ret;

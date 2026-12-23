@@ -2,12 +2,40 @@
  * Copyright (c) 2011-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  */
 
 #ifndef _DPLASMAAUX_H_INCLUDED
 #define _DPLASMAAUX_H_INCLUDED
+
+#include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+#include "parsec/utils/debug.h"
+
+/* Called once by drivers that own the PaRSEC context, after parsec_init
+ * and before parsec_fini. Registration returns the number of GPUs. */
+int dplasma_register_gpu_handles(void);
+void dplasma_unregister_gpu_handles(void);
+
+/* For storage allocated by DPLASMA itself. If registration fails, PaRSEC
+ * can still run the taskpool on the CPU. Never free retained storage. */
+static inline int dplasma_allocate_workspace(parsec_matrix_block_cyclic_t *matrix)
+{
+    const size_t bytes = (size_t)matrix->super.nb_local_tiles * matrix->super.bsiz *
+                         parsec_datadist_getsizeoftype(matrix->super.mtype);
+    matrix->mat = (0 == bytes) ? NULL : parsec_data_allocate(bytes);
+    return 0 != bytes && PARSEC_SUCCESS == parsec_data_collection_register_memory(
+        &matrix->super.super, bytes, PARSEC_DEVICES_ALL);
+}
+
+static inline void dplasma_unregister_workspace(parsec_tiled_matrix_t *matrix, int registered)
+{
+    if( registered ) {
+        int rc = parsec_data_collection_unregister_memory(&matrix->super, PARSEC_DEVICES_ALL);
+        PARSEC_CHECK_ERROR(rc, "unregister matrix workspace");
+    }
+}
 
 /**
  * Returns the priority limit of a specific function for a specific precision.

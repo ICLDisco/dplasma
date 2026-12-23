@@ -2,6 +2,7 @@
  * Copyright (c) 2009-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -253,16 +254,12 @@ int main(int argc, char ** argv)
             printf("***************************************************\n");
         }
 
-        parsec_data_free(dcA.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+        PASTE_CODE_FREE_MATRIX(dcA);
     }
 
-    parsec_data_free(dcA0.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-    parsec_data_free(dcB.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-    parsec_data_free(dcX.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX);
+    PASTE_CODE_FREE_MATRIX(dcA0);
+    PASTE_CODE_FREE_MATRIX(dcB);
+    PASTE_CODE_FREE_MATRIX(dcX);
 
     cleanup_parsec(parsec, iparam);
 

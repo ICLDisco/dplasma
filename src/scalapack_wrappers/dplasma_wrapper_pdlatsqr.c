@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "common.h"
@@ -281,6 +282,7 @@ void pdlatsqr_w(int * M,
                                      LLD_A, nloc_A);
     dcA_lapack.mat = A;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcA_lapack, "dcA_lapack");
+    uint32_t dcA_devices = register_lapack_matrix(&dcA_lapack);
 
     int IB = 1;
     char *var_IB= getenv("PARSEC_WRAPPER_IB");
@@ -318,6 +320,7 @@ void pdlatsqr_w(int * M,
 
     dcT_lapack.mat = malloc( (size_t)LLD_T * (size_t)nloc_T *
             (size_t)parsec_datadist_getsizeoftype(dcT_lapack.super.mtype));
+    uint32_t dcT_devices = register_lapack_matrix(&dcT_lapack);
 
     PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcA", (&dcA_lapack));
     PRINT(parsec_ctx, comm_A, PlasmaUpperLower, "dcT", (&dcT_lapack));
@@ -424,24 +427,22 @@ void pdlatsqr_w(int * M,
             printf("Check cannot be performed when N > M\n");
         }
 
-        parsec_data_free(dcA0.mat);
-        parsec_data_free(dcA_out.mat);
-        parsec_data_free(dcT_out.mat);
-        parsec_data_free(dcQ.mat);
-        parsec_data_free(dcB.mat);
-        parsec_data_free(dcX.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA_out);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcT_out);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcQ);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX);
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcA_out);
+        PASTE_CODE_FREE_MATRIX(dcT_out);
+        PASTE_CODE_FREE_MATRIX(dcQ);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
     }
 
 #endif
 
+    dcA = redistribute_lapack_output_cleanup(&dcA_lapack, dcA, 1, comm_A, rank_A, "redisA");
+    dcT = redistribute_lapack_output_cleanup(&dcT_lapack, dcT, 0, comm_A, rank_A, "redisT");
+    unregister_lapack_matrix(&dcT_lapack, dcT_devices);
+    unregister_lapack_matrix(&dcA_lapack, dcA_devices);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcA);
-    parsec_data_free(dcT->mat);
+    free(dcT->mat);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcT);
 }
 
@@ -497,8 +498,7 @@ static int check_orthogonality(parsec_context_t *parsec, int loud, parsec_tiled_
         info_ortho=0;
     }
 
-    parsec_data_free(Id.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Id);
+    PASTE_CODE_FREE_MATRIX(Id);
     return info_ortho;
 }
 
@@ -553,8 +553,7 @@ check_factorization(parsec_context_t *parsec, int loud,
                     1.0, (parsec_tiled_matrix_t *)&Residual);
 
     /* Free R */
-    parsec_data_free(R.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&R);
+    PASTE_CODE_FREE_MATRIX(R);
 
     Rnorm = dplasma_dlange(parsec, PlasmaInfNorm, (parsec_tiled_matrix_t*)&Residual);
     Anorm = dplasma_dlange(parsec, PlasmaInfNorm, Aorig);
@@ -576,8 +575,7 @@ check_factorization(parsec_context_t *parsec, int loud,
         info_factorization = 0;
     }
 
-    parsec_data_free(Residual.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&Residual);
+    PASTE_CODE_FREE_MATRIX(Residual);
     return info_factorization;
 }
 

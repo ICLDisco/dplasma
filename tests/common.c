@@ -793,42 +793,10 @@ parsec_context_t* setup_parsec(int argc, char **argv, int *iparam)
         parsec_setenv_mca_param( "device_show_capabilities", "1", &environ );
     }
 
-#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
-    int dev, nb_cuda_gpu = 0, nb_hip_gpu = 0;
-    for(dev = 0; dev < (int)parsec_nb_devices; dev++) {
-        parsec_device_module_t *device = parsec_mca_device_get(dev);
-        if( PARSEC_DEV_CUDA == device->type ) {
-            nb_cuda_gpu++;
-        }
-        else if( PARSEC_DEV_HIP == device->type ) {
-            nb_hip_gpu++;
-        }
-    }
-    iparam[IPARAM_NGPUS] = nb_cuda_gpu + nb_hip_gpu;
+    iparam[IPARAM_NGPUS] = dplasma_register_gpu_handles();
     if(iparam[IPARAM_NGPUS] > 0 && iparam[IPARAM_VERBOSE] >= 3) {
         parsec_setenv_mca_param( "device_show_statistics", "1", &environ );
     }
-#else
-    iparam[IPARAM_NGPUS] = 0;
-#endif /* defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP) */
-#if defined(DPLASMA_HAVE_CUDA)
-    if( nb_cuda_gpu > 0 ) {
-        dplasma_dtd_cuda_infoid = parsec_info_register(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES",
-                                    dplasma_destroy_cuda_handles, NULL,
-                                    dplasma_create_cuda_handles, NULL,
-                                    NULL);
-        assert(-1 != dplasma_dtd_cuda_infoid);
-    }
-#endif
-#if defined(DPLASMA_HAVE_HIP)
-    if( nb_hip_gpu > 0 ) {
-        dplasma_dtd_hip_infoid =  parsec_info_register(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES",
-                                    dplasma_destroy_hip_handles, NULL,
-                                    dplasma_create_hip_handles, NULL,
-                                    NULL);
-        assert(-1 != dplasma_dtd_hip_infoid);
-    }
-#endif
 
     print_arguments(iparam);
     if(verbose > 2) TIME_PRINT(iparam[IPARAM_RANK], ("PaRSEC initialized\n"));
@@ -837,16 +805,7 @@ parsec_context_t* setup_parsec(int argc, char **argv, int *iparam)
 
 void cleanup_parsec(parsec_context_t* parsec, int *iparam)
 {
-#if defined(DPLASMA_HAVE_CUDA)
-  { parsec_info_id_t iid = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
-    parsec_info_unregister(&parsec_per_stream_infos, iid, NULL);
-  }
-#endif
-#if defined(DPLASMA_HAVE_HIP)
-  { parsec_info_id_t iid = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-    parsec_info_unregister(&parsec_per_stream_infos, iid, NULL);
-  }
-#endif
+    dplasma_unregister_gpu_handles();
 
     if(NULL != dev_stats) parsec_devices_free_statistics(&dev_stats);
 

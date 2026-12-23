@@ -265,12 +265,10 @@ int main(int argc, char ** argv)
         parsec_dtd_free_arena_datatype(parsec, TILE_FULL);
         parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcA );
 
-        parsec_data_free(dcA.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+        PASTE_CODE_FREE_MATRIX(dcA);
 
         parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcB );
-        parsec_data_free(dcB.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
+        PASTE_CODE_FREE_MATRIX(dcB);
     } else {
         int Am, An, Bm, Bn;
         PASTE_CODE_ALLOCATE_MATRIX(dcC2, check,
@@ -509,13 +507,11 @@ int main(int argc, char ** argv)
                 parsec_dtd_free_arena_datatype(parsec, TILE_FULL);
                 parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcA );
 
-                parsec_data_free(dcA.mat);
-                parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
+                PASTE_CODE_FREE_MATRIX(dcA);
 
                 parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcB );
 
-                parsec_data_free(dcB.mat);
-                parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
+                PASTE_CODE_FREE_MATRIX(dcB);
 
                 /* Check the solution */
                 info_solution = check_solution( parsec, (rank == 0) ? loud : 0,
@@ -537,15 +533,13 @@ int main(int argc, char ** argv)
                 }
             }
         }
-        parsec_data_free(dcC2.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC2);
+        PASTE_CODE_FREE_MATRIX(dcC2);
     }
 
     /* Cleaning data arrays we allocated for communication */
     parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcC );
 
-    parsec_data_free(dcC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC);
+    PASTE_CODE_FREE_MATRIX(dcC);
 
     cleanup_parsec(parsec, iparam);
 
@@ -638,12 +632,9 @@ static int check_solution( parsec_context_t *parsec, int loud,
     MPI_Bcast(&info_solution, 1, MPI_INT, 0, MPI_COMM_WORLD);
 #endif
 
-    parsec_data_free(dcA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_data_free(dcB.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-    parsec_data_free(dcC.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcC);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcB);
+    PASTE_CODE_FREE_MATRIX(dcC);
 
     return info_solution;
 }
@@ -714,10 +705,7 @@ static void warmup_zgemm(int rank, int nodes, int random_seed, parsec_context_t 
         parsec_devices_release_memory();
     }
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( &dcA.super );
-    parsec_data_free(dcB.mat); dcB.mat = NULL;
-    parsec_tiled_matrix_destroy( &dcB.super );
-    parsec_data_free(dcC.mat); dcC.mat = NULL;
-    parsec_tiled_matrix_destroy( &dcC.super );
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcB);
+    PASTE_CODE_FREE_MATRIX(dcC);
 }

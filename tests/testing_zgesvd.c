@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2015-2016 Inria, CNRS (LaBRI - UMR 5800), University of
  *                         Bordeaux and Bordeaux INP. All rights reserved.
  *
@@ -209,11 +210,9 @@ int main(int argc, char ** argv)
     free(s0);
     free(e);
 
-    parsec_data_free(dcA.mat);
-    parsec_data_free(dcBand.mat);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcBand);
 
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcBand);
 
     cleanup_parsec(parsec, iparam);
 
@@ -371,8 +370,6 @@ static void warmup_zgesvd(int rank, int random_seed, parsec_context_t *parsec)
     free(s1);
     dplasma_zgebrd_ge2gb_Destruct( zgesvd );
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
-    parsec_data_free(dcBand.mat); dcBand.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcBand );
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcBand);
 }

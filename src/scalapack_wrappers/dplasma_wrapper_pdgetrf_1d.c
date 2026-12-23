@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #include "common.h"
@@ -217,6 +218,7 @@ void pdgetrf_w(int * M,
                                      LLD_A, nloc_A);
     dcA_lapack.mat = A;
     parsec_data_collection_set_key((parsec_data_collection_t*)&dcA_lapack, "dcA_lapack");
+    uint32_t dcA_devices = register_lapack_matrix(&dcA_lapack);
 
     /* SCALAPACK:
      *  IPIV    (local output) INTEGER array, dimension ( LOCr(M_A)+MB_A )
@@ -378,19 +380,13 @@ void pdgetrf_w(int * M,
     }
 
     if ( check ) {
-        parsec_data_free(dcA0.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-        parsec_data_free(dcA_out.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA_out);
-        parsec_data_free(dcB.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-        parsec_data_free(dcX.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX);
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcA_out);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
         if ( check_inv ) {
-            parsec_data_free(dcInvA.mat);
-            parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcInvA);
-            parsec_data_free(dcI.mat);
-            parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcI);
+            PASTE_CODE_FREE_MATRIX(dcInvA);
+            PASTE_CODE_FREE_MATRIX(dcI);
         }
     }
 
@@ -528,9 +524,9 @@ void pdgetrf_w(int * M,
 
     free(tmp_ipiv);
 
+    unregister_lapack_matrix(&dcA_lapack, dcA_devices);
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcA);
-    parsec_data_free(dcIPIV->mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)dcIPIV);
+    PASTE_CODE_FREE_MATRIX(dcIPIV_tmp);
 }
 
  /*-------------------------------------------------------------------*/

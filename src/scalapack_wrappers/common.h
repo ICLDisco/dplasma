@@ -2,6 +2,7 @@
  * Copyright (c) 2021-2023 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 
 #ifndef SCALAPACK_WRAPPER
@@ -14,6 +15,11 @@
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/redistribute/redistribute_internal.h"
+
+/* A ScaLAPACK caller passes raw arrays, possibly aliased or already registered.
+ * Only undo registrations made by this call. */
+uint32_t register_lapack_matrix(parsec_matrix_block_cyclic_t *matrix);
+void unregister_lapack_matrix(parsec_matrix_block_cyclic_t *matrix, uint32_t devices);
 
 /* Performed DPLASMA tests checking at the end of wrapper. */
 // #define CHECK_RESULTS

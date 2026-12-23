@@ -2,12 +2,14 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
  *
  */
 #include "dplasma.h"
+#include "dplasmaaux.h"
 #include <math.h>
 #include <lapacke.h>
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
@@ -81,9 +83,7 @@ int check_zpotrf( parsec_context_t *parsec, int loud,
                               A->mb, A->nb, M, N, 0, 0,
                               M, N, twodA->grid.rows, twodA->grid.cols, twodA->grid.krows, twodA->grid.kcols, twodA->grid.ip, twodA->grid.jq);
 
-    LLt.mat = parsec_data_allocate((size_t)LLt.super.nb_local_tiles *
-                                  (size_t)LLt.super.bsiz *
-                                  (size_t)parsec_datadist_getsizeoftype(LLt.super.mtype));
+    int product_registered = dplasma_allocate_workspace(&LLt);
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0.,(parsec_tiled_matrix_t *)&LLt );
     dplasma_zlacpy( parsec, uplo, A, (parsec_tiled_matrix_t *)&LLt );
@@ -126,6 +126,7 @@ int check_zpotrf( parsec_context_t *parsec, int loud,
         info_factorization = 0;
     }
 
+    dplasma_unregister_workspace(&LLt.super, product_registered);
     parsec_data_free(LLt.mat); LLt.mat = NULL;
     parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&LLt);
 
@@ -279,9 +280,7 @@ int check_zpoinv( parsec_context_t *parsec, int loud,
                                A->mb, A->nb, A->n, A->n, 0, 0,
                                A->n, A->n, twodA->grid.rows, twodA->grid.cols, twodA->grid.krows, twodA->grid.kcols, twodA->grid.ip, twodA->grid.jq);
 
-    Id.mat = parsec_data_allocate((size_t)Id.super.nb_local_tiles *
-                                  (size_t)Id.super.bsiz *
-                                  (size_t)parsec_datadist_getsizeoftype(Id.super.mtype));
+    int identity_registered = dplasma_allocate_workspace(&Id);
 
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 1., (parsec_tiled_matrix_t *)&Id);
 
@@ -307,6 +306,7 @@ int check_zpoinv( parsec_context_t *parsec, int loud,
         info_solution = 0;
     }
 
+    dplasma_unregister_workspace(&Id.super, identity_registered);
     parsec_data_free(Id.mat);
     parsec_tiled_matrix_destroy((parsec_tiled_matrix_t*)&Id);
 

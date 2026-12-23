@@ -436,17 +436,12 @@ int main(int argc, char ** argv)
     }
 
     if ( check ) {
-        parsec_data_free(dcA0.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA0);
-        parsec_data_free(dcB.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcB);
-        parsec_data_free(dcX.mat);
-        parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcX);
+        PASTE_CODE_FREE_MATRIX(dcA0);
+        PASTE_CODE_FREE_MATRIX(dcB);
+        PASTE_CODE_FREE_MATRIX(dcX);
         if ( check_inv ) {
-            parsec_data_free(dcInvA.mat);
-            parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcInvA);
-            parsec_data_free(dcI.mat);
-            parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcI);
+            PASTE_CODE_FREE_MATRIX(dcInvA);
+            PASTE_CODE_FREE_MATRIX(dcI);
         }
     }
 
@@ -459,12 +454,9 @@ int main(int argc, char ** argv)
     parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcL );
     parsec_dtd_data_collection_fini( (parsec_data_collection_t *)&dcIPIV );
 
-    parsec_data_free(dcA.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA);
-    parsec_data_free(dcL.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcL);
-    parsec_data_free(dcIPIV.mat);
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcIPIV);
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcL);
+    PASTE_CODE_FREE_MATRIX(dcIPIV);
 
     cleanup_parsec(parsec, iparam);
 
@@ -654,10 +646,7 @@ static void warmup_zgetrf(int rank, int random_seed, parsec_context_t *parsec)
 
     dplasma_zgetrf_incpiv_Destruct(zgetrf_incpiv);
 
-    parsec_data_free(dcA.mat); dcA.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcA );
-    parsec_data_free(dcL.mat); dcL.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcL );
-    parsec_data_free(dcIPIV.mat); dcIPIV.mat = NULL;
-    parsec_tiled_matrix_destroy( (parsec_tiled_matrix_t*)&dcIPIV );
+    PASTE_CODE_FREE_MATRIX(dcA);
+    PASTE_CODE_FREE_MATRIX(dcL);
+    PASTE_CODE_FREE_MATRIX(dcIPIV);
 }
