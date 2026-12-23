@@ -174,6 +174,39 @@ if(DPLASMA_WITH_SCALAPACK_WRAPPER)
 endif()
 
 ############################################################################
+# Can nvcc build the DPLASMA CUDA kernels? nvcc refuses host compilers newer
+# than the ones its release supports. The cuBLAS and cuSOLVER paths do not need
+# nvcc, so only the kernels go away. Decided before the PaRSEC submodule is
+# configured, so that it sees the same flags: it enables CUDA only if its own
+# check passes, and a CUDA enabled afterwards would reach its .cu files with no
+# rules to compile them.
+option(DPLASMA_CUDA_ALLOW_UNSUPPORTED_COMPILER
+       "Build the DPLASMA CUDA kernels with -allow-unsupported-compiler when nvcc rejects the host compiler" OFF)
+if(DPLASMA_GPU_WITH_CUDA)
+  include(DplasmaCheckCUDACompiler)
+  dplasma_check_cuda_compiler(DPLASMA_CUDA_COMPILER_WORKS)
+  set(DPLASMA_HAVE_CUDA_KERNELS ${DPLASMA_CUDA_COMPILER_WORKS})
+  if(NOT DPLASMA_HAVE_CUDA_KERNELS AND DPLASMA_CUDA_ALLOW_UNSUPPORTED_COMPILER)
+    dplasma_check_cuda_compiler(DPLASMA_CUDA_COMPILER_WORKS_UNSUPPORTED FLAGS -allow-unsupported-compiler)
+    if(DPLASMA_CUDA_COMPILER_WORKS_UNSUPPORTED)
+      # In the cache: under CMP0126 OLD, enable_language(CUDA) drops a normal
+      # CMAKE_CUDA_FLAGS before it compiles its test program.
+      string(STRIP "${CMAKE_CUDA_FLAGS} -allow-unsupported-compiler" cuda_flags)
+      set(CMAKE_CUDA_FLAGS "${cuda_flags}" CACHE STRING
+          "Flags used by the CUDA compiler during all build types." FORCE)
+      # check_language(CUDA) does not forward CMAKE_CUDA_FLAGS, only CUDAFLAGS,
+      # and does not run again once it has cached a compiler it did not find.
+      string(STRIP "$ENV{CUDAFLAGS} -allow-unsupported-compiler" cuda_flags)
+      set(ENV{CUDAFLAGS} "${cuda_flags}")
+      if("${CMAKE_CUDA_COMPILER}" MATCHES "NOTFOUND$")
+        unset(CMAKE_CUDA_COMPILER CACHE)
+      endif()
+      set(DPLASMA_HAVE_CUDA_KERNELS ON)
+    endif()
+  endif()
+endif()
+
+############################################################################
 # Find or Build PaRSEC package
 option(DPLASMA_FORCE_INTERNAL_PARSEC "Force using the internal PaRSEC submodule" OFF)
 if(NOT DPLASMA_FORCE_INTERNAL_PARSEC AND EXISTS "${PROJECT_SOURCE_DIR}/parsec/CMakeLists.txt")
@@ -257,8 +290,15 @@ if(DPLASMA_GPU_WITH_CUDA)
   if((NOT DEFINED CMAKE_CUDA_ARCHITECTURES) AND (NOT CMAKE_VERSION VERSION_LESS 3.24))
     set(CMAKE_CUDA_ARCHITECTURES native CACHE STRING "CUDA architectures to compile kernels for")
   endif()
-  enable_language(CUDA)
-  message(STATUS "Compiling DPLASMA CUDA kernels for architecture(s) ${CMAKE_CUDA_ARCHITECTURES}")
+  if(DPLASMA_HAVE_CUDA_KERNELS)
+    enable_language(CUDA)
+    message(STATUS "Compiling DPLASMA CUDA kernels for architecture(s) ${CMAKE_CUDA_ARCHITECTURES}")
+  else()
+    message(WARNING "nvcc cannot compile CUDA code in this configuration (see ${DPLASMA_CUDA_COMPILER_WORKS_LOG}). "
+                    "DPLASMA is built without its CUDA kernels, and the operations that need them run on the CPU. "
+                    "Set CMAKE_CUDA_HOST_COMPILER to a compiler nvcc supports, or, if nvcc only rejects the host "
+                    "compiler version, set DPLASMA_CUDA_ALLOW_UNSUPPORTED_COMPILER=ON to override its check.")
+  endif()
   set(DPLASMA_HAVE_CUDA ${PARSEC_HAVE_CUDA} CACHE BOOL "True if DPLASMA provide support for CUDA")
 endif()
 if(DPLASMA_GPU_WITH_HIP)

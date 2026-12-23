@@ -41,7 +41,7 @@ dplasma_zlacpy_operator( parsec_execution_stream_t *es,
     return 0;
 }
 
-#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
 static int
 dplasma_zlacpy_gpu_operator( parsec_device_gpu_module_t *gpu_device,
                              parsec_gpu_exec_stream_t *gpu_stream,
@@ -55,7 +55,7 @@ dplasma_zlacpy_gpu_operator( parsec_device_gpu_module_t *gpu_device,
     int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
     (void)args;
 
-#if defined(DPLASMA_HAVE_CUDA)
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
     if( PARSEC_DEV_CUDA == gpu_device->super.type ) {
         return dplasma_cuda_lacpy( uplo, tempmm, tempnn, sizeof(dplasma_complex64_t),
                                    A, BLKLDD( descA, m ), B, BLKLDD( descB, m ),
@@ -71,7 +71,7 @@ dplasma_zlacpy_gpu_operator( parsec_device_gpu_module_t *gpu_device,
 #endif
     return -1;
 }
-#endif  /* defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP) */
+#endif  /* defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP) */
 
 /**
  *******************************************************************************
@@ -128,7 +128,7 @@ dplasma_zlacpy_New( dplasma_enum_t uplo,
 
     tp = dplasma_map2_New(uplo, dplasmaNoTrans, A, B,
                           dplasma_zlacpy_operator, NULL );
-#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
     dplasma_map2_set_gpu_operator(tp, dplasma_zlacpy_gpu_operator);
 #endif
 
