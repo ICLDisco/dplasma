@@ -22,13 +22,11 @@ gpu_tasks(void)
 }
 
 static void
-run_zlacpy( parsec_context_t *parsec, dplasma_enum_t uplo,
-            parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B, int cpu_only )
+run_zlacpy_cpu( parsec_context_t *parsec, dplasma_enum_t uplo,
+                parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B )
 {
     parsec_taskpool_t *tp = dplasma_zlacpy_New( uplo, A, B );
-    if( cpu_only ) {
-        tp->devices_index_mask = 1<<0; /* Only CPU ! */
-    }
+    tp->devices_index_mask = 1<<0; /* Only CPU ! */
     parsec_context_add_taskpool( parsec, tp );
     parsec_context_start( parsec );
     parsec_context_wait( parsec );
@@ -45,9 +43,9 @@ check_zlacpy( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
               parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B0,
               parsec_tiled_matrix_t *B, parsec_tiled_matrix_t *Bref, int expect_gpu )
 {
-    run_zlacpy( parsec, dplasmaUpperLower, B0, B, 1 );
+    run_zlacpy_cpu( parsec, dplasmaUpperLower, B0, B );
     uint64_t before = gpu_tasks();
-    run_zlacpy( parsec, uplo, A, B, 0 );
+    int status = dplasma_zlacpy( parsec, uplo, A, B );
     uint64_t executed = gpu_tasks() - before;
     int wrong_device = (executed != 0) != expect_gpu;
     if( wrong_device ) {
@@ -74,18 +72,53 @@ check_zlacpy( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
         if( loud > 2 ) {
             printf("  %ld elements of B differ from Bref\n", mismatches);
         }
-        return wrong_device || (0 != mismatches);
+        return status || wrong_device || (0 != mismatches);
     }
 
-    run_zlacpy( parsec, dplasmaUpperLower, B0, Bref, 1 );
-    run_zlacpy( parsec, uplo, A, Bref, 1 );
+    run_zlacpy_cpu( parsec, dplasmaUpperLower, B0, Bref );
+    run_zlacpy_cpu( parsec, uplo, A, Bref );
 
     dplasma_zgeadd( parsec, dplasmaNoTrans, -1., Bref, 1., B );
     double Rnorm = dplasma_zlange( parsec, dplasmaMaxNorm, B );
     if( loud > 2 ) {
         printf("  ||B - Bref||_max = %e\n", Rnorm);
     }
-    return wrong_device || (0. != Rnorm);
+    return status || wrong_device || (0. != Rnorm);
+}
+
+/* Different tile grids cannot use map2. Check the entire allocation, including
+ * the padding and everything outside the two offset views. */
+static int
+check_lapack_views( parsec_context_t *parsec )
+{
+    parsec_matrix_block_cyclic_t source, dest;
+    dplasma_complex64_t input[13 * 12], output[17 * 14];
+    int failed = 0;
+    parsec_matrix_block_cyclic_lap_init(&source, PARSEC_MATRIX_COMPLEX_DOUBLE,
+        PARSEC_MATRIX_LAPACK, 0, 4, 4, 13, 12, 4, 4, 7, 5, 1, 1, 1, 1, 0, 0);
+    parsec_matrix_block_cyclic_lap_init(&dest, PARSEC_MATRIX_COMPLEX_DOUBLE,
+        PARSEC_MATRIX_LAPACK, 0, 3, 3, 17, 14, 3, 6, 7, 5, 1, 1, 1, 1, 0, 0);
+    source.mat = input;
+    dest.mat = output;
+    for( int i = 0; i < 13 * 12; ++i )
+        input[i] = i + 1;
+    for( int u = 0; u < 3; ++u ) {
+        for( int i = 0; i < 17 * 14; ++i )
+            output[i] = -1;
+        failed |= dplasma_zlacpy(parsec, lacpy_uplos[u], &source.super, &dest.super);
+        for( int j = 0; j < 14; ++j ) {
+            for( int i = 0; i < 17; ++i ) {
+                int row = i - 3, col = j - 6;
+                int copied = row >= 0 && row < 7 && col >= 0 && col < 5 &&
+                             (lacpy_uplos[u] != dplasmaUpper || row <= col) &&
+                             (lacpy_uplos[u] != dplasmaLower || row >= col);
+                failed |= output[i + 17*j] != (copied ? input[row + 4 + 13*(col + 4)] : -1);
+            }
+        }
+    }
+    parsec_tiled_matrix_destroy(&dest.super);
+    parsec_tiled_matrix_destroy(&source.super);
+    return failed;
 }
 
 int main(int argc, char ** argv)
@@ -105,6 +138,12 @@ int main(int argc, char ** argv)
     PASTE_CODE_IPARAM_LOCALS(iparam);
 
     LDA = max(LDA, M);
+
+    if( nodes == 1 ) {
+        info = check_lapack_views(parsec);
+        printf(" ---- TESTING ZLACPY (LAPACK offset views) ...... %s\n",
+               info ? "FAILED !" : "PASSED !");
+    }
 
     int gpu = -1;
     for( unsigned int i = 0; i < parsec_nb_devices; ++i ) {

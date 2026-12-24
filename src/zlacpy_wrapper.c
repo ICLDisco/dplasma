@@ -10,15 +10,73 @@
  */
 
 #include <lapacke.h>
+#include <string.h>
 #include "dplasma.h"
 #include "dplasma/types.h"
 #include "dplasmaaux.h"
+#include "parsec/data_internal.h"
+#include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
 #include "map2.h"
 
-#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
-#include "parsec/data_internal.h"
-#endif
+/* A local LAPACK view has a single base and column stride. Do not bypass
+ * PaRSEC if a device owns the data or the caller requested a GPU. */
+static int
+lacpy_host_array( const parsec_tiled_matrix_t *matrix )
+{
+    if( matrix->storage != PARSEC_MATRIX_LAPACK || matrix->super.nodes != 1 ||
+        !(matrix->dtype & parsec_matrix_block_cyclic_type) )
+        return 0;
+
+    const parsec_matrix_block_cyclic_t *desc = (const parsec_matrix_block_cyclic_t *)matrix;
+    if( NULL == desc->mat || NULL == matrix->data_map ||
+        desc->grid.krows != 1 || desc->grid.kcols != 1 )
+        return 0;
+
+    for( int i = 0; i < matrix->nb_local_tiles; ++i ) {
+        const parsec_data_t *tile = matrix->data_map[i];
+        if( NULL != tile && (tile->owner_device != 0 || tile->preferred_device > 0) )
+            return 0;
+    }
+    return 1;
+}
+
+static int
+lacpy_host_copy( dplasma_enum_t uplo, const parsec_tiled_matrix_t *source,
+                 parsec_tiled_matrix_t *dest )
+{
+    const dplasma_complex64_t *input = ((const parsec_matrix_block_cyclic_t *)source)->mat;
+    dplasma_complex64_t *output = ((parsec_matrix_block_cyclic_t *)dest)->mat;
+    input += source->i + (size_t)source->j * source->llm;
+    output += dest->i + (size_t)dest->j * dest->llm;
+
+    if( uplo == dplasmaUpperLower && source->llm == source->m && dest->llm == source->m ) {
+        memmove(output, input, (size_t)source->m * source->n * sizeof(*output));
+    } else {
+        int rc = LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, dplasma_lapack_const(uplo),
+                                     source->m, source->n, input, source->llm, output, dest->llm);
+        if( 0 != rc )
+            return rc;
+    }
+
+    /* Publish the host write without creating handles for untouched data. */
+    for( int col = dest->j / dest->nb; col <= (dest->j + source->n - 1) / dest->nb; ++col ) {
+        for( int row = dest->i / dest->mb; row <= (dest->i + source->m - 1) / dest->mb; ++row ) {
+            int first_row = row * dest->mb - dest->i;
+            int first_col = col * dest->nb - dest->j;
+            if( (uplo == dplasmaUpper && (first_row >= source->n || first_row >= first_col + dest->nb)) ||
+                (uplo == dplasmaLower && (first_col >= source->m || first_col >= first_row + dest->mb)) )
+                continue;
+            parsec_data_t *tile = dest->data_map[(size_t)col * dest->lmt + row];
+            if( NULL != tile ) {
+                int rc = parsec_data_mark_modified(tile, 0);
+                if( PARSEC_SUCCESS != rc )
+                    return rc;
+            }
+        }
+    }
+    return 0;
+}
 
 static int
 dplasma_zlacpy_operator( parsec_execution_stream_t *es,
@@ -271,6 +329,13 @@ dplasma_zlacpy( parsec_context_t *parsec,
         dplasma_error("dplasma_zlacpy", "illegal matrix A (B is smaller than A)");
         return -3;
     }
+
+    if( 0 == A->m || 0 == A->n )
+        return 0;
+    /* Only the synchronous API can bypass task creation, and only when
+     * there is no pending work in the context to synchronize with. */
+    if( parsec_context_test(parsec) && lacpy_host_array(A) && lacpy_host_array(B) )
+        return lacpy_host_copy(uplo, A, B);
 
     parsec_zlacpy = dplasma_zlacpy_New(uplo, A, B);
 
