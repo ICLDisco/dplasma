@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -160,10 +161,13 @@ dplasma_zunmqr_param_New( dplasma_enum_t side, dplasma_enum_t trans,
         return NULL;
     }
 
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
-    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
-    dplasma_data_collection_t *ddc_TS = dplasma_wrap_data_collection(TS);
-    dplasma_data_collection_t *ddc_TT = dplasma_wrap_data_collection(TT);
+    /* Only the Left variants have device bodies. */
+    dplasma_data_collection_t *(*wrap)(parsec_tiled_matrix_t *) =
+        (side == dplasmaLeft) ? dplasma_wrap_gpu_data_collection : dplasma_wrap_data_collection;
+    dplasma_data_collection_t *ddc_A = wrap(A);
+    dplasma_data_collection_t *ddc_C = wrap(C);
+    dplasma_data_collection_t *ddc_TS = wrap(TS);
+    dplasma_data_collection_t *ddc_TT = wrap(TT);
 
     if ( side == dplasmaLeft ) {
         if ( trans == dplasmaNoTrans ) {
@@ -183,6 +187,14 @@ dplasma_zunmqr_param_New( dplasma_enum_t side, dplasma_enum_t trans,
                                                                  *qrtree,
                                                                  NULL);
         }
+        /* LN and LC share the layout of their globals. The device scratch of
+         * ztsmqr on each stream: WORK (ib x nb) and WORKC (mb x ib). */
+        parsec_zunmqr_param_LC_taskpool_t *tp_left = (parsec_zunmqr_param_LC_taskpool_t*)tp;
+        tp_left->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
+        tp_left->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
+        tp_left->_g_gpu_workspaces_infokey =
+            dplasma_gpu_stream_workspaces_register("ZUNMQR_PARAM", tp,
+                                                   2 * (size_t)dplasma_imax(C->mb, C->nb) * ib * sizeof(dplasma_complex64_t));
     } else {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)parsec_zunmqr_param_RN_new( side, trans,
@@ -278,6 +290,9 @@ dplasma_zunmqr_param_Destruct( parsec_taskpool_t *tp )
 
     parsec_private_memory_fini( parsec_zunmqr_param->_g_p_work );
     free( parsec_zunmqr_param->_g_p_work );
+
+    if( dplasmaLeft == parsec_zunmqr_param->_g_side )
+        dplasma_gpu_stream_workspaces_unregister(parsec_zunmqr_param->_g_gpu_workspaces_infokey);
 
     parsec_taskpool_free(tp);
 
