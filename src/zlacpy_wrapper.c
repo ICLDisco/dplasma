@@ -10,7 +10,6 @@
  */
 
 #include <lapacke.h>
-#include <string.h>
 #include "dplasma.h"
 #include "dplasma/types.h"
 #include "dplasmaaux.h"
@@ -42,22 +41,24 @@ lacpy_host_array( const parsec_tiled_matrix_t *matrix )
 }
 
 static int
-lacpy_host_copy( dplasma_enum_t uplo, const parsec_tiled_matrix_t *source,
-                 parsec_tiled_matrix_t *dest )
+lacpy_host_copy( parsec_context_t *context, dplasma_enum_t uplo,
+                 const parsec_tiled_matrix_t *source, parsec_tiled_matrix_t *dest )
 {
     const dplasma_complex64_t *input = ((const parsec_matrix_block_cyclic_t *)source)->mat;
     dplasma_complex64_t *output = ((parsec_matrix_block_cyclic_t *)dest)->mat;
     input += source->i + (size_t)source->j * source->llm;
     output += dest->i + (size_t)dest->j * dest->llm;
 
+    int status;
     if( uplo == dplasmaUpperLower && source->llm == source->m && dest->llm == source->m ) {
-        memmove(output, input, (size_t)source->m * source->n * sizeof(*output));
+        status = dplasma_lacpy_contiguous(context, &dest->super, input, output,
+                                          (size_t)source->m * source->n * sizeof(*output));
     } else {
-        int rc = LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, dplasma_lapack_const(uplo),
+        status = LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, dplasma_lapack_const(uplo),
                                      source->m, source->n, input, source->llm, output, dest->llm);
-        if( 0 != rc )
-            return rc;
     }
+    if( 0 != status )
+        return status;
 
     /* Publish the host write without creating handles for untouched data. */
     for( int col = dest->j / dest->nb; col <= (dest->j + source->n - 1) / dest->nb; ++col ) {
@@ -335,7 +336,7 @@ dplasma_zlacpy( parsec_context_t *parsec,
     /* Only the synchronous API can bypass task creation, and only when
      * there is no pending work in the context to synchronize with. */
     if( parsec_context_test(parsec) && lacpy_host_array(A) && lacpy_host_array(B) )
-        return lacpy_host_copy(uplo, A, B);
+        return lacpy_host_copy(parsec, uplo, A, B);
 
     parsec_zlacpy = dplasma_zlacpy_New(uplo, A, B);
 

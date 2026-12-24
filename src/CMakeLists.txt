@@ -140,6 +140,7 @@ precisions_rules_py(generated_jdf
 
 list(APPEND generated_jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/map2.jdf
+  ${CMAKE_CURRENT_SOURCE_DIR}/lacpy_contiguous.jdf
 )
 
 

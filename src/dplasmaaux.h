@@ -127,6 +127,9 @@ int dplasma_aux_free_comm(void);
  */
 extern void *dplasma_pcomm;
 
+int dplasma_lacpy_contiguous(parsec_context_t *context, parsec_data_collection_t *dest,
+                             const void *input, void *output, size_t bytes);
+
 /**
  * Apply the process-wide "dplasma_trim_chores" MCA parameter to a taskpool that
  * has not been given to a context yet.

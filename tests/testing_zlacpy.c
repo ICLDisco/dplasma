@@ -121,6 +121,28 @@ check_lapack_views( parsec_context_t *parsec )
     return failed;
 }
 
+/* Shift ten complete columns by one. Separate region copies would race at
+ * each boundary even though each memmove is individually overlap-safe. */
+static int
+check_lapack_overlap( parsec_context_t *parsec )
+{
+    parsec_matrix_block_cyclic_t source, dest;
+    dplasma_complex64_t buffer[17 * 11];
+    parsec_matrix_block_cyclic_lap_init(&source, PARSEC_MATRIX_COMPLEX_DOUBLE,
+        PARSEC_MATRIX_LAPACK, 0, 8, 1, 17, 11, 0, 0, 17, 10, 1, 1, 1, 1, 0, 0);
+    parsec_matrix_block_cyclic_lap_init(&dest, PARSEC_MATRIX_COMPLEX_DOUBLE,
+        PARSEC_MATRIX_LAPACK, 0, 8, 1, 17, 11, 0, 1, 17, 10, 1, 1, 1, 1, 0, 0);
+    source.mat = dest.mat = buffer;
+    for( int i = 0; i < 17 * 11; ++i )
+        buffer[i] = i;
+    int failed = dplasma_zlacpy(parsec, dplasmaUpperLower, &source.super, &dest.super);
+    for( int i = 0; i < 17 * 11; ++i )
+        failed |= buffer[i] != (i < 17 ? i : i - 17);
+    parsec_tiled_matrix_destroy(&dest.super);
+    parsec_tiled_matrix_destroy(&source.super);
+    return failed;
+}
+
 int main(int argc, char ** argv)
 {
     parsec_context_t* parsec;
@@ -143,6 +165,10 @@ int main(int argc, char ** argv)
         info = check_lapack_views(parsec);
         printf(" ---- TESTING ZLACPY (LAPACK offset views) ...... %s\n",
                info ? "FAILED !" : "PASSED !");
+        int overlap = check_lapack_overlap(parsec);
+        printf(" ---- TESTING ZLACPY (LAPACK overlap) ...... %s\n",
+               overlap ? "FAILED !" : "PASSED !");
+        info |= overlap;
     }
 
     int gpu = -1;

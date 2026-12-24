@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include "parsec/utils/mca_param.h"
 #include "dplasmaaux.h"
+#include "lacpy_contiguous.h"
 #include "parsec/utils/show_help.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
@@ -107,6 +108,52 @@ int dplasma_aux_free_comm(void)
     return -1;
 }
 #endif
+
+static pthread_once_t lacpy_regions_once = PTHREAD_ONCE_INIT;
+static int lacpy_regions;
+
+static void lacpy_register_regions(void)
+{
+    (void)parsec_mca_param_reg_int_name("dplasma", "lacpy_regions",
+        "Number of contiguous host copy regions for LACPY, capped by PaRSEC workers. "
+        "0 selects automatically (parallel from 16 MiB), 1 uses a single memmove.",
+        false, false, 0, &lacpy_regions);
+}
+
+int dplasma_lacpy_contiguous(parsec_context_t *context, parsec_data_collection_t *dest,
+                             const void *input, void *output, size_t bytes)
+{
+    pthread_once(&lacpy_regions_once, lacpy_register_regions);
+
+    /* Amortize taskpool startup and give each worker at least 1 MiB in
+     * automatic mode. An explicit request can also split smaller copies. */
+    size_t mib = bytes >> 20;
+    size_t regions = lacpy_regions > 0 ? (size_t)lacpy_regions : (mib < 16 ? 1 : mib);
+    int workers = parsec_context_query(context, PARSEC_CONTEXT_QUERY_CORES);
+    if( workers <= 1 )
+        regions = 1;
+    else if( regions > (size_t)workers )
+        regions = (size_t)workers;
+
+    /* Independent memmoves are not safe when one can overwrite another's input. */
+    uintptr_t source_addr = (uintptr_t)input, dest_addr = (uintptr_t)output;
+    uintptr_t distance = source_addr < dest_addr ? dest_addr - source_addr : source_addr - dest_addr;
+    if( regions == 1 || bytes / regions < 64 || distance < bytes ) {
+        memmove(output, input, bytes);
+        return PARSEC_SUCCESS;
+    }
+
+    parsec_taskpool_t *copy = (parsec_taskpool_t *)parsec_lacpy_contiguous_new(
+        dest, input, output, bytes, (int)regions);
+    if( NULL == copy )
+        return PARSEC_ERR_OUT_OF_RESOURCE;
+    copy->devices_index_mask = 1; /* Host only. */
+    int rc = parsec_context_add_taskpool(context, copy);
+    if( PARSEC_SUCCESS == rc )
+        dplasma_wait_until_completion(context);
+    parsec_taskpool_free(copy);
+    return rc;
+}
 
 static pthread_once_t dplasma_trim_chores_once = PTHREAD_ONCE_INIT;
 static char *dplasma_trim_chores_spec = NULL;
