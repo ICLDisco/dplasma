@@ -82,19 +82,68 @@ See ``examples/dqr_driver.c`` for the complete sequence.
 Parallel LAPACK copies
 ======================
 
-For a full, contiguous copy between two local host arrays in LAPACK layout,
+For a full, contiguous copy between local host arrays in LAPACK layout,
 synchronous ``dplasma_*lacpy`` can split the data into disjoint regions.
-Each region is one ``memmove`` on a PaRSEC worker. Set the number of regions
+Each region is one ``memmove`` on a PaRSEC worker. Set the process default
 with ``--mca dplasma_lacpy_regions 8`` or ``PARSEC_MCA_dplasma_lacpy_regions=8``.
+Override it for one call in any precision with ``dplasma_*lacpy_ex``::
 
-* ``0`` (default): use one copy below 16 MiB. Otherwise allow one region
-  per MiB, up to the number of PaRSEC workers.
+    dplasma_args_t args = DPLASMA_ARGS_INITIALIZER;
+    args.flags = DPLASMA_LACPY_REGIONS;
+    args.lacpy.regions = 8;
+    int rc = dplasma_dlacpy_ex(context, dplasmaUpperLower, source, dest, &args);
+
+The original API, a null argument pointer, and an unset flag all inherit
+the process default. An explicitly selected zero overrides it.
+
+* ``-1``: force the tile taskpool (requires matching tile grids).
+* ``0`` (default): use one copy below 4 MiB. Otherwise allow one region
+  per 256 KiB, up to the number of PaRSEC workers.
 * ``1``: use a single ``memmove``.
 * Larger values request that many regions, capped by the worker count.
 
-Overlapping ranges and requests with less than 64 bytes per region always
-use a single ``memmove``. This setting does not affect padded or triangular
-copies, GPU-bound operands, distributed copies, or the asynchronous API.
+Values below ``-1`` return ``-5`` when the option applies. Padded and
+triangular copies use LAPACKE unless tiles are forced. Overlap takes
+precedence over parallelism and forced tiles: overlapping compact copies
+use one ``memmove``; overlapping strided or triangular views use a snapshot.
+Requests with less than 64 bytes per region also use one ``memmove``.
+
+The option is ignored for tiled or mixed storage, distributed matrices,
+GPU-bound data and non-idle contexts. The asynchronous ``*_New`` API
+always returns a taskpool. Registration alone does not select the GPU:
+a tile in the requested region must have a preferred GPU or GPU owner.
+For local GPU execution, ``dplasma_map2_copy_New`` uses a write-only
+packed output for complete overwrites. Diagonal tiles of a triangular
+copy and physical tiles extending past the view retain read/write access.
+Ordinary host tile tasks bind the destination directly. Distributed copies
+keep the same forwarding graph on every rank.
+
+Measuring copy performance
+--------------------------
+
+Build the ``benchmark_dlacpy`` target with double precision enabled.
+For example, with a nominal single-socket bandwidth of 307.2 GB/s::
+
+    for size in 512 1024 2048 4096 8192 10000 20000; do
+        DPLASMA_PEAK_GBS=307.2 ./tests/benchmark_dlacpy \
+            -N "$size" -t 200 -c 16 -g 1 --nruns 9
+    done
+
+Run on one rank with compact LAPACK arrays. Each size compares ``memmove``,
+LAPACKE, the unmodified API (``default``), forced tiles, automatic, serial
+and powers of two up to the worker count, including that count. Each method
+has two warmups. The median includes taskpool creation, synchronization and
+any transfers. First touch, registration, clearing the destination before
+each call and bytewise verification afterwards are outside the timer.
+
+CSV output reports milliseconds, effective GB/s (one read plus one write),
+percentage of the supplied peak (blank if omitted), speedup over ``memmove``
+and GPU tasks across timed calls. Use a bandwidth appropriate for the
+memory placement, not a floating-point peak. Cache-resident copies can
+exceed a DRAM reference. ``DPLASMA_BENCH_DEFAULT_ONLY=1`` stops after the
+default API. ``DPLASMA_BENCH_GPU=1`` also sets a GPU preference on the
+destination and requires actual GPU work. It does not preload either
+matrix: the benchmark starts and ends with host-readable data.
 
 
 Links
