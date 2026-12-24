@@ -23,6 +23,7 @@ set(TESTS
    # Lapack Auxiliary
    testing_zgeadd.c
    testing_zgeadd_sub.c
+   testing_zger.c
    testing_zprint.c
    testing_zlange.c
    testing_zlanm2.c

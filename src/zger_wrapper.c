@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -62,7 +63,7 @@ dplasma_zger_internal_New( int trans, dplasma_complex64_t alpha,
         dplasma_error("dplasma_zger", "illegal value of trans");
         return NULL /*-1*/;
     }
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection(A);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection(A);
 
     zger_tp = parsec_zger_new(trans, alpha,
                               X,
@@ -82,7 +83,23 @@ dplasma_zger_internal_New( int trans, dplasma_complex64_t alpha,
                                  X->mb*sizeof(dplasma_complex64_t),
                                  PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_complex_t, X->mb, 1, -1);
+    dplasma_add2arena_rectangle( &zger_tp->arenas_datatypes[PARSEC_zger_YVECTOR_ADT_IDX],
+                                 Y->mb*sizeof(dplasma_complex64_t),
+                                 PARSEC_ARENA_ALIGNMENT_SSE,
+                                 parsec_datatype_double_complex_t, Y->mb, 1, -1);
 
+#if defined(DPLASMA_HAVE_CUDA)
+    zger_tp->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    zger_tp->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    zger_tp->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    zger_tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
 
     return (parsec_taskpool_t*)zger_tp;
 }
@@ -94,6 +111,7 @@ dplasma_zger_internal_Destruct( parsec_taskpool_t *tp )
 
     dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
     dplasma_matrix_del2arena( &((parsec_zger_taskpool_t *)tp)->arenas_datatypes[PARSEC_zger_VECTOR_ADT_IDX] );
+    dplasma_matrix_del2arena( &((parsec_zger_taskpool_t *)tp)->arenas_datatypes[PARSEC_zger_YVECTOR_ADT_IDX] );
 
     parsec_taskpool_free(tp);
 
