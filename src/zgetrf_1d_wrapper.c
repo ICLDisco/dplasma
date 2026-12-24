@@ -3,6 +3,7 @@
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -13,6 +14,8 @@
 #include "dplasmajdf.h"
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
+#include "dplasmaaux.h"
+#include "dplasma_laswp.h"
 
 #include "zgetrf_1d.h"
 
@@ -84,13 +87,14 @@ dplasma_zgetrf_1d_New( parsec_tiled_matrix_t *A,
 {
     parsec_zgetrf_1d_taskpool_t *parsec_getrf_1d;
     int nbthreads = dplasma_imax( 1, parsec_vpmap_get_vp_threads(0) - 1 );
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)IPIV);
 
     if ( (IPIV->mt != 1) || (dplasma_imin(A->nt, A->mt) > IPIV->nt)) {
         dplasma_error("dplasma_zgetrf_1d_New", "IPIV doesn't have the correct number of tiles (1-by-min(A->mt,A->nt)");
         return NULL;
     }
+
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)IPIV);
 
     parsec_getrf_1d = parsec_zgetrf_1d_new( ddc_A,
                                             ddc_IPIV,
@@ -102,7 +106,6 @@ dplasma_zgetrf_1d_New( parsec_tiled_matrix_t *A,
         parsec_getrf_1d->_g_getrfdata = CORE_zgetrf_reclap_init(nbthreads);
     }
     parsec_getrf_1d->_g_nbmaxthrd = nbthreads;
-
     int shape = 0;
     dplasma_setup_adtt_all_loc( ddc_A,
                                 parsec_datatype_double_complex_t,
@@ -114,6 +117,28 @@ dplasma_zgetrf_1d_New( parsec_tiled_matrix_t *A,
                                 PARSEC_MATRIX_FULL/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
                                 &shape);
     assert(shape == MAX_SHAPES);
+
+    dplasma_add2arena_rectangle( &parsec_getrf_1d->arenas_datatypes[PARSEC_zgetrf_1d_PERM_ADT_IDX],
+                                 DPLASMA_LASWP_MAP_SIZE(A->mb) * sizeof(int), PARSEC_ARENA_ALIGNMENT_SSE,
+                                 parsec_datatype_int_t, DPLASMA_LASWP_MAP_SIZE(A->mb), 1, -1 );
+
+#if defined(DPLASMA_HAVE_CUDA)
+    parsec_getrf_1d->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#if !defined(DPLASMA_HAVE_CUDA_KERNELS)
+    /* The device bodies of the swaps are DPLASMA's own CUDA kernels. */
+    (void)parsec_taskpool_trim_chores( (parsec_taskpool_t*)parsec_getrf_1d,
+                                       "SWR_top:cuda;SWR_low:cuda;SWL_top:cuda;SWL_low:cuda" );
+#endif
+#else
+    parsec_getrf_1d->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    parsec_getrf_1d->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    parsec_getrf_1d->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
 
     return (parsec_taskpool_t*)parsec_getrf_1d;
 }
@@ -144,6 +169,7 @@ dplasma_zgetrf_1d_Destruct( parsec_taskpool_t *tp )
     parsec_zgetrf_1d_taskpool_t *parsec_zgetrf_1d = (parsec_zgetrf_1d_taskpool_t *)tp;
     dplasma_clean_adtt_all_loc(parsec_zgetrf_1d->_g_ddescA, MAX_SHAPES);
     dplasma_clean_adtt_all_loc(parsec_zgetrf_1d->_g_ddescIPIV, MAX_SHAPES);
+    dplasma_matrix_del2arena( &parsec_zgetrf_1d->arenas_datatypes[PARSEC_zgetrf_1d_PERM_ADT_IDX] );
 
     dplasma_data_collection_t * ddc_A = parsec_zgetrf_1d->_g_ddescA;
     dplasma_data_collection_t * ddc_IPIV = parsec_zgetrf_1d->_g_ddescIPIV;
