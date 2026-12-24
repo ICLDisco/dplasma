@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -109,7 +110,7 @@ dplasma_zlanm2_New( const parsec_tiled_matrix_t *A,
     if (NULL != info) {
         *info = -1;
     }
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
 
     parsec_zlanm2 = (parsec_taskpool_t*)parsec_zlanm2_new(
         P, Q, (parsec_data_collection_t*)Tdist, ddc_A, result, info);
@@ -134,6 +135,19 @@ dplasma_zlanm2_New( const parsec_tiled_matrix_t *A,
     dplasma_add2arena_rectangle( &((parsec_zlanm2_taskpool_t*)parsec_zlanm2)->arenas_datatypes[PARSEC_zlanm2_ELT_ADT_IDX],
                                  elt * sizeof(double), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_t, elt, 1, -1 );
+#if defined(DPLASMA_HAVE_CUDA) && !defined(DPLASMA_HAVE_CUDA_KERNELS)
+    /* The device bodies of STEP1 are DPLASMA's own CUDA kernels. */
+    (void)parsec_taskpool_trim_chores( (parsec_taskpool_t*)parsec_zlanm2, "STEP1:cuda" );
+#endif
+#if defined(DPLASMA_HAVE_CUDA)
+    ((parsec_zlanm2_taskpool_t*)parsec_zlanm2)->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    ((parsec_zlanm2_taskpool_t*)parsec_zlanm2)->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#endif
+
    return (parsec_taskpool_t*)parsec_zlanm2;
 }
 

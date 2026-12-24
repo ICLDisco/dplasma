@@ -27,6 +27,14 @@ extern "C" %{
 #include <math.h>
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "dplasmaaux.h"
+
+/* The device norm kernels take the element type from its size and this. */
+#if defined(PRECISION_z) || defined(PRECISION_c)
+#define NORM_IS_COMPLEX 1
+#else
+#define NORM_IS_COMPLEX 0
+#endif
 #include "parsec/data_dist/matrix/matrix.h"
 
 /* Define the different shapes this JDF is using */
@@ -95,6 +103,46 @@ STEP1(m,n)
     RW   W <-  ( m <  (mmax+1-P)) ? W STEP1( m+P, n )                     [ shape = %{ SHAPE_DATA(PARSEC_zlange_one_cyclic_COL_ADT); %} ]
            <-  ( m >= (mmax+1-P)) ? NEW                                   [ shape = %{ SHAPE_NEW(PARSEC_zlange_one_cyclic_COL_ADT); %} ]
            ->  ( m <  (mmin+P)  ) ? W STEP2( m%P, n ) : W STEP1( m-P, n ) [ shape = %{ SHAPE_SEND(PARSEC_zlange_one_cyclic_DEFAULT_ADT->arena, PARSEC_zlange_one_cyclic_COL_ADT); %} ]
+
+BODY [type=CUDA]
+{
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    int tempmm = ( m == (MT-1) ) ? M - m * descA->mb : descA->mb;
+    int tempnn = ( n == (NT-1) ) ? N - n * descA->nb : descA->nb;
+    int ldam = LDA(ddescA, A);
+    int tri  = (m == n) && (uplo != dplasmaUpperLower);
+    /* The first tile of the chain starts W, as the CPU body does. */
+    int init = (m > (mmax-P)) ? descA->nb : 0;
+
+    if( 0 != dplasma_cuda_tile_norm( dplasmaOneNorm, tri ? uplo : dplasmaUpperLower,
+                                     tri ? diag : dplasmaNonUnit, dplasmaGeneral,
+                                     tempmm, tempnn, sizeof(dplasma_complex64_t), NORM_IS_COMPLEX,
+                                     A, ldam, W, init, parsec_body.stream ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+#else
+    return PARSEC_HOOK_RETURN_ERROR;
+#endif
+}
+END
+
+BODY [type=HIP]
+{
+    int tempmm = ( m == (MT-1) ) ? M - m * descA->mb : descA->mb;
+    int tempnn = ( n == (NT-1) ) ? N - n * descA->nb : descA->nb;
+    int ldam = LDA(ddescA, A);
+    int tri  = (m == n) && (uplo != dplasmaUpperLower);
+    /* The first tile of the chain starts W, as the CPU body does. */
+    int init = (m > (mmax-P)) ? descA->nb : 0;
+
+    if( 0 != dplasma_hip_tile_norm( dplasmaOneNorm, tri ? uplo : dplasmaUpperLower,
+                                     tri ? diag : dplasmaNonUnit, dplasmaGeneral,
+                                     tempmm, tempnn, sizeof(dplasma_complex64_t), NORM_IS_COMPLEX,
+                                     A, ldam, W, init, parsec_body.stream ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
 
 BODY
 {

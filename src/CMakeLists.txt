@@ -37,7 +37,7 @@ if( DPLASMA_HAVE_CUDA )
   list(APPEND EXTRA_SOURCES dplasmaaux_cuda.c cuda/lapack_cuda_stage_in.c)
   if( DPLASMA_HAVE_CUDA_KERNELS )
     list(APPEND EXTRA_SOURCES cuda/dplasma_cuda_lacpy.cu cuda/dplasma_cuda_tradd.cu
-                              cuda/dplasma_cuda_laset.cu)
+                              cuda/dplasma_cuda_laset.cu cuda/dplasma_cuda_lange.cu)
   endif()
 endif()
 if( DPLASMA_HAVE_HIP )
