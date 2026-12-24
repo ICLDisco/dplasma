@@ -78,6 +78,10 @@ lookQ  [type = "int" hidden=on default="dplasma_aux_getGEMMLookahead(descC)"]
 cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
 hip_handles_infokey     [type = "int" hidden = on default = -1 ]
 
+/* Private knobs for the single-GPU tuning benchmark. */
+cuda_plan [type = "struct dplasma_cuda_gemm_plan *" hidden = on default = "NULL"]
+keep_output_on_device [type = int hidden = on default = 0]
+
 /**************************************************
  *                       READ_A                   *
  **************************************************/
@@ -177,7 +181,7 @@ READ A <- A RING_A(m, k, n%Q)                         [ shape = %{ SHAPE_FROM_RE
 READ B <- B RING_B(k, n, m%P)                         [ shape = %{ SHAPE_FROM_REMOTE(B, k, n); %} ]
 RW   C <- (k == 0)             ? ddescC(m, n)         [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
        <- (k != 0)             ? C GEMM( m, n, k-1 )  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
-       -> (k == (descA->nt-1)) ? ddescC(m, n)         [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
+       -> (k == (descA->nt-1) && keep_output_on_device == 0) ? ddescC(m, n) [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
        -> (k != (descA->nt-1)) ? C GEMM( m, n, k+1 )  /* dep OUT: rely on datacopy dtt for sending */
 
 CTL ctla -> (k < (descA->nt-lookQ)) ? ctla RING_A(m, k+lookQ, n%Q)
@@ -216,15 +220,19 @@ BODY [type=CUDA
              creal(lbeta), m, n, ldcm );
 
     cublasStatus_t status;
-    dplasma_cuda_handles_t *handles;
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, parsec_body.stream );
-    status = cublasZgemm_v2( handles->cublas_handle, dplasma_cublas_op(transA), dplasma_cublas_op(transB),
-             tempmm, tempnn, tempkk,
-             &lalpha, A, ldam,
-                     B, ldbk,
-             &lbeta,  C, ldcm );
+    if( NULL != cuda_plan ) {
+        status = cuda_plan->submit(cuda_plan, parsec_body.stream, tempmm, tempnn, tempkk,
+                                   &lalpha, A, ldam, B, ldbk, &lbeta, C, ldcm);
+    } else {
+        dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+        assert(NULL != handles);
+        cublasSetStream( handles->cublas_handle, parsec_body.stream );
+        status = cublasZgemm_v2( handles->cublas_handle, dplasma_cublas_op(transA), dplasma_cublas_op(transB),
+                 tempmm, tempnn, tempkk,
+                 &lalpha, A, ldam,
+                         B, ldbk,
+                 &lbeta,  C, ldcm );
+    }
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
 }
 END

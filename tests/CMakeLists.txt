@@ -87,6 +87,13 @@ endif()
 
 testings_addexec(targets "${DPLASMA_PRECISIONS}" "${TESTS}")
 
+# Experimental, not installed and not part of the normal build or test suite.
+if(DPLASMA_HAVE_CUDA AND TARGET CUDA::cublasLt AND TARGET testing_dgemm)
+  add_executable(testing_dgemm_lt EXCLUDE_FROM_ALL testing_dgemm_lt.c)
+  add_dependencies(testing_dgemm_lt dplasma dplasma_includes)
+  target_link_libraries(testing_dgemm_lt PRIVATE dplasma_tests_common CUDA::cublasLt CUDA::cudart)
+endif()
+
 option(DPLASMA_INSTALL_TESTS OFF "Install the DPLASMA tests (in libexec)")
 if(DPLASMA_INSTALL_TESTS)
   install(TARGETS ${targets}

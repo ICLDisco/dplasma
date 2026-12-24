@@ -59,6 +59,16 @@ typedef struct {
     void * cusolverDn_handle;
 } dplasma_cuda_handles_t;
 
+/* Private NN SUMMA experiment. The creator owns the plan until the taskpool
+ * completes. The same plan may be submitted on multiple CUDA streams. */
+struct dplasma_cuda_gemm_plan {
+    cublasStatus_t (*submit)(const struct dplasma_cuda_gemm_plan *plan,
+                             cudaStream_t stream, int rows, int columns, int inner,
+                             const void *alpha, const void *left, int ld_left,
+                             const void *right, int ld_right,
+                             const void *beta, void *output, int ld_output);
+};
+
 void *dplasma_create_cuda_handles(void *obj, void *user);
 void dplasma_destroy_cuda_handles(void *_h, void *_n);
 
