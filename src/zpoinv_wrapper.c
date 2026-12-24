@@ -75,17 +75,10 @@ static void *zpoinv_create_cuda_solver_workspace(void *obj, void *user)
     parsec_gpu_exec_stream_t *gpu_stream = (parsec_gpu_exec_stream_t *)obj;
     parsec_zpoinv_L_taskpool_t *tp = (parsec_zpoinv_L_taskpool_t *)user;
     dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, tp->_g_cuda_handles_infokey);
-    int nb = tp->_g_descA->nb;
-    size_t device_size, host_size;
 
-    if( NULL == handles ||
-        CUSOLVER_STATUS_SUCCESS != cusolverDnXtrtri_bufferSize(handles->cusolverDn_handle,
-                                                               dplasma_cublas_fill(tp->_g_uplo),
-                                                               CUBLAS_DIAG_NON_UNIT,
-                                                               nb, CUDA_C_64F, NULL, nb,
-                                                               &device_size, &host_size) )
-        return NULL;
-    return dplasma_create_cuda_solver_workspace(device_size, host_size);
+    return dplasma_create_cuda_trtri_workspace(handles, dplasma_cublas_fill(tp->_g_uplo),
+                                               CUBLAS_DIAG_NON_UNIT, tp->_g_descA->nb,
+                                               CUDA_C_64F, sizeof(dplasma_complex64_t));
 }
 #endif
 
