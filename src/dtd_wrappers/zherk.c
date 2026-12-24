@@ -11,9 +11,10 @@
 #include "dplasma_z_dtd.h"
 
 int
-parsec_core_zherk(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_zherk(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int uplo, trans;
     int m, n, lda, ldc;
     double alpha;

@@ -32,9 +32,10 @@ static int TILE_FULL,
            TILE_RECTANGLE;
 
 int
-parsec_core_geqrt(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_geqrt(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int m;
     int n;
     int ib;
@@ -53,9 +54,10 @@ parsec_core_geqrt(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_unmqr(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_unmqr(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int side;
     int trans;
     int m;
@@ -81,9 +83,10 @@ parsec_core_unmqr(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_tsqrt(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_tsqrt(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int m;
     int n;
     int ib;
@@ -104,9 +107,10 @@ parsec_core_tsqrt(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_tsmqr(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_tsmqr(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int side;
     int trans;
     int m1;
@@ -136,9 +140,10 @@ parsec_core_tsmqr(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-insert_task_geqrf(parsec_execution_stream_t *es, parsec_task_t *this_task)
+insert_task_geqrf(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     parsec_matrix_block_cyclic_t *dcA;
     parsec_matrix_block_cyclic_t *dcT;
     /* Parameters passed on to Insert_task() */

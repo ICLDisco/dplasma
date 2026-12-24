@@ -33,9 +33,10 @@ static void warmup_zpotrf(int rank, dplasma_enum_t uplo, int random_seed, parsec
 static int TILE_FULL;
 
 int
-parsec_core_potrf(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_potrf(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int uplo;
     int m, lda, *info;
     dplasma_complex64_t *A;
@@ -48,9 +49,10 @@ parsec_core_potrf(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_trsm(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_trsm(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                 parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int side, uplo, trans, diag;
     int  m, n, lda, ldc;
     dplasma_complex64_t alpha;
@@ -68,9 +70,10 @@ parsec_core_trsm(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_herk(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_herk(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                 parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int uplo, trans;
     int m, n, lda, ldc;
     dplasma_complex64_t alpha;
@@ -89,9 +92,10 @@ parsec_core_herk(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_gemm(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_gemm(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                 parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     int transA, transB;
     int m, n, k, lda, ldb, ldc;
     dplasma_complex64_t alpha, beta;
@@ -112,9 +116,10 @@ parsec_core_gemm(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-insert_task_lower(parsec_execution_stream_t *es, parsec_task_t *this_task)
+insert_task_lower(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     /* Parameters passed on to Insert_task() */
     int tempkm, tempmm, ldak, ldam, side, transA_p, transA_g, diag, trans, transB, ldan;
     dplasma_complex64_t alpha_trsm, alpha_herk, beta;
@@ -223,9 +228,10 @@ insert_task_lower(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-insert_task_upper(parsec_execution_stream_t *es, parsec_task_t *this_task)
+insert_task_upper(parsec_execution_stream_t *es, parsec_task_t *this_task,
+                  parsec_body_args_t *args)
 {
-    (void)es;
+    (void)es; (void)args;
     /* Parameters passed on to Insert_task() */
     int tempkm, tempmm, ldak, ldam, side, transA_p, transA_g, diag, trans, transB, ldan;
     dplasma_complex64_t alpha_trsm, alpha_herk, beta;
