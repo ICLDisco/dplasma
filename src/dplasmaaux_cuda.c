@@ -10,6 +10,7 @@
 #include "parsec/utils/show_help.h"
 #include "potrf_gpu_workspaces.h"
 
+#include <stdint.h>
 #include <cublas_v2.h>
 #include <cusolverDn.h>
 #include "dplasmaaux_cuda.h"
@@ -112,6 +113,30 @@ void dplasma_destroy_cuda_handles(void *_h, void *_n)
 /* The info word goes first; this offset keeps the buffer after it aligned
  * as cudaMalloc would. */
 #define DPLASMA_SOLVER_INFO_SPACE 256
+
+void *dplasma_create_cuda_trtri_workspace(dplasma_cuda_handles_t *handles,
+                                         cublasFillMode_t uplo, cublasDiagType_t diag,
+                                         int nb, cudaDataType data_type, size_t element_size)
+{
+    size_t device_size, host_size;
+    int solver_version;
+
+    if( NULL == handles ||
+        CUSOLVER_STATUS_SUCCESS != cusolverGetVersion(&solver_version) ||
+        CUSOLVER_STATUS_SUCCESS != cusolverDnXtrtri_bufferSize(handles->cusolverDn_handle,
+                                                               uplo, diag, nb, data_type, NULL, nb,
+                                                               &device_size, &host_size) )
+        return NULL;
+
+    /* Before cuSOLVER 11.6.1 (CUDA 12.4 Update 1), Xtrtri reports device
+     * workspace in elements, not bytes. Check the library loaded at runtime. */
+    if( solver_version < 11601 ) {
+        if( device_size > (SIZE_MAX - DPLASMA_SOLVER_INFO_SPACE) / element_size )
+            return NULL;
+        device_size *= element_size;
+    }
+    return dplasma_create_cuda_solver_workspace(device_size, host_size);
+}
 
 void *dplasma_create_cuda_solver_workspace(size_t device_size, size_t host_size)
 {

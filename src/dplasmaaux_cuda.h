@@ -94,6 +94,10 @@ const char *dplasma_cublas_error_to_string(cublasStatus_t cublas_status);
 /* Support for cusolve requires cublas_v2 */
 #include <cusolverDn.h>
 
+void *dplasma_create_cuda_trtri_workspace(dplasma_cuda_handles_t *handles,
+                                         cublasFillMode_t uplo, cublasDiagType_t diag,
+                                         int nb, cudaDataType data_type, size_t element_size);
+
 const char *dplasma_cusolver_error_to_string(cusolverStatus_t cusolver_status);
 
 #define DPLASMA_CUSOLVER_CHECK_STATUS( STR, STATUS, CODE )                                \
