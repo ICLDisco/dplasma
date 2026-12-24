@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
@@ -12,7 +13,6 @@
 #include "dplasma.h"
 #include "dplasma/types.h"
 #include "dplasmaaux.h"
-#include "parsec/data_dist/matrix/apply.h"
 #include "cores/core_blas.h"
 
 
@@ -46,8 +46,8 @@ dplasma_zlascal_operator( parsec_execution_stream_t *es,
         break;
 
     case dplasmaLower:
-        for(i=0; i<tempnn; i++) {
-            cblas_zscal( dplasma_imax( tempmm, tempmm-i ), CBLAS_SADDR(alpha), A+i*ldam, 1 );
+        for(i=0; i<dplasma_imin( tempnn, tempmm ); i++) {
+            cblas_zscal( tempmm-i, CBLAS_SADDR(alpha), A+i*ldam+i, 1 );
         }
         break;
     default:
@@ -60,6 +60,47 @@ dplasma_zlascal_operator( parsec_execution_stream_t *es,
     return 0;
 }
 
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+static int
+dplasma_zlascal_gpu_operator( parsec_device_gpu_module_t *gpu_device,
+                              parsec_gpu_exec_stream_t *gpu_stream,
+                              const parsec_tiled_matrix_t *descA,
+                              void *A,
+                              int uplo, int m, int n,
+                              void *args )
+{
+    int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
+    int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
+    int ldam = BLKLDD( descA, m );
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    const int is_complex = 1;
+#else
+    const int is_complex = 0;
+#endif
+
+    if( m != n ) {
+        uplo = dplasmaUpperLower;
+    }
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    if( PARSEC_DEV_CUDA == gpu_device->super.type ) {
+        return dplasma_cuda_lascal( uplo, tempmm, tempnn,
+                                    sizeof(dplasma_complex64_t), is_complex,
+                                    args, A, ldam,
+                                    ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
+    }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_DEV_HIP == gpu_device->super.type ) {
+        return dplasma_hip_lascal( uplo, tempmm, tempnn,
+                                   sizeof(dplasma_complex64_t), is_complex,
+                                   args, A, ldam,
+                                   ((parsec_hip_exec_stream_t*)gpu_stream)->hip_stream );
+    }
+#endif
+    return -1;
+}
+#endif  /* defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP) */
+
 /**
  *******************************************************************************
  *
@@ -67,7 +108,7 @@ dplasma_zlascal_operator( parsec_execution_stream_t *es,
  *
  * dplasma_zlascal_New - Generates the taskpool that scales a matrix by a given scalar.
  *
- * See parsec_apply_New() for further information.
+ * See dplasma_apply_New() for further information.
  *
  *  WARNINGS:
  *      - The computations are not done by this call.
@@ -117,7 +158,13 @@ dplasma_zlascal_New( dplasma_enum_t uplo,
     dplasma_complex64_t *a = (dplasma_complex64_t*)malloc(sizeof(dplasma_complex64_t));
     *a = alpha;
 
-    return parsec_apply_New( uplo, A, dplasma_zlascal_operator, (void*)a );
+    parsec_taskpool_t *tp = dplasma_apply_New( uplo, A, dplasma_zlascal_operator, (void*)a );
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+    if( NULL != tp ) {
+        dplasma_apply_set_gpu_operator( tp, dplasma_zlascal_gpu_operator );
+    }
+#endif
+    return tp;
 }
 
 /**
@@ -143,10 +190,7 @@ dplasma_zlascal_New( dplasma_enum_t uplo,
 void
 dplasma_zlascal_Destruct( parsec_taskpool_t *tp )
 {
-    if( ((parsec_apply_taskpool_t *)tp)->_g_op_args ) {
-        free( ((parsec_apply_taskpool_t *)tp)->_g_op_args );
-    }
-    parsec_apply_Destruct(tp);
+    dplasma_apply_Destruct(tp);
 }
 
 /**

@@ -24,6 +24,7 @@ set(EXTRA_SOURCES
   dplasma_hqr_dbg.c
   dplasma_systolic_qr.c
   map2_wrapper.c
+  dplasma_apply_wrapper.c
   butterfly_map.c
   utils/dplasma_arena_datatype.c
   utils/dplasma_lapack_adtt.c
@@ -34,10 +35,14 @@ if( NOT DPLASMA_HAVE_COMPLEX_H )
 endif()
 if( DPLASMA_HAVE_CUDA )
   list(APPEND EXTRA_SOURCES dplasmaaux_cuda.c cuda/lapack_cuda_stage_in.c)
+  if( DPLASMA_HAVE_CUDA_KERNELS )
+    list(APPEND EXTRA_SOURCES cuda/dplasma_cuda_lacpy.cu cuda/dplasma_cuda_tradd.cu
+                              cuda/dplasma_cuda_laset.cu cuda/dplasma_cuda_lange.cu)
+  endif()
 endif()
 if( DPLASMA_HAVE_HIP )
   list(APPEND EXTRA_SOURCES dplasmaaux_hip.c)
-  FILE(GLOB cuda_sources cuda/[^\\.]*.[ch])
+  FILE(GLOB cuda_sources cuda/[^\\.]*.[ch] cuda/[^\\.]*.cu)
   find_package(Perl REQUIRED)
   find_program(HIPIFY_PERL_COMMAND NAMES hipify-perl HINTS ${HIP_BIN_INSTALL_DIR} REQUIRED)
   foreach(cuda_file ${cuda_sources})
@@ -51,6 +56,9 @@ if( DPLASMA_HAVE_HIP )
                        COMMAND ${PERL_EXECUTABLE} -i -pe "s{(cuda)}{ substr uc hip | (uc \$1 ^ \$1), 0, 3 }egi" "${hip_file}" VERBATIM) # Convert all remaining cuda/CUDA
     if(${hip_file} MATCHES [^\\.]*.c) # do not add .h to sources
       list(APPEND EXTRA_SOURCES ${hip_file})
+    endif()
+    if(${hip_file} MATCHES "\\.cu$")
+      set_source_files_properties(${hip_file} PROPERTIES LANGUAGE HIP)
     endif()
   endforeach()
 endif( DPLASMA_HAVE_HIP )
@@ -134,6 +142,7 @@ precisions_rules_py(generated_jdf
 
 list(APPEND generated_jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/map2.jdf
+  ${CMAKE_CURRENT_SOURCE_DIR}/dplasma_apply.jdf
 )
 
 

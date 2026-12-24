@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
@@ -12,7 +13,6 @@
 #include "dplasma.h"
 #include "dplasma/types.h"
 #include "dplasmaaux.h"
-#include "parsec/data_dist/matrix/apply.h"
 
 
 static int
@@ -43,6 +43,50 @@ dplasma_zlaset_operator( parsec_execution_stream_t *es,
     return 0;
 }
 
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+static int
+dplasma_zlaset_gpu_operator( parsec_device_gpu_module_t *gpu_device,
+                             parsec_gpu_exec_stream_t *gpu_stream,
+                             const parsec_tiled_matrix_t *descA,
+                             void *A,
+                             int uplo, int m, int n,
+                             void *args )
+{
+    const dplasma_complex64_t *alpha = (const dplasma_complex64_t*)args;
+    int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
+    int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
+    int ldam = BLKLDD( descA, m );
+    /* Off the diagonal, the whole tile takes alpha. */
+    const dplasma_complex64_t *beta = (m == n) ? &alpha[1] : &alpha[0];
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    const int is_complex = 1;
+#else
+    const int is_complex = 0;
+#endif
+
+    if( m != n ) {
+        uplo = dplasmaUpperLower;
+    }
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    if( PARSEC_DEV_CUDA == gpu_device->super.type ) {
+        return dplasma_cuda_laset( uplo, tempmm, tempnn,
+                                   sizeof(dplasma_complex64_t), is_complex,
+                                   &alpha[0], beta, A, ldam,
+                                   ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
+    }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_DEV_HIP == gpu_device->super.type ) {
+        return dplasma_hip_laset( uplo, tempmm, tempnn,
+                                  sizeof(dplasma_complex64_t), is_complex,
+                                  &alpha[0], beta, A, ldam,
+                                  ((parsec_hip_exec_stream_t*)gpu_stream)->hip_stream );
+    }
+#endif
+    return -1;
+}
+#endif  /* defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP) */
+
 /**
  *******************************************************************************
  *
@@ -51,7 +95,7 @@ dplasma_zlaset_operator( parsec_execution_stream_t *es,
  * dplasma_zlaset_New - Generates the taskpool that set the elements of the matrix
  * A on the diagonal to beta and the off-diagonals eklements to alpha.
  *
- * See parsec_apply_New() for further information.
+ * See dplasma_apply_New() for further information.
  *
  *
  *******************************************************************************
@@ -101,7 +145,13 @@ dplasma_zlaset_New( dplasma_enum_t uplo,
     params[0] = alpha;
     params[1] = beta;
 
-    return parsec_apply_New( uplo, A, dplasma_zlaset_operator, params );
+    parsec_taskpool_t *tp = dplasma_apply_New( uplo, A, dplasma_zlaset_operator, params );
+#if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
+    if( NULL != tp ) {
+        dplasma_apply_set_gpu_operator( tp, dplasma_zlaset_gpu_operator );
+    }
+#endif
+    return tp;
 }
 
 /**
@@ -127,10 +177,7 @@ dplasma_zlaset_New( dplasma_enum_t uplo,
 void
 dplasma_zlaset_Destruct( parsec_taskpool_t *tp )
 {
-    if( ((parsec_apply_taskpool_t *)tp)->_g_op_args ) {
-        free( ((parsec_apply_taskpool_t *)tp)->_g_op_args );
-    }
-    parsec_apply_Destruct(tp);
+    dplasma_apply_Destruct(tp);
 }
 
 /**

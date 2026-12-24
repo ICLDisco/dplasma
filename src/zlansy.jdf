@@ -26,6 +26,14 @@ extern "C" %{
 #include <math.h>
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "dplasmaaux.h"
+
+/* The device norm kernels take the element type from its size and this. */
+#if defined(PRECISION_z) || defined(PRECISION_c)
+#define NORM_IS_COMPLEX 1
+#else
+#define NORM_IS_COMPLEX 0
+#endif
 #include "parsec/data_dist/matrix/matrix.h"
 #include "cores/sumsq_update.h"
 
@@ -134,6 +142,86 @@ STEP1(m,n)
     RW   W <-  ( prevn+1 >  0         ) ? W STEP1( m, prevn )                    [ shape = %{ SHAPE_DATA(PARSEC_zlansy_COL_ADT); %} ]
            <-  ( prevn+1 <= 0         ) ? NEW                                    [ shape = %{ SHAPE_NEW(PARSEC_zlansy_COL_ADT); %} ]
            ->  ( nextn   <  descA->nt ) ? W STEP1( m, nextn ) : W STEP2( m, lr ) [ shape = %{ SHAPE_SEND(PARSEC_zlansy_DEFAULT_ADT->arena, PARSEC_zlansy_COL_ADT); %} ]
+
+BODY [type=CUDA]
+{
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    int tempmm = ( m1 == (descA->mt-1) ) ? descA->m - m1 * descA->mb : descA->mb;
+    int tempnn = ( n1 == (descA->nt-1) ) ? descA->n - n1 * descA->nb : descA->nb;
+    int ldam = LDA(ddescA, A);
+    int first = !(prevn+1 > 0);
+    dplasma_enum_t lnorm = ntype, luplo = dplasmaUpperLower, lmtype = dplasmaGeneral;
+    int init;
+
+    if( (dplasmaMaxNorm == ntype) || (dplasmaFrobeniusNorm == ntype) ) {
+        init = first;
+        if( n == m ) {
+            luplo  = uplo;
+            lmtype = (trans == dplasmaConjTrans) ? dplasmaHermitian : dplasmaSymmetric;
+        }
+    } else {
+        /* The sums take the whole modulus on the diagonal, Hermitian or not. */
+        init = first ? descA->mb : 0;
+        if( m == n ) {
+            lnorm  = dplasmaInfNorm;
+            luplo  = uplo;
+            lmtype = dplasmaSymmetric;
+        } else if( (uplo == dplasmaLower && m < n) ||
+                   (uplo == dplasmaUpper && n < m) ) {
+            lnorm  = dplasmaOneNorm;
+        } else {
+            lnorm  = dplasmaInfNorm;
+        }
+    }
+
+    if( 0 != dplasma_cuda_tile_norm( lnorm, luplo, dplasmaNonUnit, lmtype,
+                                     tempmm, tempnn, sizeof(dplasma_complex64_t), NORM_IS_COMPLEX,
+                                     A, ldam, W, init, parsec_body.stream ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+#else
+    return PARSEC_HOOK_RETURN_ERROR;
+#endif
+}
+END
+
+BODY [type=HIP]
+{
+    int tempmm = ( m1 == (descA->mt-1) ) ? descA->m - m1 * descA->mb : descA->mb;
+    int tempnn = ( n1 == (descA->nt-1) ) ? descA->n - n1 * descA->nb : descA->nb;
+    int ldam = LDA(ddescA, A);
+    int first = !(prevn+1 > 0);
+    dplasma_enum_t lnorm = ntype, luplo = dplasmaUpperLower, lmtype = dplasmaGeneral;
+    int init;
+
+    if( (dplasmaMaxNorm == ntype) || (dplasmaFrobeniusNorm == ntype) ) {
+        init = first;
+        if( n == m ) {
+            luplo  = uplo;
+            lmtype = (trans == dplasmaConjTrans) ? dplasmaHermitian : dplasmaSymmetric;
+        }
+    } else {
+        /* The sums take the whole modulus on the diagonal, Hermitian or not. */
+        init = first ? descA->mb : 0;
+        if( m == n ) {
+            lnorm  = dplasmaInfNorm;
+            luplo  = uplo;
+            lmtype = dplasmaSymmetric;
+        } else if( (uplo == dplasmaLower && m < n) ||
+                   (uplo == dplasmaUpper && n < m) ) {
+            lnorm  = dplasmaOneNorm;
+        } else {
+            lnorm  = dplasmaInfNorm;
+        }
+    }
+
+    if( 0 != dplasma_hip_tile_norm( lnorm, luplo, dplasmaNonUnit, lmtype,
+                                     tempmm, tempnn, sizeof(dplasma_complex64_t), NORM_IS_COMPLEX,
+                                     A, ldam, W, init, parsec_body.stream ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
 
 BODY
 {

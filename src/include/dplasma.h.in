@@ -50,6 +50,42 @@ parsec_taskpool_t *dplasma_map2_New( dplasma_enum_t uplo, dplasma_enum_t trans, 
 void dplasma_map2_Destruct( parsec_taskpool_t *o );
 
 /*
+ * Device version of a map2 operator. It receives device pointers and queues its
+ * work on gpu_stream; returns 0 on success.
+ */
+struct parsec_device_gpu_module_s;
+struct parsec_gpu_exec_stream_s;
+typedef int (*dplasma_map2_gpu_op_t)( struct parsec_device_gpu_module_s *gpu_device,
+                                      struct parsec_gpu_exec_stream_s *gpu_stream,
+                                      const parsec_tiled_matrix_t *descA,
+                                      const parsec_tiled_matrix_t *descB,
+                                      const void *A, void *B,
+                                      int uplo, int m, int n,
+                                      void *op_args );
+
+int dplasma_map2_set_gpu_operator( parsec_taskpool_t *o, dplasma_map2_gpu_op_t op );
+
+/*
+ * Apply operations: a unary operator on each tile of a single matrix, with an
+ * optional device version (see dplasma_apply_set_gpu_operator()).
+ */
+int dplasma_apply( parsec_context_t *parsec, dplasma_enum_t uplo, parsec_tiled_matrix_t *A, parsec_tiled_matrix_unary_op_t op, void *op_args);
+
+parsec_taskpool_t *dplasma_apply_New( dplasma_enum_t uplo, parsec_tiled_matrix_t *A, parsec_tiled_matrix_unary_op_t op, void *op_args);
+
+void dplasma_apply_Destruct( parsec_taskpool_t *o );
+
+/* Device version of an apply operator, with the same conventions as dplasma_map2_gpu_op_t. */
+typedef int (*dplasma_apply_gpu_op_t)( struct parsec_device_gpu_module_s *gpu_device,
+                                       struct parsec_gpu_exec_stream_s *gpu_stream,
+                                       const parsec_tiled_matrix_t *descA,
+                                       void *A,
+                                       int uplo, int m, int n,
+                                       void *op_args );
+
+int dplasma_apply_set_gpu_operator( parsec_taskpool_t *o, dplasma_apply_gpu_op_t op );
+
+/*
  * Linear Algebra Operations
  */
 
