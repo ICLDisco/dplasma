@@ -29,7 +29,6 @@ int main(int argc, char ** argv)
     int info = 0;
     int i, ret = 0;
     dplasma_qrtree_t qrtree;
-    extern double alpha;
 
     /* Set defaults for non argv iparams */
     iparam_default_facto(iparam);
