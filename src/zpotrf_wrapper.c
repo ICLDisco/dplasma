@@ -169,9 +169,9 @@ static void zpotrf_L_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_
     __parsec_zpotrf_L_potrf_zpotrf_task_t* task = (__parsec_zpotrf_L_potrf_zpotrf_task_t*)data->task;
     parsec_zpotrf_L_taskpool_t* parent = (parsec_zpotrf_L_taskpool_t*)task->taskpool;
 
-    if( (0 < task->locals.info.value) && (0 == *parent->_g_INFO) ) {
+    if( (0 < task->locals->info.value) && (0 == *parent->_g_INFO) ) {
         /* we need to scale the INFO according to the parent taskpool tile size */
-        *parent->_g_INFO = task->locals.info.value + task->locals.k.value * parent->_g_descA->nb;
+        *parent->_g_INFO = task->locals->info.value + task->locals->k.value * parent->_g_descA->nb;
     }
     dplasma_zpotrf_Destruct(tp);
 }
@@ -180,8 +180,8 @@ static void zpotrf_U_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_
     __parsec_zpotrf_U_potrf_zpotrf_task_t* task = (__parsec_zpotrf_U_potrf_zpotrf_task_t*)data->task;
     parsec_zpotrf_U_taskpool_t* parent = (parsec_zpotrf_U_taskpool_t*)task->taskpool;
 
-    if( (0 < task->locals.info.value) && (0 == *parent->_g_INFO) ) {
-        *parent->_g_INFO = task->locals.info.value + task->locals.k.value * parent->_g_descA->nb;
+    if( (0 < task->locals->info.value) && (0 == *parent->_g_INFO) ) {
+        *parent->_g_INFO = task->locals->info.value + task->locals->k.value * parent->_g_descA->nb;
     }
     dplasma_zpotrf_Destruct(tp);
 }
@@ -410,7 +410,7 @@ static int zpotrf_L_potrf_recursive(parsec_execution_stream_t *es, parsec_task_e
         small_descT->mat = T;
 
         parsec_zpotrf = dplasma_zpotrf_New(uplo, (parsec_tiled_matrix_t *)small_descT,
-                                           &this_task->locals.info.value );
+                                           &this_task->locals->info.value );
 
         parsec_recursivecall((parsec_task_t*)this_task,
                              parsec_zpotrf, zpotrf_L_recursive_cb,
@@ -556,7 +556,7 @@ static int zpotrf_U_potrf_recursive(parsec_execution_stream_t *es, parsec_task_e
         small_descT->mat = T;
 
         parsec_zpotrf = dplasma_zpotrf_New(uplo, (parsec_tiled_matrix_t *)small_descT,
-                                           &this_task->locals.info.value );
+                                           &this_task->locals->info.value );
 
         parsec_recursivecall((parsec_task_t*)this_task,
                              parsec_zpotrf, zpotrf_U_recursive_cb,
