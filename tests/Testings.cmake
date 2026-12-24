@@ -124,6 +124,7 @@ foreach(prec ${DPLASMA_PRECISIONS} )
 
     # QR / LQ
     dplasma_add_test(geqrf              gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
+    dplasma_add_test(geqrf_rd           gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
     dplasma_add_test(gelqf              gemm    shm -M 287 -N 383 -K 97 -t 56 ${OPTIONS})
     if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
       dplasma_add_test(unmqr            gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
@@ -240,6 +241,7 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # tile multiples, so the partial tiles take the device path too.
     dplasma_add_test(geqrf              geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf_rd           geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     # Q from QR applied or built on a device: the TS updates (ztsmqr) run there,
     # the TT updates of the hqr and systolic trees stay on the CPU.
     if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
@@ -279,6 +281,7 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf_rd           geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     # Q from QR applied or built on a device: the TS updates (ztsmqr) run there,
     # the TT updates of the hqr and systolic trees stay on the CPU.
     if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
@@ -355,6 +358,7 @@ if( MPI_C_FOUND )
 
     # QR / LQ
     dplasma_add_test(geqrf              gemm mpi:${PROCS} -M 487 -N 283 -K 97 -t 19 ${OPTIONS})
+    dplasma_add_test(geqrf_rd           gemm mpi:${PROCS} -M 487 -N 283 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(geqrf_dtd          gemm mpi:${PROCS} -M 487 -N 283 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(gelqf              gemm mpi:${PROCS} -M 287 -N 383 -K 97 -t 19 ${OPTIONS})
     if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
