@@ -94,7 +94,7 @@ dplasma_zgetrs(parsec_context_t *parsec,
 
         dplasma_wait_until_completion( parsec );
 
-        dplasma_ztrsm_Destruct( parsec_zlaswp );
+        dplasma_zlaswp_Destruct( parsec_zlaswp );
         dplasma_ztrsm_Destruct( parsec_ztrsm1 );
         dplasma_ztrsm_Destruct( parsec_ztrsm2 );
     }
@@ -112,7 +112,7 @@ dplasma_zgetrs(parsec_context_t *parsec,
 
         dplasma_ztrsm_Destruct( parsec_ztrsm1 );
         dplasma_ztrsm_Destruct( parsec_ztrsm2 );
-        dplasma_ztrsm_Destruct( parsec_zlaswp );
+        dplasma_zlaswp_Destruct( parsec_zlaswp );
     }
 #else
     if ( trans == dplasmaNoTrans )

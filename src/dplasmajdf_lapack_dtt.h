@@ -113,16 +113,17 @@ ADTT_CP(parsec_data_copy_t *cp, const dplasma_data_collection_t *ddc, int target
 /* Datatype used by a memory input dep, for the two sides of its shape.
  * With DPLASMA_FULL_CONVERSION (CMake option, OFF by default) the tiles read
  * from a LAPACK-layout collection are converted to the tiled layout; without
- * it they stay in LAPACK layout. This is a project-wide setting, the JDFs
- * must not override it, with one exception: a JDF whose kernels work in place
- * on the LAPACK array (a panel that spans several tiles and uses the leading
- * dimension of the matrix) cannot work on converted tiles. Such a JDF defines
- * DPLASMA_ADTT_KEEP_LAPACK_LAYOUT before it includes this file.
+ * it they stay in LAPACK layout unless the wrapper requests packed tiles
+ * for GPU write-back. A panel spanning several tiles in place must retain
+ * the array stride and defines DPLASMA_ADTT_KEEP_LAPACK_LAYOUT.
  */
-#if defined(DPLASMA_FULL_CONVERSION) && !defined(DPLASMA_ADTT_KEEP_LAPACK_LAYOUT)
+#if defined(DPLASMA_ADTT_KEEP_LAPACK_LAYOUT)
+#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
+#elif defined(DPLASMA_FULL_CONVERSION)
 #define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, layout)
 #else
-#define ADTT_READ(dM, loc, shape, layout) ADTT_DC(dM, loc, shape, LAPACK)
+#define ADTT_READ(dM, loc, shape, layout) \
+    ADTT_DC(dM, loc, shape, (layout) == TILED ? (dM)->task_layout : LAPACK)
 #endif
 
 /* Shorthands for the arena datatypes that the shape of a dependency
