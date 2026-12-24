@@ -254,6 +254,11 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # rows, of the factorization and of the solve, run on the device.
     dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 1gpu_cuda_shm -N 1940 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 2gpu_cuda_shm -N 1940 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # The panel of getrf_1d stays on the CPU, so every step brings its column back
+    # from the device; with few device blocks, tiles also leave the device mid-step.
+    # A cuBLAS-only build runs the row interchanges on the CPU.
+    dplasma_add_test(getrf_1d           gemm    1gpu_cuda_shm -N 3200 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_1d           gemm    1gpu_cuda_lowmem_shm -N 3200 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 24)
     # A cuBLAS-only build cannot exercise the LACPY and LASWP device kernels.
     if (DPLASMA_HAVE_CUDA_KERNELS)
       dplasma_add_test(lacpy            lacpy   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
@@ -295,6 +300,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # rows, of the factorization and of the solve, run on the device.
     dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 1gpu_hip_shm -N 1940 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 2gpu_hip_shm -N 1940 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_1d           gemm    1gpu_hip_shm -N 3200 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_1d           gemm    1gpu_hip_lowmem_shm -N 3200 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 24)
   endif (DPLASMA_HAVE_HIP)
 
 
