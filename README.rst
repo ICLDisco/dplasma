@@ -79,6 +79,24 @@ the registration is still in use; waiting for the tasks alone is not enough.
 See ``examples/dqr_driver.c`` for the complete sequence.
 
 
+Parallel LAPACK copies
+======================
+
+For a full, contiguous copy between two local host arrays in LAPACK layout,
+synchronous ``dplasma_*lacpy`` can split the data into disjoint regions.
+Each region is one ``memmove`` on a PaRSEC worker. Set the number of regions
+with ``--mca dplasma_lacpy_regions 8`` or ``PARSEC_MCA_dplasma_lacpy_regions=8``.
+
+* ``0`` (default): use one copy below 16 MiB. Otherwise allow one region
+  per MiB, up to the number of PaRSEC workers.
+* ``1``: use a single ``memmove``.
+* Larger values request that many regions, capped by the worker count.
+
+Overlapping ranges and requests with less than 64 bytes per region always
+use a single ``memmove``. This setting does not affect padded or triangular
+copies, GPU-bound operands, distributed copies, or the asynchronous API.
+
+
 Links
 =====
 

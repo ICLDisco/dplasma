@@ -1,0 +1,42 @@
+extern "C" %{
+/*
+ * Copyright (c) 2026 NVIDIA Corporation. All rights reserved.
+ */
+#include <string.h>
+#include "dplasma/constants.h"
+%}
+
+dest [type = "parsec_data_collection_t *"]
+input [type = "const unsigned char *"]
+output [type = "unsigned char *"]
+rows
+cols
+input_ld [type = "size_t"]
+output_ld [type = "size_t"]
+element [type = "size_t"]
+uplo
+width
+regions
+
+/* Each region takes every regions-th block of width columns, which balances
+ * triangles. No two columns share an element of either array. The synchronous
+ * caller publishes the host write after all regions finish. */
+COPY_COLUMNS(region)
+  region = 0 .. regions-1
+  : dest(0, 0)
+
+BODY
+{
+    for( int first = region * width; first < cols; first += regions * width ) {
+        int last = first + width < cols ? first + width : cols;
+        for( int col = first; col < last; ++col ) {
+            int begin = (uplo == dplasmaLower) ? (col < rows ? col : rows) : 0;
+            int end = (uplo == dplasmaUpper) ? (col < rows ? col + 1 : rows) : rows;
+            if( begin < end )
+                memcpy(output + col * output_ld + begin * element,
+                       input + col * input_ld + begin * element,
+                       (size_t)(end - begin) * element);
+        }
+    }
+}
+END

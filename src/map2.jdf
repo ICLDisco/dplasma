@@ -33,6 +33,9 @@ map2_tile_view(const parsec_tiled_matrix_t *desc, int ld)
     return view;
 }
 
+static parsec_hook_return_t map2_copy_cuda(parsec_task_t *task);
+static parsec_hook_return_t map2_copy_hip(parsec_task_t *task);
+
 %}
 
 /*
@@ -49,6 +52,11 @@ op_args  [type = "void *" ]
 
 /* Set through dplasma_map2_set_gpu_operator(); without one, the tasks stay on the CPU. */
 gpu_operator [type = "dplasma_map2_gpu_op_t" hidden = on default = "NULL"]
+/* Tile rectangle covered by MAP_COPY; empty for the regular map2.
+ * copy_diag is the number of diagonal tiles it also owns. */
+copy_rows [type = "int" hidden = on default = 0 ]
+copy_cols [type = "int" hidden = on default = 0 ]
+copy_diag [type = "int" hidden = on default = 0 ]
 
 plasma_upper   [type="dplasma_enum_t" hidden=on default=dplasmaUpper ]
 plasma_lower   [type="dplasma_enum_t" hidden=on default=dplasmaLower ]
@@ -57,9 +65,47 @@ plasma_notrans [type="dplasma_enum_t" hidden=on default=dplasmaNoTrans ]
 L_m_limit      [type="int" hidden=on default="(((uplo == plasma_upper) && (trans == plasma_notrans)) || ((uplo == plasma_lower) && (trans != plasma_notrans)) ? 0 : descA->mt-1)" ]
 U_n_limit      [type="int" hidden=on default="(((uplo == plasma_lower) && (trans == plasma_notrans)) || ((uplo == plasma_upper) && (trans != plasma_notrans)) ? 0 : descA->nt-1)" ]
 
+/* Both operands are local. No forwarding task or previous value of B
+ * is needed. Leave triangular diagonals and partial writes to RW tasks. */
+MAP_COPY(m, n) [profile = off]
+  m = 0 .. copy_rows-1
+  n = ((uplo == plasma_upper) ? m+1 : 0) .. ((uplo == plasma_lower && m < copy_cols) ? m-1 : copy_cols-1)
+  : ddescB(m, n)
+  READ  A <- ddescA(m, n) [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+  WRITE B <- NEW          [ shape = %{ SHAPE_NEW(ADTT_REMOTE(B, m, n)); %} ]
+          -> ddescB(m, n) [ shape = %{ SHAPE_WRITE_TILE(B, B, m, n); %} ]
+
+BODY [type=CUDA evaluate=map2_copy_cuda]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator(gpu_device, gpu_stream, &viewA, &viewB,
+                          A, B, dplasmaUpperLower, m, n, op_args) )
+        return PARSEC_HOOK_RETURN_ERROR;
+}
+END
+
+BODY [type=HIP evaluate=map2_copy_hip]
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    if( 0 != gpu_operator(gpu_device, gpu_stream, &viewA, &viewB,
+                          A, B, dplasmaUpperLower, m, n, op_args) )
+        return PARSEC_HOOK_RETURN_ERROR;
+}
+END
+
+BODY
+{
+    parsec_tiled_matrix_t viewA = map2_tile_view( descA, LDA(ddescA, A) );
+    parsec_tiled_matrix_t viewB = map2_tile_view( descB, LDA(ddescB, B) );
+    operator(es, &viewA, &viewB, A, B, dplasmaUpperLower, m, n, op_args);
+}
+END
+
 map_l_in_Amn(m, n)   [profile = off]
   m = 1 .. L_m_limit
-  n = 0 .. ( m < descA->nt ? m-1 : descA->nt-1 )
+  n = (m < copy_rows ? copy_cols : 0) .. ( m < descA->nt ? m-1 : descA->nt-1 )
 
   : descA(m, n)
 
@@ -76,7 +122,7 @@ END
 MAP_L(m, n)  [profile = off]
   // Execution space
   m = 1 .. ((uplo == plasma_upper) ? 0 : descB->mt-1)
-  n = 0 .. ( m < descB->nt ? m-1 : descB->nt-1 )
+  n = (m < copy_rows ? copy_cols : 0) .. ( m < descB->nt ? m-1 : descB->nt-1 )
 
   // Parallel partitioning
   : descB(m, n)
@@ -121,8 +167,8 @@ BODY
 END
 
 map_u_in_Amn(m, n)  [profile = off]
-  m = 0   .. descA->mt-1
-  n = m+1 .. U_n_limit
+  m = 0 .. descA->mt-1
+  n = ((m < copy_rows && m+1 < copy_cols) ? copy_cols : m+1) .. U_n_limit
 
   : descA(m, n)
 
@@ -138,8 +184,8 @@ END
 
 MAP_U(m, n)  [profile = off]
   // Execution space
-  m = 0   .. descB->mt-1
-  n = m+1 .. ((uplo == plasma_lower) ? 0 : descB->nt-1)
+  m = 0 .. descB->mt-1
+  n = ((m < copy_rows && m+1 < copy_cols) ? copy_cols : m+1) .. ((uplo == plasma_lower) ? 0 : descB->nt-1)
 
   // Parallel partitioning
   : descB(m, n)
@@ -184,7 +230,7 @@ BODY
 END
 
 map_diag_in_Akk(k)  [profile = off]
-  k = 0 .. ( descB->mt < descB->nt ? descB->mt-1 : descB->nt-1 )
+  k = copy_diag .. (descB->mt < descB->nt ? descB->mt-1 : descB->nt-1)
 
   : descA(k, k)
 
@@ -199,7 +245,7 @@ END
 
 MAP_DIAG(k) [profile = off]
   // Execution space
-  k = 0 .. ( descB->mt < descB->nt ? descB->mt-1 : descB->nt-1 )
+  k = copy_diag .. (descB->mt < descB->nt ? descB->mt-1 : descB->nt-1)
 
   // Parallel partitioning
   : descB(k, k)
@@ -241,3 +287,27 @@ BODY
     printlog("map_diag( %d, %d )\n", k, k );
 }
 END
+
+extern "C" %{
+/* NEW has no affinity of its own. Honor the actual destination's affinity
+ * first, then leave PaRSEC to choose based on the read flow and load. */
+static parsec_hook_return_t map2_copy_device(parsec_task_t *task, unsigned int type)
+{
+    parsec_map2_taskpool_t *pool = (parsec_map2_taskpool_t *)task->taskpool;
+    __parsec_map2_MAP_COPY_task_t *copy = (__parsec_map2_MAP_COPY_task_t *)task;
+    parsec_data_collection_t *dest = &pool->_g_descB->super;
+    parsec_data_t *tile = dest->data_of(dest, copy->locals.m.value, copy->locals.n.value);
+    task->selected_device = parsec_select_device_for_write_data(task->taskpool, tile, type);
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+static parsec_hook_return_t map2_copy_cuda(parsec_task_t *task)
+{
+    return map2_copy_device(task, PARSEC_DEV_CUDA);
+}
+
+static parsec_hook_return_t map2_copy_hip(parsec_task_t *task)
+{
+    return map2_copy_device(task, PARSEC_DEV_HIP);
+}
+%}

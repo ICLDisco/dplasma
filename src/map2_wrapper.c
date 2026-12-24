@@ -175,6 +175,42 @@ dplasma_map2_New( dplasma_enum_t uplo,
     return (parsec_taskpool_t*)parsec_map2;
 }
 
+/* A pure PTG WRITE uses a fresh arena buffer. For host execution the
+ * ordinary map binds B in place without copying it, which is cheaper.
+ * Distributed execution must choose the same graph on every rank, even
+ * when only some ranks have local GPU affinity. */
+static int map2_copy_enqueue(parsec_taskpool_t *taskpool, void *cb_data)
+{
+    parsec_map2_taskpool_t *pool = (parsec_map2_taskpool_t *)taskpool;
+    const parsec_tiled_matrix_t *source = pool->_g_descA;
+    const parsec_tiled_matrix_t *dest = pool->_g_descB;
+    if( pool->_g_gpu_operator && source->super.nodes == 1 && dest->super.nodes == 1 &&
+        source->data_map != dest->data_map ) {
+        /* LAPACK write-back describes the logical edge. A TILE datatype
+         * covers the entire physical tile, possibly beyond a subview. */
+        int lapack = dest->storage == PARSEC_MATRIX_LAPACK;
+        pool->_g_copy_rows = lapack && source->m == dest->m ? source->mt : source->m / dest->mb;
+        pool->_g_copy_cols = lapack && source->n == dest->n ? source->nt : source->n / dest->nb;
+        if( pool->_g_uplo == dplasmaUpperLower )
+            pool->_g_copy_diag = dplasma_imin(pool->_g_copy_rows, pool->_g_copy_cols);
+    }
+    return dplasma_map2_trim_gpu_chores(taskpool, cb_data);
+}
+
+parsec_taskpool_t *
+dplasma_map2_copy_New( dplasma_enum_t uplo, const parsec_tiled_matrix_t *source,
+                       parsec_tiled_matrix_t *dest, parsec_tiled_matrix_binary_op_t op,
+                       void *op_args )
+{
+    if( source->mb != dest->mb || source->nb != dest->nb ||
+        source->m > dest->m || source->n > dest->n )
+        return NULL;
+    parsec_taskpool_t *taskpool = dplasma_map2_New(uplo, dplasmaNoTrans, source, dest, op, op_args);
+    if( NULL != taskpool )
+        parsec_taskpool_set_enqueue_callback(taskpool, map2_copy_enqueue, NULL);
+    return taskpool;
+}
+
 /**
  *******************************************************************************
  *

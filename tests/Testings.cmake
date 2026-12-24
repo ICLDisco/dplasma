@@ -102,6 +102,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # a view that ends in the middle of a tile, of a matrix that goes on after it
     dplasma_add_test(geadd_sub          lange   shm -M 106 -N 283 -t 56 ${OPTIONS})
     dplasma_add_test(lacpy              lange   shm -M 287 -N 283 -t 56 ${OPTIONS})
+    # Force an uneven split even for a small copy. The last region must
+    # include the tail, and overlapping views must still use one memmove.
+    dplasma_add_test(lacpy              lacpy   regions_shm -M 287 -N 283 -t 56 -c 4 ${OPTIONS} -- --mca dplasma_lacpy_regions 3)
+    dplasma_add_test(lacpy              lacpy   tiled_shm -M 283 -N 287 -t 56 -c 4 ${OPTIONS} -- --mca dplasma_lacpy_regions -1)
     # Need to add testings on zlaset, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory
@@ -310,7 +314,8 @@ if( MPI_C_FOUND )
     dplasma_add_test(lange              print mpi:${PROCS} -M 287 -N 283 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(lanm2              print mpi:${PROCS} -M 287 -N 283 -K 97 -t 19 ${OPTIONS})
 
-    # Need to add testings on zlacpy, zlaset, zgeadd, zlascal, zger, (zlaswp?)
+    dplasma_add_test(lacpy              lange mpi:${PROCS} -M 287 -N 283 -t 56 -c 2 ${OPTIONS})
+    # Need to add testings on zlaset, zgeadd, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory
     dplasma_add_test(trmm               lange mpi:${PROCS} -M 106 -N 150 -K 97 -t 19 ${OPTIONS})
