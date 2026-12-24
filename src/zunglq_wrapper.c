@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -92,12 +93,19 @@ dplasma_zunglq_New( parsec_tiled_matrix_t *A,
         return NULL;
     }
 
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
-    dplasma_data_collection_t *ddc_T = dplasma_wrap_data_collection(T);
-    dplasma_data_collection_t *ddc_Q = dplasma_wrap_data_collection(Q);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection(A);
+    dplasma_data_collection_t *ddc_T = dplasma_wrap_gpu_data_collection(T);
+    dplasma_data_collection_t *ddc_Q = dplasma_wrap_gpu_data_collection(Q);
 
     tp = parsec_zunglq_new( ddc_A, ddc_T, ddc_Q,
                             NULL );
+
+    tp->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
+    tp->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
+    /* The device scratch of ztsmlq on each stream: WORK (mb x ib). */
+    tp->_g_gpu_workspaces_infokey =
+        dplasma_gpu_stream_workspaces_register("ZUNGLQ", tp,
+                                               (size_t)Q->mb * ib * sizeof(dplasma_complex64_t));
 
     tp->_g_p_work = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( tp->_g_p_work, ib * T->nb * sizeof(dplasma_complex64_t) );
@@ -162,6 +170,8 @@ dplasma_zunglq_Destruct( parsec_taskpool_t *tp )
 
     parsec_private_memory_fini( parsec_zunglq->_g_p_work );
     free( parsec_zunglq->_g_p_work );
+
+    dplasma_gpu_stream_workspaces_unregister(parsec_zunglq->_g_gpu_workspaces_infokey);
 
     parsec_taskpool_free(tp);
 

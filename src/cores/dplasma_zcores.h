@@ -51,6 +51,19 @@ int dplasma_cuda_ztsmqr( PLASMA_enum side, PLASMA_enum trans,
                          PLASMA_Complex64_t *WORKC, int LDWORKC,
                          cublasHandle_t handle,
                          cudaStream_t stream);
+
+int dplasma_cuda_ztsmlq( PLASMA_enum side, PLASMA_enum trans,
+                         int M1, int N1,
+                         int M2, int N2,
+                         int K, int IB,
+                         PLASMA_Complex64_t *A1, int LDA1,
+                         PLASMA_Complex64_t *A2, int LDA2,
+                         const PLASMA_Complex64_t *V, int LDV,
+                         const PLASMA_Complex64_t *T, int LDT,
+                         PLASMA_Complex64_t *WORK, int LDWORK,
+                         PLASMA_Complex64_t *WORKC, int LDWORKC,
+                         cublasHandle_t handle,
+                         cudaStream_t stream);
 #endif /* defined(DPLASMA_HAVE_CUDA) */
 
 #if defined(DPLASMA_HAVE_HIP)
@@ -72,6 +85,19 @@ int dplasma_hip_zparfb(PLASMA_enum side, PLASMA_enum trans,
                        hipStream_t stream);
 
 int dplasma_hip_ztsmqr( PLASMA_enum side, PLASMA_enum trans,
+                        int M1, int N1,
+                        int M2, int N2,
+                        int K, int IB,
+                        PLASMA_Complex64_t *A1, int LDA1,
+                        PLASMA_Complex64_t *A2, int LDA2,
+                        const PLASMA_Complex64_t *V, int LDV,
+                        const PLASMA_Complex64_t *T, int LDT,
+                        PLASMA_Complex64_t *WORK, int LDWORK,
+                        PLASMA_Complex64_t *WORKC, int LDWORKC,
+                        hipblasHandle_t handle,
+                        hipStream_t stream);
+
+int dplasma_hip_ztsmlq( PLASMA_enum side, PLASMA_enum trans,
                         int M1, int N1,
                         int M2, int N2,
                         int K, int IB,
