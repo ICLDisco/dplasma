@@ -6,6 +6,7 @@
  */
 
 #include "dplasma_lapack_adtt.h"
+#include "parsec/mca/device/device.h"
 #include <string.h>
 
 /*************************************************************/
@@ -425,6 +426,20 @@ static parsec_data_t* data_of(parsec_data_collection_t *desc, ...)
     return ((parsec_data_collection_t*)ddc->dc_original)->data_of(((parsec_data_collection_t *)ddc->dc_original), m, n);
 }
 
+static parsec_data_key_t data_key(parsec_data_collection_t *desc, ...)
+{
+    int m, n;
+    va_list ap;
+    dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
+
+    va_start(ap, desc);
+    m = (int)va_arg(ap, unsigned int);
+    n = (int)va_arg(ap, unsigned int);
+    va_end(ap);
+
+    return ((parsec_data_collection_t*)ddc->dc_original)->data_key(((parsec_data_collection_t *)ddc->dc_original), m, n);
+}
+
 static parsec_data_t* data_of_key(parsec_data_collection_t *desc, parsec_data_key_t key)
 {
     dplasma_data_collection_t * ddc = (dplasma_data_collection_t *)desc;
@@ -513,10 +528,12 @@ dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A
     }
 
     ddc->dc_original = A;
+    ddc->task_layout = LAPACK;
     parsec_data_collection_t * dc   = (parsec_data_collection_t *)ddc;
     dc->rank_of      = rank_of;
     dc->vpid_of      = vpid_of;
     dc->data_of      = data_of;
+    dc->data_key     = data_key;
     dc->rank_of_key  = rank_of_key;
     dc->vpid_of_key  = vpid_of_key;
     dc->data_of_key  = data_of_key;
@@ -527,6 +544,24 @@ dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A
     ((parsec_data_collection_t *)ddc)->default_dtt = ((parsec_data_collection_t *)A)->default_dtt;
 
     return ddc;
+}
+
+/* A GPU eviction copies a contiguous span to the host mirror without
+ * calling the producing task's stage_out hook. Give both copies the same
+ * packed layout, including on the edges. PaRSEC reshapes only at the
+ * boundary with the caller's LAPACK array. CPU-only runs keep its stride. */
+dplasma_data_collection_t *dplasma_wrap_gpu_data_collection(parsec_tiled_matrix_t *matrix)
+{
+    dplasma_data_collection_t *wrapped = dplasma_wrap_data_collection(matrix);
+    if( matrix->storage == PARSEC_MATRIX_LAPACK ) {
+        for(unsigned int i = 0; i < parsec_nb_devices; ++i) {
+            if( parsec_mca_device_is_gpu(i) ) {
+                wrapped->task_layout = TILED;
+                break;
+            }
+        }
+    }
+    return wrapped;
 }
 
 void dplasma_unwrap_data_collection(dplasma_data_collection_t *ddc)

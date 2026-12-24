@@ -10,6 +10,7 @@ extern "C" %{
  */
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
 /* Define the different shapes this JDF is using */
@@ -43,6 +44,9 @@ descY [type = "const parsec_tiled_matrix_t*"]
 ddescA [type = "dplasma_data_collection_t*"]
 descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 
+cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
+hip_handles_infokey     [type = "int" hidden = on default = -1 ]
+
 /**************************************************
  *                       READ_X                   *
  **************************************************/
@@ -69,10 +73,10 @@ m = 0 .. descY->mt-1
 
 : descY(m)
 
-/* No type here: VECTOR has X->mb elements and a tile of Y has A->nb, so
- * reshaping Y to VECTOR truncates it when mb < nb. */
-READ Y <- descY(m)                   /*[type = VECTOR type_data = VECTOR]*/
-       -> Y GER(0..descA->mt-1, m)   [ shape = %{ SHAPE_SEND(PARSEC_zger_DEFAULT_ADT->arena, PARSEC_zger_VECTOR_ADT); %} ]
+/* VECTOR has X->mb elements and a tile of Y has Y->mb (A->nb): Y has its own
+ * type, or it would be truncated when mb < nb. */
+READ Y <- descY(m)                   [ shape = %{ SHAPE_READ(PARSEC_zger_YVECTOR_ADT, PARSEC_zger_YVECTOR_ADT); %} ]
+       -> Y GER(0..descA->mt-1, m)   [ shape = %{ SHAPE_SEND(PARSEC_zger_DEFAULT_ADT->arena, PARSEC_zger_YVECTOR_ADT); %} ]
 BODY
 {
     printlog("read Y(%d)\n", m );
@@ -94,9 +98,63 @@ n = 0 .. descA->nt-1
 
 // Parameters
 READ X <- X READ_X(m)  [ shape = %{ SHAPE_DATA(PARSEC_zger_VECTOR_ADT); %} ]
-READ Y <- Y READ_Y(n)  [ shape = %{ SHAPE_DATA(PARSEC_zger_VECTOR_ADT); %} ]
+READ Y <- Y READ_Y(n)  [ shape = %{ SHAPE_DATA(PARSEC_zger_YVECTOR_ADT); %} ]
 RW   A <- ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
        -> ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
+
+BODY [type=CUDA]
+{
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    cuDoubleComplex lalpha = make_cuDoubleComplex( creal(alpha), cimag(alpha) );
+#else
+    double lalpha = alpha;
+#endif
+    int tempmm = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb;
+    int tempnn = (n == descA->nt-1) ? descA->n - n * descA->nb : descA->nb;
+    int ldam = LDA(ddescA, A);
+    cublasStatus_t status;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    if( trans == dplasmaConjTrans ) {
+        status = cublasZgerc_v2( handles->cublas_handle, tempmm, tempnn, &lalpha,
+                                 X, 1, Y, 1, A, ldam );
+    } else {
+        status = cublasZgeru_v2( handles->cublas_handle, tempmm, tempnn, &lalpha,
+                                 X, 1, Y, 1, A, ldam );
+    }
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZger_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    hipblasDoubleComplex lalpha = { creal(alpha), cimag(alpha) };
+#else
+    double lalpha = alpha;
+#endif
+    int tempmm = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb;
+    int tempnn = (n == descA->nt-1) ? descA->n - n * descA->nb : descA->nb;
+    int ldam = LDA(ddescA, A);
+    hipblasStatus_t status;
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    assert(NULL != handles);
+
+    if( trans == dplasmaConjTrans ) {
+        status = hipblasZgerc( handles->hipblas_handle, tempmm, tempnn, &lalpha,
+                               (hipblasDoubleComplex*)X, 1, (hipblasDoubleComplex*)Y, 1,
+                               (hipblasDoubleComplex*)A, ldam );
+    } else {
+        status = hipblasZgeru( handles->hipblas_handle, tempmm, tempnn, &lalpha,
+                               (hipblasDoubleComplex*)X, 1, (hipblasDoubleComplex*)Y, 1,
+                               (hipblasDoubleComplex*)A, ldam );
+    }
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZger ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
 BODY
 {
     int tempmm = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb;
