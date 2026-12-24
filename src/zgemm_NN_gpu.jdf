@@ -451,7 +451,7 @@ BODY [type=CUDA]
             if( next_gemm.task_class->incarnations[chore_id].evaluate((parsec_task_t*)&next_gemm) ==
                 PARSEC_HOOK_RETURN_NEXT ) {
                     /* The next GEMM wants to run on the CPUs... */
-                    args->gpu.pushout |= (1 << 0);
+                    exec->pushout |= (1 << 0);
             }
         }
     }
@@ -513,7 +513,7 @@ BODY [type=HIP]
             if( next_gemm.task_class->incarnations[chore_id].evaluate((parsec_task_t*)&next_gemm) ==
                 PARSEC_HOOK_RETURN_NEXT ) {
                     /* The next GEMM wants to run on the CPUs... */
-                    args->gpu.pushout |= (1 << 0);
+                    exec->pushout |= (1 << 0);
             }
         }
     }

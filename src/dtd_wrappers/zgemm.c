@@ -11,10 +11,10 @@
 #include "dplasma_z_dtd.h"
 
 int
-parsec_core_zgemm(parsec_execution_stream_t *es, parsec_task_t *this_task,
-                  parsec_body_args_t *args)
+parsec_core_zgemm(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
-    (void)es; (void)args;
+    parsec_task_t *this_task = exec->task;
+    (void)es;
     int transA, transB;
     int m, n, k, lda, ldb, ldc;
     dplasma_complex64_t alpha, beta;
@@ -37,11 +37,11 @@ parsec_core_zgemm(parsec_execution_stream_t *es, parsec_task_t *this_task,
 #if defined(DPLASMA_HAVE_CUDA)
 
 int
-parsec_core_zgemm_cuda(parsec_execution_stream_t *es, parsec_task_t *this_task,
-                       parsec_body_args_t *args)
+parsec_core_zgemm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
-    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
-    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
+    parsec_task_t *this_task = exec->task;
+    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
     (void)es;
     int transA, transB;
     int m, n, k, lda, ldb, ldc;
@@ -98,11 +98,11 @@ parsec_core_zgemm_cuda(parsec_execution_stream_t *es, parsec_task_t *this_task,
 #if defined(DPLASMA_HAVE_HIP)
 
 int
-parsec_core_zgemm_hip(parsec_execution_stream_t *es, parsec_task_t *this_task,
-                      parsec_body_args_t *args)
+parsec_core_zgemm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
-    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
-    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
+    parsec_task_t *this_task = exec->task;
+    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
     (void)es;
     int transA, transB;
     int m, n, k, lda, ldb, ldc;
