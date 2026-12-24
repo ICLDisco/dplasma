@@ -154,6 +154,30 @@ extern void *dplasma_pcomm;
  */
 int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp);
 
+/**
+ * An incarnation that a wrapper gives to a task class of a JDF without BODY.
+ * The body has the same signature for every device type, and starts with the
+ * PARSEC_<jdf>_<task class>_BODY_ARGS() of its task class. A GPU body gets
+ * its device stream from parsec_gpu_current_stream(es).
+ */
+typedef struct dplasma_incarnation_s {
+    const char *tc_name;
+    int32_t     type;
+    parsec_hook_return_t (*body)(parsec_execution_stream_t *es, parsec_task_t *task);
+} dplasma_incarnation_t;
+
+/**
+ * Give the incarnations of a table to a taskpool that has not been given to a
+ * context yet. The incarnations of a task class are tried in the order of the
+ * table, so the GPU ones go first and the CPU one last.
+ *
+ * @return PARSEC_SUCCESS, or the error of the first incarnation the runtime
+ *         refused.
+ */
+int dplasma_add_incarnations(parsec_taskpool_t *tp,
+                             const dplasma_incarnation_t *incarnations,
+                             int nb_incarnations);
+
 #define dplasma_wait_until_completion( object ) \
     do {                                        \
         parsec_context_start( object );         \

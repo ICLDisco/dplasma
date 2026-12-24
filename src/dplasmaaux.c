@@ -9,6 +9,7 @@
 
 #include "dplasma.h"
 #include "parsec/vpmap.h"
+#include "parsec/parsec_internal.h"
 #include <math.h>
 #include <alloca.h>
 #include <string.h>
@@ -149,6 +150,23 @@ int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp)
                        (NULL == tp->taskpool_name) ? "(anonymous)" : tp->taskpool_name);
     }
     return rc;
+}
+
+int dplasma_add_incarnations(parsec_taskpool_t *tp,
+                             const dplasma_incarnation_t *incarnations,
+                             int nb_incarnations)
+{
+    for( int i = 0; i < nb_incarnations; i++ ) {
+        int rc = parsec_taskpool_add_incarnation(tp, incarnations[i].tc_name, incarnations[i].type,
+                                                 NULL, incarnations[i].body);
+        if( PARSEC_SUCCESS != rc ) {
+            parsec_warning("Taskpool %s refused incarnation %d of task class %s (error %d)",
+                           (NULL == tp->taskpool_name) ? "(anonymous)" : tp->taskpool_name,
+                           incarnations[i].type, incarnations[i].tc_name, rc);
+            return rc;
+        }
+    }
+    return PARSEC_SUCCESS;
 }
 
 int
