@@ -60,6 +60,13 @@ int dplasma_hip_lacpy(int uplo, int m, int n, size_t elem_size,
                       const void *A, int lda, void *B, int ldb,
                       hipStream_t stream);
 
+/* Device version of dplasma_laswp_rows(), the map being in device memory.
+ * Returns 0 once the copy is queued on the stream, -1 otherwise. */
+int dplasma_hip_laswp_rows(int mode, const int *map, int mb, int ntop, int lo, int hi,
+                           int ncols, size_t elem_size,
+                           const void *src, int lds, void *dst, int ldd,
+                           hipStream_t stream);
+
 #define DPLASMA_ROCBLAS_CHECK_ERROR(STR, ERROR, CODE) \
     do { \
         rocblas_status __error = (rocblas_status) (ERROR); \

@@ -106,7 +106,12 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # include the tail, and overlapping views must still use one memmove.
     dplasma_add_test(lacpy              lacpy   regions_shm -M 287 -N 283 -t 56 -c 4 ${OPTIONS} -- --mca dplasma_lacpy_regions 3)
     dplasma_add_test(lacpy              lacpy   tiled_shm -M 283 -N 287 -t 56 -c 4 ${OPTIONS} -- --mca dplasma_lacpy_regions -1)
-    # Need to add testings on zlaset, zlascal, zger, (zlaswp?)
+    # Both gathers of the row interchanges, M not a tile multiple, and pivots
+    # that stop in the middle of a tile.
+    dplasma_add_test(laswp              lacpy   shm -M 413 -N 283 -t 56 ${OPTIONS})
+    dplasma_add_test(laswp              lacpy   tree_shm -M 413 -N 283 -t 56 ${OPTIONS} -- --mca dplasma_laswp_gather tree)
+    dplasma_add_test(laswp              lacpy   npiv_tree_shm -M 413 -N 97 -K 250 -t 56 ${OPTIONS} -- --mca dplasma_laswp_gather tree)
+    # Need to add testings on zlaset, zlascal, zger
 
     # BLAS Shared memory
     dplasma_add_test(gemm               lange   shm -M 106 -N 283 -K 97 -t 56 ${OPTIONS})
@@ -245,9 +250,14 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # tile multiples, so the partial tiles take the device path too.
     dplasma_add_test(geqrf              geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
-    # A cuBLAS-only build cannot exercise the LACPY device operator.
+    # A cuBLAS-only build cannot exercise the LACPY and LASWP device kernels.
     if (DPLASMA_HAVE_CUDA_KERNELS)
       dplasma_add_test(lacpy            lacpy   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+      # The row interchanges on a device, with both gathers, and with few enough
+      # device blocks that tiles leave the device in the middle of a step.
+      dplasma_add_test(laswp            laswp   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+      dplasma_add_test(laswp            laswp   1gpu_cuda_tree_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096 --mca dplasma_laswp_gather tree)
+      dplasma_add_test(laswp            laswp   1gpu_cuda_lowmem_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 24 --mca dplasma_laswp_gather tree)
     endif()
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
@@ -272,6 +282,9 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(gemm_dtd           gemm_dtd 2gpu_hip_shm -M 1300 -N 970 -K 650 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
     dplasma_add_test(lacpy              lacpy   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(laswp              laswp   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(laswp              laswp   1gpu_hip_tree_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_laswp_gather tree)
+    dplasma_add_test(laswp              laswp   1gpu_hip_lowmem_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 24 --mca dplasma_laswp_gather tree)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_HIP)
@@ -307,7 +320,11 @@ if( MPI_C_FOUND )
     dplasma_add_test(lanm2              print mpi:${PROCS} -M 287 -N 283 -K 97 -t 19 ${OPTIONS})
 
     dplasma_add_test(lacpy              lange mpi:${PROCS} -M 287 -N 283 -t 56 -c 2 ${OPTIONS})
-    # Need to add testings on zlaset, zgeadd, zlascal, zger, (zlaswp?)
+    # The row interchanges move rows between processes along a column of tiles.
+    dplasma_add_test(laswp              lange mpi:${PROCS} -M 413 -N 283 -t 19 -P 2 ${OPTIONS})
+    dplasma_add_test(laswp              lange tree_mpi:${PROCS} -M 413 -N 283 -t 19 -P 2 ${OPTIONS} -- --mca dplasma_laswp_gather tree)
+
+    # Need to add testings on zlaset, zgeadd, zlascal, zger
 
     # BLAS Shared memory
     dplasma_add_test(trmm               lange mpi:${PROCS} -M 106 -N 150 -K 97 -t 19 ${OPTIONS})
