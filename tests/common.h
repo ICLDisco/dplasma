@@ -38,6 +38,8 @@ extern char *PARSEC_SCHED_NAME[];
 extern int unix_timestamp;
 extern char cwd[];
 extern uint64_t *dev_stats;
+/* xgetrf_qrf threshold; declared here so the precision generator keeps it double. */
+extern double alpha;
 
 /* Update PASTE_CODE_PROGRESS_KERNEL below if you change this list */
 enum iparam_t {
