@@ -259,10 +259,6 @@ void pdgemm_w( char* TRANSA, char* TRANSB,
     dplasma_enum_t tA = OP_TRANS(*TRANSA);
     dplasma_enum_t tB = OP_TRANS(*TRANSB);
 
-    /*trust dplasma precisionn generator*/
-    if(tA == dplasmaConjTrans) tA=dplasmaTrans;
-    if(tB == dplasmaConjTrans) tB=dplasmaTrans;
-
     PARSEC_DEBUG_VERBOSE(3, parsec_debug_output,  "M%d N%d K%d IA%d JA%d (ictxt)DESCA[WRAPPER_CTXT1_] %d, "
           "(gM)DESCA[WRAPPER_M1_] %d, (gN)DESCA[WRAPPER_N1_] %d, (MB)DESCA[WRAPPER_MB1_] %d, (NB)DESCA[WRAPPER_NB1_] %d, "
           "DESCA[WRAPPER_RSRC1_] %d, DESCA[WRAPPER_CSRC1_] %d, (LLD)DESCA[WRAPPER_LLD1_] %d TRANS%s (%c)",

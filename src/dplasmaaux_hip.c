@@ -77,3 +77,33 @@ void dplasma_destroy_hip_handles(void *_h, void *_n)
     hipblasDestroy(handles->hipblas_handle);
     free(handles);
 }
+
+void *dplasma_create_hip_solver_workspace(void)
+{
+    dplasma_hip_solver_workspace_t *ws;
+    int *device_info;
+    int device;
+
+    /* See zpotrf_create_cuda_workspace for why this bypasses the tile zone. */
+    if( hipSuccess != hipGetDevice(&device) ||
+        hipSuccess != hipMalloc((void**)&device_info, sizeof(int)) )
+        return NULL;
+
+    ws = malloc(sizeof(dplasma_hip_solver_workspace_t));
+    ws->device_info = device_info;
+    ws->device      = device;
+    return ws;
+}
+
+void dplasma_destroy_hip_solver_workspace(void *_ws, void *_n)
+{
+    dplasma_hip_solver_workspace_t *ws = (dplasma_hip_solver_workspace_t*)_ws;
+    int current = ws->device;
+    (void)_n;
+
+    (void)hipGetDevice(&current);
+    if( current != ws->device ) (void)hipSetDevice(ws->device);
+    (void)hipFree(ws->device_info);
+    if( current != ws->device ) (void)hipSetDevice(current);
+    free(ws);
+}
