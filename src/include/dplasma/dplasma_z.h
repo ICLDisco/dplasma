@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  */
@@ -95,6 +96,7 @@ int    dplasma_zunmqr_param( parsec_context_t *parsec, dplasma_enum_t side, dpla
 
 /* Lapack Auxiliary */
 int    dplasma_zlacpy( parsec_context_t *parsec, dplasma_enum_t uplo, const parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B);
+int    dplasma_zlacpy_ex( parsec_context_t *context, dplasma_enum_t uplo, const parsec_tiled_matrix_t *source, parsec_tiled_matrix_t *dest, const dplasma_args_t *args);
 double dplasma_zlange( parsec_context_t *parsec, dplasma_enum_t ntype, const parsec_tiled_matrix_t *A);
 double dplasma_zlanhe( parsec_context_t *parsec, dplasma_enum_t ntype, dplasma_enum_t uplo, const parsec_tiled_matrix_t *A);
 double dplasma_zlanm2( parsec_context_t *parsec, const parsec_tiled_matrix_t *A, int *info);

@@ -16,8 +16,6 @@
 #include "parsec/data_internal.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
-#include "map2.h"
-
 /* A local LAPACK view has a single base and column stride. Do not bypass
  * PaRSEC if a device owns the data or the caller requested a GPU. */
 static int
@@ -42,17 +40,37 @@ lacpy_host_array( const parsec_tiled_matrix_t *matrix )
 
 static int
 lacpy_host_copy( parsec_context_t *context, dplasma_enum_t uplo,
-                 const parsec_tiled_matrix_t *source, parsec_tiled_matrix_t *dest )
+                 const parsec_tiled_matrix_t *source, parsec_tiled_matrix_t *dest,
+                 int regions )
 {
     const dplasma_complex64_t *input = ((const parsec_matrix_block_cyclic_t *)source)->mat;
     dplasma_complex64_t *output = ((parsec_matrix_block_cyclic_t *)dest)->mat;
     input += source->i + (size_t)source->j * source->llm;
     output += dest->i + (size_t)dest->j * dest->llm;
 
+    const size_t elements = (size_t)source->m * source->n;
+    const size_t input_span = (size_t)(source->n - 1) * source->llm + source->m;
+    const size_t output_span = (size_t)(source->n - 1) * dest->llm + source->m;
+    const int overlap = (uintptr_t)input < (uintptr_t)(output + output_span) &&
+                        (uintptr_t)output < (uintptr_t)(input + input_span);
+    if( regions == -1 && !overlap )
+        return PARSEC_ERR_NOT_SUPPORTED;
+
     int status;
     if( uplo == dplasmaUpperLower && source->llm == source->m && dest->llm == source->m ) {
         status = dplasma_lacpy_contiguous(context, &dest->super, input, output,
-                                          (size_t)source->m * source->n * sizeof(*output));
+                                          elements * sizeof(*output), regions);
+    } else if( overlap ) {
+        /* LAPACK does not support aliasing, including across columns. */
+        dplasma_complex64_t *snapshot = malloc(elements * sizeof(*snapshot));
+        if( NULL == snapshot )
+            return PARSEC_ERR_OUT_OF_RESOURCE;
+        status = LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, dplasma_lapack_const(uplo),
+                                     source->m, source->n, input, source->llm, snapshot, source->m);
+        if( 0 == status )
+            status = LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, dplasma_lapack_const(uplo),
+                                         source->m, source->n, snapshot, source->m, output, dest->llm);
+        free(snapshot);
     } else {
         status = LAPACKE_zlacpy_work(LAPACK_COL_MAJOR, dplasma_lapack_const(uplo),
                                      source->m, source->n, input, source->llm, output, dest->llm);
@@ -182,7 +200,7 @@ dplasma_zlacpy_gpu_operator( parsec_device_gpu_module_t *gpu_device,
  * or B has a GPU owner or a preferred GPU when the taskpool is created.
  * Registering host memory alone does not enable GPU copies.
  *
- * See dplasma_map2_New() for further information.
+ * See dplasma_map2_copy_New() for further information.
  *
  * WARNING: The computations are not done by this call.
  *
@@ -227,8 +245,7 @@ dplasma_zlacpy_New( dplasma_enum_t uplo,
 {
     parsec_taskpool_t* tp;
 
-    tp = dplasma_map2_New(uplo, dplasmaNoTrans, A, B,
-                          dplasma_zlacpy_operator, NULL );
+    tp = dplasma_map2_copy_New(uplo, A, B, dplasma_zlacpy_operator, NULL);
 #if defined(DPLASMA_HAVE_CUDA_KERNELS) || defined(DPLASMA_HAVE_HIP)
     if( NULL != tp && (lacpy_gpu_bound(tp, uplo, A) || lacpy_gpu_bound(tp, uplo, B)) ) {
         dplasma_map2_set_gpu_operator(tp, dplasma_zlacpy_gpu_operator);
@@ -316,6 +333,17 @@ dplasma_zlacpy( parsec_context_t *parsec,
                 const parsec_tiled_matrix_t *A,
                 parsec_tiled_matrix_t *B)
 {
+    return dplasma_zlacpy_ex(parsec, uplo, A, B, NULL);
+}
+
+/** As dplasma_zlacpy, with optional, per-call LAPACK copy selection.
+ * NULL or an unset DPLASMA_LACPY_REGIONS flag inherits the MCA setting.
+ * A tiled operand makes this option irrelevant. */
+int
+dplasma_zlacpy_ex( parsec_context_t *parsec, dplasma_enum_t uplo,
+                   const parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B,
+                   const dplasma_args_t *args )
+{
     parsec_taskpool_t *parsec_zlacpy = NULL;
 
     if ((uplo != dplasmaUpperLower) &&
@@ -335,16 +363,22 @@ dplasma_zlacpy( parsec_context_t *parsec,
         return 0;
     /* Only the synchronous API can bypass task creation, and only when
      * there is no pending work in the context to synchronize with. */
-    if( parsec_context_test(parsec) && lacpy_host_array(A) && lacpy_host_array(B) )
-        return lacpy_host_copy(parsec, uplo, A, B);
+    if( parsec_context_test(parsec) && lacpy_host_array(A) && lacpy_host_array(B) ) {
+        int regions = (args && (args->flags & DPLASMA_LACPY_REGIONS))
+                    ? args->lacpy.regions : dplasma_lacpy_default_regions();
+        if( regions < -1 )
+            return -5;
+        int status = lacpy_host_copy(parsec, uplo, A, B, regions);
+        if( status != PARSEC_ERR_NOT_SUPPORTED )
+            return status;
+    }
 
     parsec_zlacpy = dplasma_zlacpy_New(uplo, A, B);
-
-    if ( parsec_zlacpy != NULL )
-    {
-        parsec_context_add_taskpool(parsec, (parsec_taskpool_t*)parsec_zlacpy);
+    if( NULL == parsec_zlacpy )
+        return PARSEC_ERR_BAD_PARAM;
+    int status = parsec_context_add_taskpool(parsec, parsec_zlacpy);
+    if( PARSEC_SUCCESS == status )
         dplasma_wait_until_completion(parsec);
-        dplasma_zlacpy_Destruct( parsec_zlacpy );
-    }
-    return 0;
+    dplasma_zlacpy_Destruct(parsec_zlacpy);
+    return status;
 }

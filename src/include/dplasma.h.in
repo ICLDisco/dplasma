@@ -2,12 +2,14 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  */
 #ifndef _DPLASMA_H_
 #define _DPLASMA_H_
 
 
+#include <stdint.h>
 #include "parsec/runtime.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include "parsec/data_distribution.h"
@@ -22,6 +24,19 @@
 BEGIN_C_DECLS
 
 typedef struct dplasma_data_collection_s dplasma_data_collection_t;
+
+/* Only fields selected by flags override the corresponding process defaults. */
+typedef struct {
+    uint64_t flags;
+    union {
+        struct {
+            int regions; /* -1: tiled, 0: automatic, 1: serial, N: parallel */
+        } lacpy;
+    };
+} dplasma_args_t;
+
+#define DPLASMA_ARGS_INITIALIZER {0}
+#define DPLASMA_LACPY_REGIONS (UINT64_C(1) << 0)
 
 /**
  * Helper for computing integer max/min and round down, as this
@@ -46,6 +61,12 @@ static inline int dplasma_iceil(int a, int b) { return (a + b - 1) / b; };
 int dplasma_map2( parsec_context_t *parsec, dplasma_enum_t uplo, dplasma_enum_t trans, const parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B, parsec_tiled_matrix_binary_op_t op, void *op_args);
 
 parsec_taskpool_t *dplasma_map2_New( dplasma_enum_t uplo, dplasma_enum_t trans, const parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B, parsec_tiled_matrix_binary_op_t op, void *op_args);
+
+/* Non-transposing overwrite: op must not read the selected part of dest.
+ * Uses the same device setter and destructor as map2. */
+parsec_taskpool_t *dplasma_map2_copy_New( dplasma_enum_t uplo, const parsec_tiled_matrix_t *source,
+                                         parsec_tiled_matrix_t *dest, parsec_tiled_matrix_binary_op_t op,
+                                         void *op_args );
 
 void dplasma_map2_Destruct( parsec_taskpool_t *o );
 

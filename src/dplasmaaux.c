@@ -116,19 +116,23 @@ static void lacpy_register_regions(void)
 {
     (void)parsec_mca_param_reg_int_name("dplasma", "lacpy_regions",
         "Number of contiguous host copy regions for LACPY, capped by PaRSEC workers. "
-        "0 selects automatically (parallel from 16 MiB), 1 uses a single memmove.",
+        "-1 forces tiles, 0 selects automatically, 1 uses a single memmove.",
         false, false, 0, &lacpy_regions);
 }
 
-int dplasma_lacpy_contiguous(parsec_context_t *context, parsec_data_collection_t *dest,
-                             const void *input, void *output, size_t bytes)
+int dplasma_lacpy_default_regions(void)
 {
     pthread_once(&lacpy_regions_once, lacpy_register_regions);
+    return lacpy_regions;
+}
 
-    /* Amortize taskpool startup and give each worker at least 1 MiB in
-     * automatic mode. An explicit request can also split smaller copies. */
-    size_t mib = bytes >> 20;
-    size_t regions = lacpy_regions > 0 ? (size_t)lacpy_regions : (mib < 16 ? 1 : mib);
+int dplasma_lacpy_contiguous(parsec_context_t *context, parsec_data_collection_t *dest,
+                             const void *input, void *output, size_t bytes, int requested)
+{
+    /* Keep small copies serial. Above the 4 MiB crossover allow one
+     * worker per 256 KiB; an explicit request may split smaller copies. */
+    size_t regions = requested > 0 ? (size_t)requested :
+                     (bytes < 4 * 1024 * 1024 ? 1 : bytes / (256 * 1024));
     int workers = parsec_context_query(context, PARSEC_CONTEXT_QUERY_CORES);
     if( workers <= 1 )
         regions = 1;
