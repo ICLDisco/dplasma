@@ -184,14 +184,6 @@ dplasma_zunmqr_param_New( dplasma_enum_t side, dplasma_enum_t trans,
                                                                  *qrtree,
                                                                  NULL);
         }
-        /* LN and LC share the layout of their globals. The device scratch of
-         * ztsmqr on each stream: WORK (ib x nb) and WORKC (mb x ib). */
-        parsec_zunmqr_param_LC_taskpool_t *tp_left = (parsec_zunmqr_param_LC_taskpool_t*)tp;
-        tp_left->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
-        tp_left->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
-        tp_left->_g_gpu_workspaces_infokey =
-            dplasma_gpu_stream_workspaces_register("ZUNMQR_PARAM", tp,
-                                                   2 * (size_t)dplasma_imax(C->mb, C->nb) * ib * sizeof(dplasma_complex64_t));
     } else {
         if ( trans == dplasmaNoTrans ) {
             tp = (parsec_taskpool_t*)parsec_zunmqr_param_RN_new( side, trans,
@@ -211,6 +203,16 @@ dplasma_zunmqr_param_New( dplasma_enum_t side, dplasma_enum_t trans,
                                                                  NULL);
         }
     }
+
+    /* The four variants share the layout of their globals. The device
+     * scratch of ztsmqr on each stream: WORK (ib x nb) and WORKC (mb x ib) on
+     * the Left, WORK (mb x ib) on the Right. */
+    parsec_zunmqr_param_LC_taskpool_t *tp_any = (parsec_zunmqr_param_LC_taskpool_t*)tp;
+    tp_any->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
+    tp_any->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
+    tp_any->_g_gpu_workspaces_infokey =
+        dplasma_gpu_stream_workspaces_register("ZUNMQR_PARAM", tp,
+                                               2 * (size_t)dplasma_imax(C->mb, C->nb) * ib * sizeof(dplasma_complex64_t));
 
     ((parsec_zunmqr_param_LC_taskpool_t*)tp)->_g_p_work = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( ((parsec_zunmqr_param_LC_taskpool_t*)tp)->_g_p_work, ib * TS->nb * sizeof(dplasma_complex64_t) );
@@ -288,8 +290,7 @@ dplasma_zunmqr_param_Destruct( parsec_taskpool_t *tp )
     parsec_private_memory_fini( parsec_zunmqr_param->_g_p_work );
     free( parsec_zunmqr_param->_g_p_work );
 
-    if( dplasmaLeft == parsec_zunmqr_param->_g_side )
-        dplasma_gpu_stream_workspaces_unregister(parsec_zunmqr_param->_g_gpu_workspaces_infokey);
+    dplasma_gpu_stream_workspaces_unregister(parsec_zunmqr_param->_g_gpu_workspaces_infokey);
 
     parsec_taskpool_free(tp);
 
