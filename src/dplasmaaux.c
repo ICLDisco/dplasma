@@ -10,6 +10,8 @@
 #include "dplasma.h"
 #include "parsec/vpmap.h"
 #include <math.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <alloca.h>
 #include <string.h>
 #include <pthread.h>
@@ -66,6 +68,66 @@ void dplasma_unregister_gpu_handles(void)
         parsec_info_unregister(&parsec_per_stream_infos, dplasma_dtd_hip_infoid, NULL);
         dplasma_dtd_hip_infoid = PARSEC_INFO_ID_UNDEFINED;
     }
+#endif
+}
+
+int dplasma_cuda_handles_infokey(void)
+{
+#if defined(DPLASMA_HAVE_CUDA)
+    return parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    return PARSEC_INFO_ID_UNDEFINED;
+#endif
+}
+
+int dplasma_hip_handles_infokey(void)
+{
+#if defined(DPLASMA_HAVE_HIP)
+    return parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    return PARSEC_INFO_ID_UNDEFINED;
+#endif
+}
+
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+static void *dplasma_gpu_stream_workspaces_create(void *obj, void *user)
+{
+    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t *)obj;
+    int nb_streams = gpu_device->num_exec_streams;
+    dplasma_gpu_stream_workspaces_t *ws;
+
+    ws = (dplasma_gpu_stream_workspaces_t *)calloc(1, sizeof(dplasma_gpu_stream_workspaces_t)
+                                                      + nb_streams * sizeof(void *));
+    if( NULL == ws ) return NULL;
+    ws->gpu_device = gpu_device;
+    ws->size = (size_t)(uintptr_t)user;
+    ws->nb_streams = nb_streams;
+    return ws;
+}
+#endif
+
+int dplasma_gpu_stream_workspaces_register(const char *owner_name, const void *owner, size_t size)
+{
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    char info_name[128];
+    snprintf(info_name, sizeof(info_name), "DPLASMA::%s(%p)::WS", owner_name, owner);
+    return parsec_info_register(&parsec_per_device_infos, info_name,
+                                dplasma_gpu_stream_workspaces_destroy, NULL,
+                                dplasma_gpu_stream_workspaces_create, (void*)(uintptr_t)size,
+                                NULL);
+#else
+    (void)owner_name; (void)owner; (void)size;
+    return PARSEC_INFO_ID_UNDEFINED;
+#endif
+}
+
+void dplasma_gpu_stream_workspaces_unregister(int infokey)
+{
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_INFO_ID_UNDEFINED != infokey )
+        parsec_info_unregister(&parsec_per_device_infos, infokey, NULL);
+#else
+    (void)infokey;
 #endif
 }
 

@@ -8,13 +8,16 @@
 #include "common.h"
 #include "parsec/mca/device/device.h"
 
-static int compare(const char *operation, const double *actual, const double *reference,
-                   int order, int stride)
+/* Entries within the matrix may differ by 1e-10 relative to the reference, or
+ * by absolute when it is positive; the padding rows must be unchanged. */
+static int compare_within(const char *operation, const double *actual, const double *reference,
+                          int order, int stride, double absolute)
 {
     for(int j = 0; j < order; ++j) {
         for(int i = 0; i < stride; ++i) {
             size_t index = (size_t)j * stride + i;
-            double tolerance = i < order ? 1.e-10 * (1. + fabs(reference[index])) : 0.;
+            double tolerance = i >= order ? 0.
+                             : absolute > 0. ? absolute : 1.e-10 * (1. + fabs(reference[index]));
             if( !isfinite(actual[index]) || fabs(actual[index] - reference[index]) > tolerance ) {
                 fprintf(stderr, "%s(%d,%d): got %.17g, expected %.17g\n",
                         operation, i, j, actual[index], reference[index]);
@@ -23,6 +26,12 @@ static int compare(const char *operation, const double *actual, const double *re
         }
     }
     return 0;
+}
+
+static int compare(const char *operation, const double *actual, const double *reference,
+                   int order, int stride)
+{
+    return compare_within(operation, actual, reference, order, stride, 0.);
 }
 
 /* Backward error of matrix * solution = rhs, and padding rows of solution
@@ -129,7 +138,14 @@ int main(int argc, char **argv)
     failed |= compare("trsm", rhs.mat, reference[1], order, stride);
 
     /* LU with partial pivoting of product, then product X = rhs solved in
-     * place. The trailing updates of both run on the device. */
+     * place. The trailing updates of both run on the device. product is
+     * restored afterwards for the QR below. */
+    PASTE_CODE_ALLOCATE_MATRIX(saved, 1,
+        parsec_matrix_block_cyclic, (&saved, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_TILE,
+                                     0, block, block, order, order, 0, 0,
+                                     order, order, 1, 1, 1, 1, 0, 0));
+    PASTE_CODE_REGISTER_MATRIX(saved);
+    failed |= dplasma_dlacpy(parsec, dplasmaUpperLower, &product.super, &saved.super);
     PASTE_CODE_ALLOCATE_MATRIX(pivots, 1,
         parsec_matrix_block_cyclic, (&pivots, PARSEC_MATRIX_INTEGER, PARSEC_MATRIX_TILE,
                                      0, 1, block, 1, order, 0, 0, 1, order, 1, 1, 1, 1, 0, 0));
@@ -140,6 +156,40 @@ int main(int argc, char **argv)
                             1., &product.super, &rhs.super);
     failed |= check_solve("getrf_ptgpanel", reference[2], rhs.mat, reference[1], order, stride);
     PASTE_CODE_FREE_MATRIX(pivots);
+    failed |= dplasma_dlacpy(parsec, dplasmaUpperLower, &saved.super, &product.super);
+    PASTE_CODE_FREE_MATRIX(saved);
+
+    /* QR of product, with Q built in rhs by ORGQR and then multiplied by its
+     * transpose with ORMQR: Q R must give product back and Q^T Q the identity.
+     * The trailing updates of all three run on the device. */
+    const int ib = 32, tiles = (order + block - 1) / block;
+    PASTE_CODE_ALLOCATE_MATRIX(tfactor, 1,
+        parsec_matrix_block_cyclic, (&tfactor, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_TILE,
+                                     0, ib, block, tiles * ib, order, 0, 0,
+                                     tiles * ib, order, 1, 1, 1, 1, 0, 0));
+    double *qr = malloc(bytes);
+    double largest = 0.;
+    for(int j = 0; j < order; ++j)
+        for(int i = 0; i < order; ++i)
+            largest = fmax(largest, fabs(reference[2][(size_t)j * stride + i]));
+    failed |= dplasma_dlaset(parsec, dplasmaUpperLower, 0., 0., &tfactor.super);
+    PASTE_CODE_REGISTER_MATRIX(tfactor);
+    failed |= dplasma_dgeqrf(parsec, &product.super, &tfactor.super);
+    failed |= dplasma_dlaset(parsec, dplasmaUpperLower, 0., 1., &rhs.super);
+    failed |= dplasma_dorgqr(parsec, &product.super, &tfactor.super, &rhs.super);
+    memcpy(qr, rhs.mat, bytes);
+    cblas_dtrmm(CblasColMajor, CblasRight, CblasUpper, CblasNoTrans, CblasNonUnit,
+                order, order, 1., product.mat, stride, qr, stride);
+    failed |= compare_within("geqrf+orgqr", qr, reference[2], order, stride,
+                             1.e-13 * order * largest);
+    failed |= dplasma_dormqr(parsec, dplasmaLeft, dplasmaTrans,
+                             &product.super, &tfactor.super, &rhs.super);
+    for(int j = 0; j < order; ++j)
+        for(int i = 0; i < order; ++i)
+            qr[(size_t)j * stride + i] = (i == j) ? 1. : 0.;
+    failed |= compare_within("ormqr", rhs.mat, qr, order, stride, 1.e-13 * order);
+    free(qr);
+    PASTE_CODE_FREE_MATRIX(tfactor);
 
     uint64_t gpu_tasks = gpu_executed_tasks();
     if( (iparam[IPARAM_NGPUS] > 0) && !gpu_tasks ) {

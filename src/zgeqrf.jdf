@@ -442,22 +442,15 @@ ztsmqr(k,m,n)
     /* Priority */
 ; (descA->mt-k)*(descA->mt-n)*(descA->mt-n)
 
-BODY [type=CUDA device=%{ return n; %}
-      A1.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      A2.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      V.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      T.size=%{ return descT->mb*descT->nb*parsec_datadist_getsizeoftype(descT->mtype);%}
-      A1.dc=ddescA A2.dc=ddescA V.dc=ddescA T.dc=ddescT
-      stage_in=dplasma_cuda_lapack_stage_in
-      stage_out=dplasma_cuda_lapack_stage_out]
+BODY [type=CUDA device=%{ return n; %}]
 {
     dplasma_complex64_t *WORK, *WORKC;
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : descA->mb;
     int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : descA->nb;
-    int ldak_A1 = descA->mb;
-    int ldam_A2 = descA->mb;
-    int ldam_V  = descA->mb;
-    int ldam_T  = descT->mb;
+    int ldak_A1 = LDA(ddescA, A1);
+    int ldam_A2 = LDA(ddescA, A2);
+    int ldam_V  = LDA(ddescA, V);
+    int ldam_T  = LDA(ddescT, T);
     int rc;
     dplasma_cuda_handles_t *handles;
 
@@ -487,22 +480,15 @@ BODY [type=CUDA device=%{ return n; %}
 }
 END
 
-BODY [type=HIP device=%{ return n; %}
-      A1.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      A2.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      V.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      T.size=%{ return descT->mb*descT->nb*parsec_datadist_getsizeoftype(descT->mtype);%}
-      A1.dc=ddescA A2.dc=ddescA V.dc=ddescA T.dc=ddescT
-      stage_in=dplasma_hip_lapack_stage_in
-      stage_out=dplasma_hip_lapack_stage_out]
+BODY [type=HIP device=%{ return n; %}]
 {
     dplasma_complex64_t *WORK, *WORKC;
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : descA->mb;
     int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : descA->nb;
-    int ldak_A1 = descA->mb;
-    int ldam_A2 = descA->mb;
-    int ldam_V  = descA->mb;
-    int ldam_T  = descT->mb;
+    int ldak_A1 = LDA(ddescA, A1);
+    int ldam_A2 = LDA(ddescA, A2);
+    int ldam_V  = LDA(ddescA, V);
+    int ldam_T  = LDA(ddescT, T);
     int rc;
     dplasma_hip_handles_t *handles;
 
