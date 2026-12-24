@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -77,9 +78,9 @@ dplasma_ztrsmpl_ptgpanel_New( const parsec_tiled_matrix_t *A,
     int nb = A->nb;
     int P = ((parsec_matrix_block_cyclic_t*)A)->grid.rows;
 
-    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
     dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)IPIV);
-    dplasma_data_collection_t * ddc_B    = dplasma_wrap_data_collection(B);
+    dplasma_data_collection_t * ddc_B    = dplasma_wrap_gpu_data_collection(B);
 
     parsec_ztrsmpl_ptgpanel = parsec_ztrsmpl_ptgpanel_new(ddc_A, ddc_IPIV, ddc_B, P);
 
@@ -112,6 +113,19 @@ dplasma_ztrsmpl_ptgpanel_New( const parsec_tiled_matrix_t *A,
                                  PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_int_t, 2, nb, -1 );
 
+
+#if defined(DPLASMA_HAVE_CUDA)
+    parsec_ztrsmpl_ptgpanel->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    parsec_ztrsmpl_ptgpanel->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    parsec_ztrsmpl_ptgpanel->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    parsec_ztrsmpl_ptgpanel->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
 
     return (parsec_taskpool_t*)parsec_ztrsmpl_ptgpanel;
 }

@@ -240,6 +240,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # tile multiples, so the partial tiles take the device path too.
     dplasma_add_test(geqrf              geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # LU with partial pivoting: the trailing GEMMs and the TRSMs of the swapped
+    # rows, of the factorization and of the solve, run on the device.
+    dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 1gpu_cuda_shm -N 1940 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 2gpu_cuda_shm -N 1940 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -264,6 +268,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    # LU with partial pivoting: the trailing GEMMs and the TRSMs of the swapped
+    # rows, of the factorization and of the solve, run on the device.
+    dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 1gpu_hip_shm -N 1940 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_ptgpanel     getrf_ptgpanel 2gpu_hip_shm -N 1940 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_HIP)
 
 

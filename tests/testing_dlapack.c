@@ -4,6 +4,7 @@
  * Exercise the layout used by ScaLAPACK without requiring BLACS. The
  * leading dimension, tile pitch and size of the final tile all differ.
  */
+#include <float.h>
 #include "common.h"
 #include "parsec/mca/device/device.h"
 
@@ -20,6 +21,42 @@ static int compare(const char *operation, const double *actual, const double *re
                 return 1;
             }
         }
+    }
+    return 0;
+}
+
+/* Backward error of matrix * solution = rhs, and padding rows of solution
+ * unchanged. */
+static int check_solve(const char *operation, const double *matrix, const double *solution,
+                       const double *rhs, int order, int stride)
+{
+    size_t bytes = (size_t)stride * order * sizeof(double);
+    double *residual = malloc(bytes);
+    double norm_residual = 0., norm_matrix = 0., norm_solution = 0.;
+    memcpy(residual, rhs, bytes);
+    cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, order, order, order, 1.,
+                matrix, stride, solution, stride, -1., residual, stride);
+    for(int j = 0; j < order; ++j) {
+        for(int i = 0; i < stride; ++i) {
+            size_t index = (size_t)j * stride + i;
+            if( i >= order ) {
+                if( solution[index] != rhs[index] ) {
+                    fprintf(stderr, "%s(%d,%d): padding changed to %.17g\n", operation, i, j, solution[index]);
+                    free(residual);
+                    return 1;
+                }
+                continue;
+            }
+            norm_residual = fmax(norm_residual, fabs(residual[index]));
+            norm_matrix   = fmax(norm_matrix,   fabs(matrix[index]));
+            norm_solution = fmax(norm_solution, fabs(solution[index]));
+        }
+    }
+    free(residual);
+    double error = norm_residual / (norm_matrix * norm_solution * order * DBL_EPSILON);
+    if( !isfinite(error) || error > 60. ) {
+        fprintf(stderr, "%s: backward error %g\n", operation, error);
+        return 1;
     }
     return 0;
 }
@@ -82,6 +119,18 @@ int main(int argc, char **argv)
     cblas_dtrsm(CblasColMajor, CblasRight, CblasLower, CblasTrans, CblasNonUnit,
                 order, order, 1., reference[0], stride, reference[1], stride);
     failed |= compare("trsm", rhs.mat, reference[1], order, stride);
+
+    /* LU with partial pivoting of product, then product X = rhs solved in
+     * place. The trailing updates of both run on the device. */
+    PASTE_CODE_ALLOCATE_MATRIX(pivots, 1,
+        parsec_matrix_block_cyclic, (&pivots, PARSEC_MATRIX_INTEGER, PARSEC_MATRIX_TILE,
+                                     0, 1, block, 1, order, 0, 0, 1, order, 1, 1, 1, 1, 0, 0));
+    failed |= dplasma_dgetrf_ptgpanel(parsec, &product.super, &pivots.super);
+    failed |= dplasma_dtrsmpl_ptgpanel(parsec, &product.super, &pivots.super, &rhs.super);
+    failed |= dplasma_dtrsm(parsec, dplasmaLeft, dplasmaUpper, dplasmaNoTrans, dplasmaNonUnit,
+                            1., &product.super, &rhs.super);
+    failed |= check_solve("getrf_ptgpanel", reference[2], rhs.mat, reference[1], order, stride);
+    PASTE_CODE_FREE_MATRIX(pivots);
 
     if( iparam[IPARAM_NGPUS] > 0 ) {
         uint64_t gpu_tasks = 0;
