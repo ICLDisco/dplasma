@@ -104,6 +104,7 @@ int main(int argc, char ** argv)
 
     if(!check) {
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, Aseed);
+        PASTE_CODE_REGISTER_MATRIX(dcA);
         for(int t = 0; t < nruns; t++) {
             PASTE_CODE_ENQUEUE_PROGRESS_DESTRUCT_KERNEL(parsec, zgeru,
                 (alpha, (parsec_tiled_matrix_t *)&dcX, (parsec_tiled_matrix_t *)&dcY,
@@ -130,6 +131,7 @@ int main(int argc, char ** argv)
             int info;
             dplasma_zlacpy( parsec, dplasmaUpperLower,
                             (parsec_tiled_matrix_t *)&dcA0, (parsec_tiled_matrix_t *)&dcA );
+            PASTE_CODE_REGISTER_MATRIX(dcA);
             if( dplasmaTrans == transes[t] ) {
                 PASTE_CODE_ENQUEUE_PROGRESS_DESTRUCT_KERNEL(parsec, zgeru,
                     (alpha, (parsec_tiled_matrix_t *)&dcX, (parsec_tiled_matrix_t *)&dcY,
