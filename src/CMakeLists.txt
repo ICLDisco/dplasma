@@ -22,6 +22,7 @@ set(EXTRA_SOURCES
   dplasmaaux.c
   dplasma_hqr.c
   dplasma_hqr_dbg.c
+  dplasma_laswp.c
   dplasma_systolic_qr.c
   map2_wrapper.c
   butterfly_map.c
@@ -35,7 +36,7 @@ endif()
 if( DPLASMA_HAVE_CUDA )
   list(APPEND EXTRA_SOURCES dplasmaaux_cuda.c cuda/lapack_cuda_stage_in.c)
   if( DPLASMA_HAVE_CUDA_KERNELS )
-    list(APPEND EXTRA_SOURCES cuda/dplasma_cuda_lacpy.cu)
+    list(APPEND EXTRA_SOURCES cuda/dplasma_cuda_lacpy.cu cuda/dplasma_cuda_laswp.cu)
   endif()
 endif()
 if( DPLASMA_HAVE_HIP )

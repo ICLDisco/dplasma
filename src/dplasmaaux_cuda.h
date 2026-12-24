@@ -70,6 +70,13 @@ int dplasma_cuda_lacpy(int uplo, int m, int n, size_t elem_size,
                        const void *A, int lda, void *B, int ldb,
                        cudaStream_t stream);
 
+/* Device version of dplasma_laswp_rows(), the map being in device memory.
+ * Returns 0 once the copy is queued on the stream, -1 otherwise. */
+int dplasma_cuda_laswp_rows(int mode, const int *map, int mb, int ntop, int lo, int hi,
+                            int ncols, size_t elem_size,
+                            const void *src, int lds, void *dst, int ldd,
+                            cudaStream_t stream);
+
 #define DPLASMA_CUBLAS_CHECK_STATUS( STR, STATUS, CODE )                     \
     do {                                                                     \
         cublasStatus_t __cublas_status = (cublasStatus_t) (STATUS);          \
