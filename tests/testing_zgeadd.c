@@ -33,7 +33,7 @@ int main(int argc, char ** argv)
 {
     parsec_context_t* parsec;
     int iparam[IPARAM_SIZEOF];
-    int info_solution = 0;
+    int info_solution = 0, ret = 0;
     int Aseed = 3872;
     int Cseed = 2873;
     int tA, u, Am, An;
@@ -49,7 +49,6 @@ int main(int argc, char ** argv)
     /* Set defaults for non argv iparams */
     iparam_default_gemm(iparam);
     iparam_default_ibnbmb(iparam, 0, 200, 200);
-    iparam[IPARAM_NGPUS] = DPLASMA_ERR_NOT_SUPPORTED;
 
     /* Initialize PaRSEC */
     parsec = setup_parsec(argc, argv, iparam);
@@ -123,6 +122,7 @@ int main(int argc, char ** argv)
                                                beta,  M,  N,
                                                (parsec_tiled_matrix_t *)&dcC0,
                                                (parsec_tiled_matrix_t *)&dcC );
+            ret |= info_solution;
             if ( rank == 0 ) {
                 if (info_solution == 0) {
                     printf(" ---- TESTING ZTRADD (%s, %s) ...... PASSED !\n",
@@ -188,6 +188,7 @@ int main(int argc, char ** argv)
                                            beta,  M,  N,
                                            (parsec_tiled_matrix_t *)&dcC0,
                                            (parsec_tiled_matrix_t *)&dcC );
+        ret |= info_solution;
         if ( rank == 0 ) {
             if (info_solution == 0) {
                 printf(" ---- TESTING ZGEADD (%s) ...... PASSED !\n",
@@ -208,7 +209,7 @@ int main(int argc, char ** argv)
 
     cleanup_parsec(parsec, iparam);
 
-    return info_solution;
+    return ret;
 }
 
 
