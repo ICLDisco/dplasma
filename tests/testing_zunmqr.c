@@ -70,11 +70,13 @@ int main(int argc, char ** argv)
     if(loud > 3) printf("Done\n");
 
     if(loud > 3) printf("+++ Generate Q ... ");
+    if( gpus > 0 )
+        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., &dcQ.super );
+    PASTE_CODE_REGISTER_MATRIX(dcQ);
     dplasma_zungqr( parsec,
                     (parsec_tiled_matrix_t *)&dcA,
                     (parsec_tiled_matrix_t *)&dcT,
                     (parsec_tiled_matrix_t *)&dcQ);
-    PASTE_CODE_REGISTER_MATRIX(dcQ);
     if(loud > 3) printf("Done\n");
 
     for (s=0; s<2; s++) {

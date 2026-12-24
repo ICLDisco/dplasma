@@ -124,6 +124,7 @@ foreach(prec ${DPLASMA_PRECISIONS} )
 
     # QR / LQ
     dplasma_add_test(geqrf              gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
+    dplasma_add_test(geqrf_rd           gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
     dplasma_add_test(gelqf              gemm    shm -M 287 -N 383 -K 97 -t 56 ${OPTIONS})
     if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
       dplasma_add_test(unmqr            gemm    shm -M 487 -N 283 -K 97 -t 56 ${OPTIONS})
@@ -180,6 +181,16 @@ foreach(prec ${DPLASMA_PRECISIONS} )
   dplasma_add_test(gemm_dtd             gemm    shm -M 106 -N 283 -K 97 -t 56 ${OPTIONS})
 
   # GPU tests
+  if(prec STREQUAL "d")
+    dplasma_add_test(lapack "" shm -N 509 -t 128 ${OPTIONS})
+    foreach(backend cuda hip)
+      string(TOUPPER "${backend}" backend_upper)
+      if(DPLASMA_HAVE_${backend_upper})
+        dplasma_add_test(lapack lapack 1gpu_${backend}_shm -N 1021 -t 128 ${OPTIONS} -g 1
+          -- --mca device_${backend}_memory_number_of_blocks 48)
+      endif()
+    endforeach()
+  endif()
   if (DPLASMA_HAVE_CUDA)
     dplasma_add_gpu_probe(cuda)
     dplasma_add_test(potrf              potrf   1gpu_cuda_shm -N 3200 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
@@ -230,6 +241,22 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # tile multiples, so the partial tiles take the device path too.
     dplasma_add_test(geqrf              geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf_rd           geqrf   1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # Q from QR applied or built on a device: the TS updates (ztsmqr) run there,
+    # the TT updates of the hqr and systolic trees stay on the CPU.
+    if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
+      dplasma_add_test(unmqr            unmqr     1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+      dplasma_add_test(unmqr_hqr        unmqr_hqr 1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+      dplasma_add_test(unmqr_hqr        unmqr_hqr 2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    else()
+      dplasma_add_test(ormqr            ormqr     1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+      dplasma_add_test(ormqr_hqr        ormqr_hqr 1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+      dplasma_add_test(ormqr_hqr        ormqr_hqr 2gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    endif()
+    dplasma_add_test(geqrf_hqr          geqrf_hqr 1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf_systolic     geqrf_systolic 1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # Every panel through QR, so its TS updates and those of the solve run on the device.
+    dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_cuda_qronly_shm -N 1940 -t 320 --criteria=4 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -254,6 +281,22 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf_rd           geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    # Q from QR applied or built on a device: the TS updates (ztsmqr) run there,
+    # the TT updates of the hqr and systolic trees stay on the CPU.
+    if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
+      dplasma_add_test(unmqr            unmqr     1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+      dplasma_add_test(unmqr_hqr        unmqr_hqr 1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+      dplasma_add_test(unmqr_hqr        unmqr_hqr 2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    else()
+      dplasma_add_test(ormqr            ormqr     1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+      dplasma_add_test(ormqr_hqr        ormqr_hqr 1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+      dplasma_add_test(ormqr_hqr        ormqr_hqr 2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    endif()
+    dplasma_add_test(geqrf_hqr          geqrf_hqr 1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geqrf_systolic     geqrf_systolic 1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    # Every panel through QR, so its TS updates and those of the solve run on the device.
+    dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_hip_qronly_shm -N 1940 -t 320 --criteria=4 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_HIP)
 
 
@@ -315,6 +358,7 @@ if( MPI_C_FOUND )
 
     # QR / LQ
     dplasma_add_test(geqrf              gemm mpi:${PROCS} -M 487 -N 283 -K 97 -t 19 ${OPTIONS})
+    dplasma_add_test(geqrf_rd           gemm mpi:${PROCS} -M 487 -N 283 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(geqrf_dtd          gemm mpi:${PROCS} -M 487 -N 283 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(gelqf              gemm mpi:${PROCS} -M 287 -N 383 -K 97 -t 19 ${OPTIONS})
     if ( ${prec} STREQUAL "c" OR ${prec} STREQUAL "z" )
