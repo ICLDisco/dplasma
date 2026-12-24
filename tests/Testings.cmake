@@ -257,6 +257,11 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(geqrf_systolic     geqrf_systolic 1gpu_cuda_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     # Every panel through QR, so its TS updates and those of the solve run on the device.
     dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_cuda_qronly_shm -N 1940 -t 320 --criteria=4 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # Every panel through LU, so its TRSM and GEMM, and the GEMM of the solve, run on
+    # the device; then a random mix (-a is the percentage of LU panels), so LU and QR
+    # steps hand tiles to each other.
+    dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_cuda_luonly_shm -N 1940 -t 320 --criteria=3 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_cuda_random_shm -N 1940 -t 320 --criteria=5 -a 50 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -297,6 +302,11 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(geqrf_systolic     geqrf_systolic 1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     # Every panel through QR, so its TS updates and those of the solve run on the device.
     dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_hip_qronly_shm -N 1940 -t 320 --criteria=4 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    # Every panel through LU, so its TRSM and GEMM, and the GEMM of the solve, run on
+    # the device; then a random mix (-a is the percentage of LU panels), so LU and QR
+    # steps hand tiles to each other.
+    dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_hip_luonly_shm -N 1940 -t 320 --criteria=3 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(getrf_qrf          getrf_qrf 1gpu_hip_random_shm -N 1940 -t 320 --criteria=5 -a 50 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_HIP)
 
 
