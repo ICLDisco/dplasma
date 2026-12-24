@@ -10,6 +10,17 @@
 static const dplasma_enum_t lacpy_uplos[3]   = { dplasmaUpperLower, dplasmaUpper, dplasmaLower };
 static const char          *lacpy_uplostr[3] = { "UpperLower", "Upper", "Lower" };
 
+static uint64_t
+gpu_tasks(void)
+{
+    uint64_t total = 0;
+    for( unsigned int i = 0; i < parsec_nb_devices; ++i ) {
+        if( parsec_mca_device_is_gpu(i) )
+            total += parsec_mca_device_get(i)->executed_tasks;
+    }
+    return total;
+}
+
 static void
 run_zlacpy( parsec_context_t *parsec, dplasma_enum_t uplo,
             parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B, int cpu_only )
@@ -32,10 +43,17 @@ run_zlacpy( parsec_context_t *parsec, dplasma_enum_t uplo,
 static int
 check_zlacpy( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
               parsec_tiled_matrix_t *A, parsec_tiled_matrix_t *B0,
-              parsec_tiled_matrix_t *B, parsec_tiled_matrix_t *Bref )
+              parsec_tiled_matrix_t *B, parsec_tiled_matrix_t *Bref, int expect_gpu )
 {
     run_zlacpy( parsec, dplasmaUpperLower, B0, B, 1 );
+    uint64_t before = gpu_tasks();
     run_zlacpy( parsec, uplo, A, B, 0 );
+    uint64_t executed = gpu_tasks() - before;
+    int wrong_device = (executed != 0) != expect_gpu;
+    if( wrong_device ) {
+        fprintf(stderr, "LACPY: expected %s, got %llu GPU tasks\n",
+                expect_gpu ? "GPU work" : "host-only copy", (unsigned long long)executed);
+    }
 
     if( PARSEC_MATRIX_LAPACK == B->storage ) {
         const dplasma_complex64_t *a  = ((parsec_matrix_block_cyclic_t *)A)->mat;
@@ -56,7 +74,7 @@ check_zlacpy( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
         if( loud > 2 ) {
             printf("  %ld elements of B differ from Bref\n", mismatches);
         }
-        return (0 == mismatches) ? 0 : 1;
+        return wrong_device || (0 != mismatches);
     }
 
     run_zlacpy( parsec, dplasmaUpperLower, B0, Bref, 1 );
@@ -67,7 +85,7 @@ check_zlacpy( parsec_context_t *parsec, int loud, dplasma_enum_t uplo,
     if( loud > 2 ) {
         printf("  ||B - Bref||_max = %e\n", Rnorm);
     }
-    return (0. == Rnorm) ? 0 : 1;
+    return wrong_device || (0. != Rnorm);
 }
 
 int main(int argc, char ** argv)
@@ -87,6 +105,18 @@ int main(int argc, char ** argv)
     PASTE_CODE_IPARAM_LOCALS(iparam);
 
     LDA = max(LDA, M);
+
+    int gpu = -1;
+    for( unsigned int i = 0; i < parsec_nb_devices; ++i ) {
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+        if( PARSEC_DEV_CUDA == parsec_mca_device_get(i)->type )
+            gpu = i;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+        if( PARSEC_DEV_HIP == parsec_mca_device_get(i)->type )
+            gpu = i;
+#endif
+    }
 
     for( int lapack = 0; lapack < 2; lapack++ ) {
         const char *layout = lapack ? "LAPACK" : "TILE";
@@ -119,18 +149,35 @@ int main(int argc, char ** argv)
 
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  Aseed );
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcB0, Bseed );
+        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., &dcB.super );
+        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., &dcBref.super );
+        PASTE_CODE_REGISTER_MATRIX(dcA);
+        PASTE_CODE_REGISTER_MATRIX(dcB0);
+        PASTE_CODE_REGISTER_MATRIX(dcB);
+        PASTE_CODE_REGISTER_MATRIX(dcBref);
 
-        for( int u = 0; u < 3; u++ ) {
-            int rc = check_zlacpy( parsec, (rank == 0) ? loud : 0, lacpy_uplos[u],
-                                   (parsec_tiled_matrix_t *)&dcA,
-                                   (parsec_tiled_matrix_t *)&dcB0,
-                                   (parsec_tiled_matrix_t *)&dcB,
-                                   (parsec_tiled_matrix_t *)&dcBref );
-            if( rank == 0 ) {
-                printf(" ---- TESTING ZLACPY (%s, %s) ...... %s\n",
-                       lacpy_uplostr[u], layout, (0 == rc) ? "PASSED !" : "FAILED !");
+        /* Registration alone must not offload. On one rank also exercise
+         * source-only and destination-only affinity, one per layout. */
+        int test_gpu = (gpu >= 0 && nodes == 1);
+        for( int bound = 0; bound <= test_gpu; ++bound ) {
+            if( bound ) {
+                parsec_tiled_matrix_t *preferred = lapack ? &dcB.super : &dcA.super;
+                for( int i = 0; i < preferred->nb_local_tiles; ++i ) {
+                    if( NULL != preferred->data_map[i] )
+                        parsec_advise_data_on_device(preferred->data_map[i], gpu,
+                                                     PARSEC_DEV_DATA_ADVICE_PREFERRED_DEVICE);
+                }
             }
-            info |= rc;
+            for( int u = 0; u < 3; u++ ) {
+                int rc = check_zlacpy( parsec, (rank == 0) ? loud : 0, lacpy_uplos[u],
+                                       &dcA.super, &dcB0.super, &dcB.super, &dcBref.super, bound );
+                if( rank == 0 ) {
+                    printf(" ---- TESTING ZLACPY (%s, %s, %s) ...... %s\n",
+                           lacpy_uplostr[u], layout, bound ? "GPU" : "host",
+                           (0 == rc) ? "PASSED !" : "FAILED !");
+                }
+                info |= rc;
+            }
         }
 
         PASTE_CODE_FREE_MATRIX(dcBref);
