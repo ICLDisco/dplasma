@@ -483,7 +483,7 @@ BODY [type=CUDA device=%{ return n; %}
                               T  /* descT(m,k) */, ldam_T,
                               WORK,  ib,
                               WORKC, descA->mb,
-                              handles->cublas_handle, parsec_body.stream );
+                              handles->cublas_handle, cuda_stream->cuda_stream );
 
     if( DPLASMA_SUCCESS != rc ) {
         return PARSEC_HOOK_RETURN_ERROR;
@@ -521,7 +521,7 @@ BODY [type=HIP device=%{ return n; %}
                              T  /* descT(m,k) */, ldam_T,
                              WORK,  ib,
                              WORKC, descA->mb,
-                             handles->hipblas_handle, parsec_body.stream );
+                             handles->hipblas_handle, hip_stream->hip_stream );
 
     if( DPLASMA_SUCCESS != rc ) {
         return PARSEC_HOOK_RETURN_ERROR;

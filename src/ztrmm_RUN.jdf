@@ -164,7 +164,7 @@ BODY [type=CUDA]
 
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+    cublasSetStream( handles->cublas_handle, cuda_stream->cuda_stream );
     status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, dplasma_cublas_op(trans),
                  tempmm, tempnn, descB->mb,
                  &lalpha, A, lda,
