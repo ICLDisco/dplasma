@@ -102,6 +102,7 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # a view that ends in the middle of a tile, of a matrix that goes on after it
     dplasma_add_test(geadd_sub          lange   shm -M 106 -N 283 -t 56 ${OPTIONS})
     dplasma_add_test(lacpy              lange   shm -M 287 -N 283 -t 56 ${OPTIONS})
+    dplasma_add_test(geadd              lange   shm -M 287 -N 283 -t 56 ${OPTIONS})
     # Need to add testings on zlaset, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory
@@ -244,6 +245,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # The device copy, in both layouts. M and N are not tile multiples and differ,
     # so the triangular copy also meets rectangular diagonal tiles.
     dplasma_add_test(lacpy              lacpy   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   2gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -267,6 +270,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(gemm_dtd           gemm_dtd 2gpu_hip_shm -M 1300 -N 970 -K 650 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
     dplasma_add_test(lacpy              lacpy   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   2gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_HIP)
@@ -301,7 +306,8 @@ if( MPI_C_FOUND )
     dplasma_add_test(lange              print mpi:${PROCS} -M 287 -N 283 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(lanm2              print mpi:${PROCS} -M 287 -N 283 -K 97 -t 19 ${OPTIONS})
 
-    # Need to add testings on zlacpy, zlaset, zgeadd, zlascal, zger, (zlaswp?)
+    dplasma_add_test(geadd              lange mpi:${PROCS} -M 287 -N 283 -t 19 ${OPTIONS})
+    # Need to add testings on zlacpy, zlaset, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory
     dplasma_add_test(trmm               lange mpi:${PROCS} -M 106 -N 150 -K 97 -t 19 ${OPTIONS})

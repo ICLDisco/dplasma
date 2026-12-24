@@ -2,12 +2,14 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> c d s
  *
  */
 
+#include <string.h>
 #include "dplasma.h"
 #include "dplasma/types.h"
 #include "cores/dplasma_zcores.h"
@@ -19,6 +21,8 @@ typedef struct ztradd_args_s {
     dplasma_enum_t       trans;
     dplasma_complex64_t alpha;
     dplasma_complex64_t beta;
+    int cuda_handles_infokey;
+    int hip_handles_infokey;
 } ztradd_args_t;
 
 static int
@@ -52,6 +56,85 @@ dplasma_ztradd_operator( parsec_execution_stream_t *es,
     return CORE_ztradd( uplo, trans, tempmm, tempnn,
                                 alpha, A, ldam, beta, B, ldbm );
 }
+
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+/* Full tiles go to geam, in place on B. The triangle of a diagonal tile needs
+ * the tradd kernel, built only with the CUDA kernels (or for HIP). */
+static int
+dplasma_ztradd_gpu_operator( parsec_device_gpu_module_t *gpu_device,
+                             parsec_gpu_exec_stream_t *gpu_stream,
+                             const parsec_tiled_matrix_t *descA,
+                             const parsec_tiled_matrix_t *descB,
+                             const void *A, void *B,
+                             int uplo, int m, int n,
+                             void *args )
+{
+    ztradd_args_t *_args = (ztradd_args_t*)args;
+    dplasma_enum_t trans = _args->trans;
+    int tempmm = ((m)==((descB->mt)-1)) ? ((descB->m)-(m*(descB->mb))) : (descB->mb);
+    int tempnn = ((n)==((descB->nt)-1)) ? ((descB->n)-(n*(descB->nb))) : (descB->nb);
+    int ldam = (trans == dplasmaNoTrans) ? BLKLDD( descA, m ) : BLKLDD( descA, n );
+    int ldbm = BLKLDD( descB, m );
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    const int is_complex = 1;
+#else
+    const int is_complex = 0;
+#endif
+
+#if defined(DPLASMA_HAVE_CUDA)
+    if( PARSEC_DEV_CUDA == gpu_device->super.type ) {
+        cudaStream_t stream = ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream;
+        if( dplasmaUpperLower != uplo ) {
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+            return dplasma_cuda_tradd( uplo, trans, tempmm, tempnn,
+                                       sizeof(dplasma_complex64_t), is_complex,
+                                       &_args->alpha, A, ldam, &_args->beta, B, ldbm, stream );
+#else
+            return -1;
+#endif
+        }
+        dplasma_cuda_handles_t *handles = parsec_info_get( &gpu_stream->infos, _args->cuda_handles_infokey );
+        cublasStatus_t status;
+        if( NULL == handles ) return -1;
+        /* The BLAS may load the scalars with aligned vector moves. */
+        cuDoubleComplex alpha, beta;
+        memcpy( &alpha, &_args->alpha, sizeof(alpha) );
+        memcpy( &beta,  &_args->beta,  sizeof(beta)  );
+        cublasSetStream( handles->cublas_handle, stream );
+        status = cublasZgeam( handles->cublas_handle,
+                              dplasma_cublas_op( trans ), CUBLAS_OP_N, tempmm, tempnn,
+                              (const cuDoubleComplex*)&alpha, (const cuDoubleComplex*)A, ldam,
+                              (const cuDoubleComplex*)&beta,  (const cuDoubleComplex*)B, ldbm,
+                              (cuDoubleComplex*)B, ldbm );
+        return (CUBLAS_STATUS_SUCCESS == status) ? 0 : -1;
+    }
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( PARSEC_DEV_HIP == gpu_device->super.type ) {
+        hipStream_t stream = ((parsec_hip_exec_stream_t*)gpu_stream)->hip_stream;
+        if( dplasmaUpperLower != uplo ) {
+            return dplasma_hip_tradd( uplo, trans, tempmm, tempnn,
+                                      sizeof(dplasma_complex64_t), is_complex,
+                                      &_args->alpha, A, ldam, &_args->beta, B, ldbm, stream );
+        }
+        dplasma_hip_handles_t *handles = parsec_info_get( &gpu_stream->infos, _args->hip_handles_infokey );
+        hipblasStatus_t status;
+        if( NULL == handles ) return -1;
+        hipblasDoubleComplex alpha, beta;
+        memcpy( &alpha, &_args->alpha, sizeof(alpha) );
+        memcpy( &beta,  &_args->beta,  sizeof(beta)  );
+        hipblasSetStream( handles->hipblas_handle, stream );
+        status = hipblasZgeam( handles->hipblas_handle,
+                               dplasma_hipblas_op( trans ), HIPBLAS_OP_N, tempmm, tempnn,
+                               (const hipblasDoubleComplex*)&alpha, (const hipblasDoubleComplex*)A, ldam,
+                               (const hipblasDoubleComplex*)&beta,  (const hipblasDoubleComplex*)B, ldbm,
+                               (hipblasDoubleComplex*)B, ldbm );
+        return (HIPBLAS_STATUS_SUCCESS == status) ? 0 : -1;
+    }
+#endif
+    return -1;
+}
+#endif  /* defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP) */
 
 /**
  *******************************************************************************
@@ -126,9 +209,24 @@ dplasma_ztradd_New( dplasma_enum_t uplo, dplasma_enum_t trans,
     args->trans = trans;
     args->alpha = alpha;
     args->beta  = beta;
+    args->cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+    args->hip_handles_infokey  = PARSEC_INFO_ID_UNDEFINED;
 
-    return dplasma_map2_New( uplo, trans, A, B,
-                             dplasma_ztradd_operator, (void *)args );
+    parsec_taskpool_t *tp = dplasma_map2_New( uplo, trans, A, B,
+                                              dplasma_ztradd_operator, (void *)args );
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#if defined(DPLASMA_HAVE_CUDA)
+    args->cuda_handles_infokey = parsec_info_lookup( &parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL );
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    args->hip_handles_infokey = parsec_info_lookup( &parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL );
+#endif
+#if defined(DPLASMA_HAVE_CUDA) && !defined(DPLASMA_HAVE_CUDA_KERNELS)
+    if( dplasmaUpperLower == uplo )
+#endif
+        dplasma_map2_set_gpu_operator( tp, dplasma_ztradd_gpu_operator );
+#endif
+    return tp;
 }
 
 /**

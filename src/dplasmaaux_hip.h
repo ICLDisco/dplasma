@@ -60,6 +60,15 @@ int dplasma_hip_lacpy(int uplo, int m, int n, size_t elem_size,
                       const void *A, int lda, void *B, int ldb,
                       hipStream_t stream);
 
+/* B = alpha * op(A) + beta * B on the uplo part of an m-by-n B, op(A) as in
+ * CORE_ztradd; alpha and beta point to host scalars of the element type.
+ * Returns 0 once the update is queued on the stream, -1 otherwise. */
+int dplasma_hip_tradd(int uplo, int trans, int m, int n,
+                      size_t elem_size, int is_complex,
+                      const void *alpha, const void *A, int lda,
+                      const void *beta, void *B, int ldb,
+                      hipStream_t stream);
+
 #define DPLASMA_ROCBLAS_CHECK_ERROR(STR, ERROR, CODE) \
     do { \
         rocblas_status __error = (rocblas_status) (ERROR); \
