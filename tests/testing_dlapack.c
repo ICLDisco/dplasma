@@ -125,6 +125,7 @@ int main(int argc, char **argv)
     PASTE_CODE_ALLOCATE_MATRIX(pivots, 1,
         parsec_matrix_block_cyclic, (&pivots, PARSEC_MATRIX_INTEGER, PARSEC_MATRIX_TILE,
                                      0, 1, block, 1, order, 0, 0, 1, order, 1, 1, 1, 1, 0, 0));
+    PASTE_CODE_REGISTER_MATRIX(pivots);
     failed |= dplasma_dgetrf_ptgpanel(parsec, &product.super, &pivots.super);
     failed |= dplasma_dtrsmpl_ptgpanel(parsec, &product.super, &pivots.super, &rhs.super);
     failed |= dplasma_dtrsm(parsec, dplasmaLeft, dplasmaUpper, dplasmaNoTrans, dplasmaNonUnit,
