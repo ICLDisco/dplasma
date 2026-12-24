@@ -202,7 +202,8 @@ static void zpotrf_ztrsm_recursive_cb(parsec_taskpool_t* tp, const parsec_recurs
 /**************************************************
  *               zpotrf_L: CPU                    *
  **************************************************/
-static int zpotrf_L_potrf_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_potrf_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
     int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
@@ -216,11 +217,12 @@ static int zpotrf_L_potrf_cpu(parsec_execution_stream_t *es, parsec_task_t *task
     printlog("CORE_zpotrf( %d )\n\t( %s, %d, A(%d,%d)[%p], ldak %d) return info = %d\n",
              k,
              &dplasma_lapack_const(uplo), tempkm, k, k, T, ldak, iinfo );
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_trsm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_trsm_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
     int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
@@ -239,11 +241,12 @@ static int zpotrf_L_trsm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
              tempmm, descA->nb,
              1.0, k, k, T, ldak,
                   m, k, C, ldam);
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_herk_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_herk_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
     int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
@@ -260,11 +263,12 @@ static int zpotrf_L_herk_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
              tempmm, descA->mb,
              -1.0, m, k, A, ldam_A,
               1.0, m, m, T, ldam_T);
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
     int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
@@ -285,14 +289,15 @@ static int zpotrf_L_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
              -1.0, m, k, A, ldam_A,
                    n, k, B, ldan_B,
               1.0, m, n, C, ldam_C);
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
 /**************************************************
  *               zpotrf_U: CPU                    *
  **************************************************/
-static int zpotrf_U_potrf_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_potrf_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
     int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
@@ -307,11 +312,12 @@ static int zpotrf_U_potrf_cpu(parsec_execution_stream_t *es, parsec_task_t *task
     printlog("CORE_zpotrf( %d )\n\t( %s, %d, A(%d,%d)[%p], %d) return info = %d\n",
              k,
              &dplasma_lapack_const(uplo), tempkn, k, k, T, ldak, iinfo );
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_trsm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_trsm_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
     int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
@@ -330,11 +336,12 @@ static int zpotrf_U_trsm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
              descA->mb, tempnn,
              1.0, k, k, T, ldak_T,
                   k, n, C, ldak_C);
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_herk_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_herk_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
     int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
@@ -352,11 +359,12 @@ static int zpotrf_U_herk_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
              tempnn, descA->mb,
              -1.0, k, n, A, ldak,
               1.0, n, n, T, ldan);
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
     int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
@@ -377,7 +385,7 @@ static int zpotrf_U_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
              -1.0, k, m, A, ldak_A,
                    k, n, B, ldak_B,
               1.0, m, n, C, ldam_C);
-    (void)es;
+    (void)es; (void)args;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
@@ -385,11 +393,12 @@ static int zpotrf_U_gemm_cpu(parsec_execution_stream_t *es, parsec_task_t *task)
 /**************************************************
  *               zpotrf_L: RECURSIVE              *
  **************************************************/
-static int zpotrf_L_potrf_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_potrf_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                    const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
     int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
-    (void)es;
+    (void)es; (void)args;
 
     if (tempkm > smallnb)
     {
@@ -413,11 +422,12 @@ static int zpotrf_L_potrf_recursive(parsec_execution_stream_t *es, parsec_task_t
     return PARSEC_HOOK_RETURN_NEXT;
 }
 
-static int zpotrf_L_trsm_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_trsm_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                   const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
     int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    (void)es;
+    (void)es; (void)args;
 
     if ( (tempmm > smallnb) || (descA->nb > smallnb) )
     {
@@ -449,11 +459,12 @@ static int zpotrf_L_trsm_recursive(parsec_execution_stream_t *es, parsec_task_t 
     return PARSEC_HOOK_RETURN_NEXT;
 }
 
-static int zpotrf_L_herk_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_herk_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                   const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
     int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
-    (void)es;
+    (void)es; (void)args;
 
     if ( (tempmm > smallnb) || (descA->nb > smallnb) )
     {
@@ -482,11 +493,12 @@ static int zpotrf_L_herk_recursive(parsec_execution_stream_t *es, parsec_task_t 
     return PARSEC_HOOK_RETURN_NEXT;
 }
 
-static int zpotrf_L_gemm_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_gemm_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                   const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
     int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    (void)es;
+    (void)es; (void)args;
 
     if ( (tempmm > smallnb) || (descA->nb > smallnb) )
     {
@@ -527,11 +539,12 @@ static int zpotrf_L_gemm_recursive(parsec_execution_stream_t *es, parsec_task_t 
 /**************************************************
  *               zpotrf_U: RECURSIVE              *
  **************************************************/
-static int zpotrf_U_potrf_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_potrf_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                    const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
     int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
-    (void)es;
+    (void)es; (void)args;
 
     if (tempkn > smallnb)
     {
@@ -555,11 +568,12 @@ static int zpotrf_U_potrf_recursive(parsec_execution_stream_t *es, parsec_task_t
     return PARSEC_HOOK_RETURN_NEXT;
 }
 
-static int zpotrf_U_trsm_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_trsm_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                   const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
     int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
-    (void)es;
+    (void)es; (void)args;
 
     if ( (tempnn > smallnb) || (descA->mb > smallnb) )
     {
@@ -591,11 +605,12 @@ static int zpotrf_U_trsm_recursive(parsec_execution_stream_t *es, parsec_task_t 
     return PARSEC_HOOK_RETURN_NEXT;
 }
 
-static int zpotrf_U_herk_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_herk_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                   const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
     int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
-    (void)es;
+    (void)es; (void)args;
 
     if ( (tempnn > smallnb) || (descA->mb > smallnb) )
     {
@@ -624,11 +639,12 @@ static int zpotrf_U_herk_recursive(parsec_execution_stream_t *es, parsec_task_t 
     return PARSEC_HOOK_RETURN_NEXT;
 }
 
-static int zpotrf_U_gemm_recursive(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_gemm_recursive(parsec_execution_stream_t *es, parsec_task_t *task,
+                                   const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
     int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
-    (void)es;
+    (void)es; (void)args;
 
     if ( (tempnn > smallnb) || (descA->mb > smallnb) )
     {
@@ -693,33 +709,38 @@ static int zpotrf_cuda_potrf(parsec_device_gpu_module_t *gpu_device,
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_potrf_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_potrf_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                               const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
     dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
+    (void)es;
     return zpotrf_cuda_potrf(gpu_device, LDA(ddescA, T), tempkm, T, uplo, cuda_workspaces_infokey, handles);
 }
 
-static int zpotrf_U_potrf_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_potrf_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                               const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
     dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
+    (void)es;
     return zpotrf_cuda_potrf(gpu_device, LDA(ddescA, T), tempkn, T, uplo, cuda_workspaces_infokey, handles);
 }
 
-static int zpotrf_L_trsm_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_trsm_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
     int ldak = LDA(ddescA, T);
     int ldam = LDA(ddescA, C);
@@ -739,15 +760,16 @@ static int zpotrf_L_trsm_cuda(parsec_execution_stream_t *es, parsec_task_t *task
                             tempmm, descA->nb,
                             &zone, T, ldak, C, ldam);
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_trsm_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_trsm_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempnn = n == descA->nt - 1 ? descA->n - n * descA->nb : descA->nb;
     int ldak_T = LDA(ddescA, T);
     int ldak_C = LDA(ddescA, C);
@@ -767,15 +789,16 @@ static int zpotrf_U_trsm_cuda(parsec_execution_stream_t *es, parsec_task_t *task
                             descA->mb, tempnn,
                             &zone, T, ldak_T, C, ldak_C);
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_herk_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_herk_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
     int ldam_A = LDA(ddescA, A);
     int ldam_T = LDA(ddescA, T);
@@ -793,15 +816,16 @@ static int zpotrf_L_herk_cuda(parsec_execution_stream_t *es, parsec_task_t *task
                              &mzone, A, ldam_A,
                              &zone, T, ldam_T);
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZherk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_herk_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_herk_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
     int ldak = LDA(ddescA, A);
     int ldan = LDA(ddescA, T);
@@ -819,15 +843,16 @@ static int zpotrf_U_herk_cuda(parsec_execution_stream_t *es, parsec_task_t *task
                              &mzone, A, ldak,
                              &zone, T, ldan);
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZherk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_gemm_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_gemm_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
 #if defined(PRECISION_z) || defined(PRECISION_c)
     cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
     cuDoubleComplex mzone = make_cuDoubleComplex(-1., 0.);
@@ -856,15 +881,16 @@ static int zpotrf_L_gemm_cuda(parsec_execution_stream_t *es, parsec_task_t *task
                                      (cuDoubleComplex*)B, ldan_B,
                              &zone,  (cuDoubleComplex*)C, ldam_C );
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_gemm_cuda(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_gemm_cuda(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
 #if defined(PRECISION_z) || defined(PRECISION_c)
     cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
     cuDoubleComplex mzone = make_cuDoubleComplex(-1., 0.);
@@ -901,7 +927,7 @@ static int zpotrf_U_gemm_cuda(parsec_execution_stream_t *es, parsec_task_t *task
                  -1.0, k, m, A, ldak_A,
                        k, n, B, ldak_B,
                   1.0, m, n, C, ldam_C);
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 #endif /* defined(DPLASMA_HAVE_CUDA) */
@@ -930,33 +956,38 @@ static int zpotrf_hip_potrf(parsec_device_gpu_module_t *gpu_device,
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_potrf_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_potrf_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
     dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
+    (void)es;
     return zpotrf_hip_potrf(gpu_device, LDA(ddescA, T), tempkm, T, uplo, hip_workspaces_infokey, handles);
 }
 
-static int zpotrf_U_potrf_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_potrf_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                              const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
     dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
     assert(NULL != handles);
+    (void)es;
     return zpotrf_hip_potrf(gpu_device, LDA(ddescA, T), tempkn, T, uplo, hip_workspaces_infokey, handles);
 }
 
-static int zpotrf_L_trsm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_trsm_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
     int ldak = LDA(ddescA, T);
     int ldam = LDA(ddescA, C);
@@ -975,15 +1006,16 @@ static int zpotrf_L_trsm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
                                  tempmm, descA->nb,
                                  &zone, T, ldak, C, ldam);
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_trsm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_trsm_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempnn = n == descA->nt - 1 ? descA->n - n * descA->nb : descA->nb;
     int ldak_T = LDA(ddescA, T);
     int ldak_C = LDA(ddescA, C);
@@ -1002,15 +1034,16 @@ static int zpotrf_U_trsm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
                                  descA->mb, tempnn,
                                  &zone, T, ldak_T, C, ldak_C);
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_herk_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_herk_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
     int ldam_A = LDA(ddescA, A);
     int ldam_T = LDA(ddescA, T);
@@ -1027,15 +1060,16 @@ static int zpotrf_L_herk_hip(parsec_execution_stream_t *es, parsec_task_t *task)
                                   &mzone, A, ldam_A,
                                   &zone, T, ldam_T);
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZherk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_herk_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_herk_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
     int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
     int ldak = LDA(ddescA, A );
     int ldan = LDA(ddescA, T );
@@ -1052,15 +1086,16 @@ static int zpotrf_U_herk_hip(parsec_execution_stream_t *es, parsec_task_t *task)
                                   &mzone, A, ldak,
                                   &zone, T, ldan);
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZherk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_L_gemm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_L_gemm_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
 #if defined(PRECISION_z) || defined(PRECISION_c)
     hipblasDoubleComplex zone  = {  1., 0. };
     hipblasDoubleComplex mzone = { -1., 0. };
@@ -1087,15 +1122,16 @@ static int zpotrf_L_gemm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
                                           B, ldan_B,
                                   &zone,  C, ldam_C );
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 
-static int zpotrf_U_gemm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
+static int zpotrf_U_gemm_hip(parsec_execution_stream_t *es, parsec_task_t *task,
+                             const parsec_body_args_t *args)
 {
     PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = (parsec_device_gpu_module_t*)task->selected_device;
-    parsec_gpu_exec_stream_t *gpu_stream = parsec_gpu_current_stream(es);
+    parsec_device_gpu_module_t *gpu_device = args->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = args->gpu.stream;
 #if defined(PRECISION_z) || defined(PRECISION_c)
     hipblasDoubleComplex zone  = {  1., 0. };
     hipblasDoubleComplex mzone = { -1., 0. };
@@ -1122,7 +1158,7 @@ static int zpotrf_U_gemm_hip(parsec_execution_stream_t *es, parsec_task_t *task)
                                           B, ldak_B,
                                   &zone,  C, ldam_C);
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)gpu_device;
+    (void)es; (void)gpu_device;
     return PARSEC_HOOK_RETURN_DONE;
 }
 #endif /* defined(DPLASMA_HAVE_HIP) */
