@@ -106,6 +106,7 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # include the tail, and overlapping views must still use one memmove.
     dplasma_add_test(lacpy              lacpy   regions_shm -M 287 -N 283 -t 56 -c 4 ${OPTIONS} -- --mca dplasma_lacpy_regions 3)
     dplasma_add_test(lacpy              lacpy   tiled_shm -M 283 -N 287 -t 56 -c 4 ${OPTIONS} -- --mca dplasma_lacpy_regions -1)
+    dplasma_add_test(geadd              lange   shm -M 287 -N 283 -t 56 ${OPTIONS})
     # Need to add testings on zlaset, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory
@@ -253,6 +254,12 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     if (DPLASMA_HAVE_CUDA_KERNELS)
       dplasma_add_test(lacpy            lacpy   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     endif()
+    # M and N are not tile multiples and differ, so the triangular update also
+    # meets rectangular diagonal tiles.
+    dplasma_add_test(geadd              geadd   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   2gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # A host LAPACK view smaller than a tile: geadd must stay on the CPU, in place.
+    dplasma_add_test(geadd_sub          geadd_sub 1gpu_cuda_shm -M 65 -N 31 -t 130 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -276,6 +283,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(gemm_dtd           gemm_dtd 2gpu_hip_shm -M 1300 -N 970 -K 650 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(trsm               trsm    1gpu_hip_hostsolve_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096 --mca dplasma_trim_chores ztrsm:gpu)
     dplasma_add_test(lacpy              lacpy   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(geadd              geadd   2gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    # A host LAPACK view smaller than a tile: geadd must stay on the CPU, in place.
+    dplasma_add_test(geadd_sub          geadd_sub 1gpu_hip_shm -M 65 -N 31 -t 130 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     # LU with partial pivoting: the trailing GEMMs and the TRSMs of the swapped
@@ -315,7 +326,8 @@ if( MPI_C_FOUND )
     dplasma_add_test(lanm2              print mpi:${PROCS} -M 287 -N 283 -K 97 -t 19 ${OPTIONS})
 
     dplasma_add_test(lacpy              lange mpi:${PROCS} -M 287 -N 283 -t 56 -c 2 ${OPTIONS})
-    # Need to add testings on zlaset, zgeadd, zlascal, zger, (zlaswp?)
+    dplasma_add_test(geadd              lange mpi:${PROCS} -M 287 -N 283 -t 19 ${OPTIONS})
+    # Need to add testings on zlaset, zlascal, zger, (zlaswp?)
 
     # BLAS Shared memory
     dplasma_add_test(trmm               lange mpi:${PROCS} -M 106 -N 150 -K 97 -t 19 ${OPTIONS})
