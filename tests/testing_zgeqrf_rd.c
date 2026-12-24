@@ -106,11 +106,13 @@ int main(int argc, char ** argv)
 
     if( check ) {
         if(loud > 2) printf("+++ Generate the Q ...");
+        if( gpus > 0 )
+            dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., &dcQ.super );
+        PASTE_CODE_REGISTER_MATRIX(dcQ);
         dplasma_zungqr( parsec,
                         (parsec_tiled_matrix_t *)&dcA,
                         (parsec_tiled_matrix_t *)&dcT,
                         (parsec_tiled_matrix_t *)&dcQ);
-        PASTE_CODE_REGISTER_MATRIX(dcQ);
         if(loud > 2) printf("Done\n");
 
         if(loud > 2) printf("+++ Solve the system ...");
