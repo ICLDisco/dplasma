@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -112,6 +113,13 @@ dplasma_zgelqf_param_New( dplasma_qrtree_t *qrtree,
                                   ddc_TT,
                                   *qrtree, ib, NULL, NULL);
 
+    tp->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
+    tp->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
+    /* The device scratch of ztsmlq on each stream: WORK (mb x ib). */
+    tp->_g_gpu_workspaces_infokey =
+        dplasma_gpu_stream_workspaces_register("ZGELQF_PARAM", tp,
+                                               (size_t)A->mb * ib * sizeof(dplasma_complex64_t));
+
     tp->_g_p_work = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( tp->_g_p_work, ib * TS->nb * sizeof(dplasma_complex64_t) );
 
@@ -185,6 +193,8 @@ dplasma_zgelqf_param_Destruct( parsec_taskpool_t *tp )
     parsec_private_memory_fini( parsec_zgelqf_param->_g_p_tau  );
     free( parsec_zgelqf_param->_g_p_work );
     free( parsec_zgelqf_param->_g_p_tau  );
+
+    dplasma_gpu_stream_workspaces_unregister(parsec_zgelqf_param->_g_gpu_workspaces_infokey);
 
     parsec_taskpool_free(tp);
 
