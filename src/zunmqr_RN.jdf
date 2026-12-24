@@ -11,7 +11,12 @@ extern "C" %{
  */
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#include "cores/dplasma_zcores.h"
+#endif  /* defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP) */
 
 /* Define the different shapes this JDF is using */
 #define A_SHAPE 0
@@ -48,6 +53,10 @@ descT  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_co
 ib        [type = "int" hidden = on default = "descT->mb" ]
 KT        [type = "int" hidden = on default = "dplasma_imin(descA->mt-2, descA->nt-1)" ]
 pool_0    [type = "parsec_memory_pool_t *" size = "((sizeof(dplasma_complex64_t))*ib)*descT->nb"]
+
+cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
+hip_handles_infokey     [type = "int" hidden = on default = -1 ]
+gpu_workspaces_infokey  [type = "int" hidden = on default = -1 ]
 
 
 zunmqr(k, m)
@@ -143,6 +152,64 @@ ztsmqr(k, n, m)
              -> ((k <  (descA->nt-1)) & (n >  (k+1))) ? A2 ztsmqr(k+1, n, m)
   READ  V    <- V ztsmqr_in_data_A1(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
   READ  T    <- T ztsmqr_in_data_T2(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(T, n, k); %} ]
+
+BODY [type=CUDA]
+{
+    int ld_T = LDA(ddescT, T);
+    int tempnn   = (n == (descB->nt-1)) ? (descB->n - n * descB->nb) : descB->nb;
+    int tempmm   = (m == (descB->mt-1)) ? (descB->m - m * descB->mb) : descB->mb;
+    int tempkmin = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldbm = LDA(ddescB, A1);
+    int ldbm_A2 = LDA(ddescB, A2);
+    int ldan = LDA(ddescA, V);
+    dplasma_complex64_t *WORK;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    assert(NULL != handles);
+
+    /* WORK (mb x ib), sized by the wrapper. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+
+    if( DPLASMA_SUCCESS != dplasma_cuda_ztsmqr(side, trans,
+                                tempmm, descB->nb, tempmm, tempnn, tempkmin, ib,
+                                A1 /* descB(m,k) */, ldbm,
+                                A2 /* descB(m,n) */, ldbm_A2,
+                                V  /* descA(n,k) */, ldan,
+                                T  /* descT(n,k) */, ld_T,
+                                WORK, descB->mb, NULL, 0,
+                                handles->cublas_handle, parsec_body.stream) )
+        return PARSEC_HOOK_RETURN_ERROR;
+}
+END
+
+BODY [type=HIP]
+{
+    int ld_T = LDA(ddescT, T);
+    int tempnn   = (n == (descB->nt-1)) ? (descB->n - n * descB->nb) : descB->nb;
+    int tempmm   = (m == (descB->mt-1)) ? (descB->m - m * descB->mb) : descB->mb;
+    int tempkmin = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
+    int ldbm = LDA(ddescB, A1);
+    int ldbm_A2 = LDA(ddescB, A2);
+    int ldan = LDA(ddescA, V);
+    dplasma_complex64_t *WORK;
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    assert(NULL != handles);
+
+    /* WORK (mb x ib), sized by the wrapper. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+
+    if( DPLASMA_SUCCESS != dplasma_hip_ztsmqr(side, trans,
+                                tempmm, descB->nb, tempmm, tempnn, tempkmin, ib,
+                                A1 /* descB(m,k) */, ldbm,
+                                A2 /* descB(m,n) */, ldbm_A2,
+                                V  /* descA(n,k) */, ldan,
+                                T  /* descT(n,k) */, ld_T,
+                                WORK, descB->mb, NULL, 0,
+                                handles->hipblas_handle, parsec_body.stream) )
+        return PARSEC_HOOK_RETURN_ERROR;
+}
+END
 
 BODY
 {

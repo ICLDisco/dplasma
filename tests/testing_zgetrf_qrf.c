@@ -74,6 +74,7 @@ int main(int argc, char ** argv)
         parsec_matrix_block_cyclic, (&dcIPIV, PARSEC_MATRIX_INTEGER, PARSEC_MATRIX_TILE,
                                rank, MB, 1, M, NT, 0, 0,
                                M, NT, P, nodes/P, KP, KQ, IP, JQ));
+    PASTE_CODE_REGISTER_MATRIX(dcIPIV);
     lu_tab = (int *)malloc( dplasma_imin(MT, NT)*sizeof(int) );
 
     int t;

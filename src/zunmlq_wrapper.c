@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> s d c
@@ -128,9 +129,9 @@ dplasma_zunmlq_New( dplasma_enum_t side, dplasma_enum_t trans,
         return NULL;
     }
 
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection(A);
-    dplasma_data_collection_t *ddc_C = dplasma_wrap_data_collection(C);
-    dplasma_data_collection_t *ddc_T = dplasma_wrap_data_collection(T);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection(A);
+    dplasma_data_collection_t *ddc_C = dplasma_wrap_gpu_data_collection(C);
+    dplasma_data_collection_t *ddc_T = dplasma_wrap_gpu_data_collection(T);
 
     if ( side == dplasmaLeft ) {
         if ( trans == dplasmaNoTrans ) {
@@ -161,6 +162,14 @@ dplasma_zunmlq_New( dplasma_enum_t side, dplasma_enum_t trans,
                                                            NULL);
         }
     }
+
+    ((parsec_zunmlq_LC_taskpool_t*)tp)->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
+    ((parsec_zunmlq_LC_taskpool_t*)tp)->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
+    /* The device scratch of ztsmlq on each stream: WORK (ib x nb) and
+     * WORKC (mb x ib) on the Left, WORK (mb x ib) on the Right. */
+    ((parsec_zunmlq_LC_taskpool_t*)tp)->_g_gpu_workspaces_infokey =
+        dplasma_gpu_stream_workspaces_register("ZUNMLQ", tp,
+                                               2 * (size_t)dplasma_imax(C->mb, C->nb) * ib * sizeof(dplasma_complex64_t));
 
     ((parsec_zunmlq_LC_taskpool_t*)tp)->_g_pool_0 = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( ((parsec_zunmlq_LC_taskpool_t*)tp)->_g_pool_0, ib * T->nb * sizeof(dplasma_complex64_t) );
@@ -225,6 +234,8 @@ dplasma_zunmlq_Destruct( parsec_taskpool_t *tp )
 
     parsec_private_memory_fini( parsec_zunmlq->_g_pool_0 );
     free( parsec_zunmlq->_g_pool_0 );
+
+    dplasma_gpu_stream_workspaces_unregister(parsec_zunmlq->_g_gpu_workspaces_infokey);
 
     parsec_taskpool_free(tp);
 
