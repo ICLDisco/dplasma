@@ -1,0 +1,165 @@
+extern "C" %{
+/*
+ * Copyright (c) 2018-2022 The University of Tennessee and The University
+ *                         of Tennessee Research Foundation.  All rights
+ *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ *
+ */
+#include "dplasmajdf.h"
+#include "parsec/data_dist/matrix/matrix.h"
+
+/* Define the different shapes this JDF is using */
+#define A_SHAPE 0
+
+/* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
+#define JDF2C_TYPE_ADT_NOT_INDEX
+
+/* Include the functions to obtain the parsec_arena_datatype_t */
+#include "dplasmajdf_lapack_dtt.h"
+
+/* The operators are written against the leading dimension of the descriptor,
+ * while the tiles they receive may have been converted to another layout. Give
+ * them a view of the descriptor that matches the tile they are handed.
+ */
+static inline parsec_tiled_matrix_t
+apply_tile_view(const parsec_tiled_matrix_t *desc, int ld)
+{
+    parsec_tiled_matrix_t view = *desc;
+    view.storage = PARSEC_MATRIX_LAPACK;
+    view.llm = ld;
+    return view;
+}
+
+%}
+
+/*
+ * Globals
+ */
+uplo     [type = dplasma_enum_t]
+ddescA   [type = "dplasma_data_collection_t*"]
+descA    [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
+operator [type = "parsec_tiled_matrix_unary_op_t" ]
+op_args  [type = "void *" ]
+
+/* Set through dplasma_apply_set_gpu_operator(); without one, the tasks stay on the CPU. */
+gpu_operator [type = "dplasma_apply_gpu_op_t" hidden = on default = "NULL"]
+
+plasma_upper   [type="dplasma_enum_t" hidden=on default=dplasmaUpper ]
+plasma_lower   [type="dplasma_enum_t" hidden=on default=dplasmaLower ]
+
+APPLY_L(m, n)  [profile = off]
+  // Execution space
+  m = 1 .. ((uplo == plasma_upper) ? 0 : descA->mt-1)
+  n = 0 .. ( m < descA->nt ? m-1 : descA->nt-1 )
+
+  // Parallel partitioning
+  : descA(m, n)
+
+  // Parameters
+  RW    A <- ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+          -> ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
+
+BODY [type=CUDA]
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA,
+                           A, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA,
+                           A, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    operator( es, &viewA, A, dplasmaUpperLower, m, n, op_args );
+}
+END
+
+APPLY_U(m, n)  [profile = off]
+  // Execution space
+  m = 0   .. descA->mt-1
+  n = m+1 .. ((uplo == plasma_lower) ? 0 : descA->nt-1)
+
+  // Parallel partitioning
+  : descA(m, n)
+
+  // Parameters
+  RW    A <- ddescA(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+          -> ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
+
+BODY [type=CUDA]
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA,
+                           A, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA,
+                           A, dplasmaUpperLower, m, n, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    operator( es, &viewA, A, dplasmaUpperLower, m, n, op_args );
+}
+END
+
+APPLY_DIAG(k) [profile = off]
+  // Execution space
+  k = 0 .. ( descA->mt < descA->nt ? descA->mt-1 : descA->nt-1 )
+
+  // Parallel partitioning
+  : descA(k, k)
+
+  // Parameters
+  RW    A <- ddescA(k, k)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+          -> ddescA(k, k)  [ shape = %{ SHAPE_WRITE_TILE(A, A, k, k); %} ]
+
+BODY [type=CUDA]
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA,
+                           A, uplo, k, k, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY [type=HIP]
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    if( 0 != gpu_operator( gpu_device, gpu_stream, &viewA,
+                           A, uplo, k, k, op_args ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY
+{
+    parsec_tiled_matrix_t viewA = apply_tile_view( descA, LDA(ddescA, A) );
+    operator( es, &viewA, A, uplo, k, k, op_args );
+}
+END

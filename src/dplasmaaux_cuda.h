@@ -79,6 +79,21 @@ int dplasma_cuda_tradd(int uplo, int trans, int m, int n,
                        const void *beta, void *B, int ldb,
                        cudaStream_t stream);
 
+/* LAPACK laset on an m-by-n tile: alpha on the uplo part off the diagonal,
+ * beta on the diagonal. alpha and beta point to host scalars of the element
+ * type. Returns 0 once queued on the stream, -1 otherwise. */
+int dplasma_cuda_laset(int uplo, int m, int n,
+                       size_t elem_size, int is_complex,
+                       const void *alpha, const void *beta,
+                       void *A, int lda, cudaStream_t stream);
+
+/* A = alpha * A on the uplo part (diagonal included) of an m-by-n tile.
+ * Returns 0 once queued on the stream, -1 otherwise. */
+int dplasma_cuda_lascal(int uplo, int m, int n,
+                        size_t elem_size, int is_complex,
+                        const void *alpha, void *A, int lda,
+                        cudaStream_t stream);
+
 #define DPLASMA_CUBLAS_CHECK_STATUS( STR, STATUS, CODE )                     \
     do {                                                                     \
         cublasStatus_t __cublas_status = (cublasStatus_t) (STATUS);          \
