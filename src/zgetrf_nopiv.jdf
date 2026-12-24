@@ -25,6 +25,15 @@ extern "C" %{
 
 #include "zgetrf_nopiv.h"
 
+/* Every flow of the GPU incarnations comes from A */
+static dplasma_data_collection_t *
+zgetrf_nopiv_lapack_collection(const parsec_task_t *task, const parsec_flow_t *flow)
+{
+    (void)flow;
+    return ((const parsec_zgetrf_nopiv_taskpool_t*)task->taskpool)->_g_ddescA;
+}
+DPLASMA_LAPACK_STAGE_FUNCTIONS(zgetrf_nopiv, zgetrf_nopiv_lapack_collection)
+
 %}
 
 ddescA     [type = "dplasma_data_collection_t*"]
@@ -175,12 +184,8 @@ zgemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_
             -> ((m >  (k+1)) && (n >  (k+1))) ? C zgemm(k+1, m, n)  /* dep OUT: rely on datacopy dtt for sending */
 
 BODY [type=CUDA
-      A.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      B.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      C.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      A.dc=ddescA B.dc=ddescA C.dc=ddescA
-      stage_in=dplasma_cuda_lapack_stage_in
-      stage_out=dplasma_cuda_lapack_stage_out]
+      stage_in=zgetrf_nopiv_cuda_lapack_stage_in
+      stage_out=zgetrf_nopiv_cuda_lapack_stage_out]
 {
 #if defined(PRECISION_z) || defined(PRECISION_c)
     cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
@@ -216,12 +221,8 @@ BODY [type=CUDA
 END
 
 BODY [type=HIP
-      A.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      B.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      C.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      A.dc=ddescA B.dc=ddescA C.dc=ddescA
-      stage_in=dplasma_hip_lapack_stage_in
-      stage_out=dplasma_hip_lapack_stage_out]
+      stage_in=zgetrf_nopiv_hip_lapack_stage_in
+      stage_out=zgetrf_nopiv_hip_lapack_stage_out]
 {
 #if defined(PRECISION_z) || defined(PRECISION_c)
     hipblasDoubleComplex zone  = {  1., 0. };

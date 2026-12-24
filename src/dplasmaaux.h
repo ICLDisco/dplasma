@@ -158,12 +158,15 @@ int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp);
  * An incarnation that a wrapper gives to a task class of a JDF without BODY.
  * The body has the same signature for every device type, and starts with the
  * PARSEC_<jdf>_<task class>_BODY_ARGS() of its task class. A GPU body gets
- * its device stream from parsec_gpu_current_stream(es).
+ * its device stream from parsec_gpu_current_stream(es), and its data moves
+ * with stage_in and stage_out, or with the default transfers when NULL.
  */
 typedef struct dplasma_incarnation_s {
     const char *tc_name;
     int32_t     type;
     parsec_hook_return_t (*body)(parsec_execution_stream_t *es, parsec_task_t *task);
+    parsec_stage_in_function_t  *stage_in;
+    parsec_stage_out_function_t *stage_out;
 } dplasma_incarnation_t;
 
 /**

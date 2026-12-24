@@ -54,6 +54,15 @@ static void ztsmqr_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_ca
 
 #include "zgeqrf.h"
 
+/* The flow T of the GPU incarnations comes from T, the others from A */
+static dplasma_data_collection_t *
+zgeqrf_lapack_collection(const parsec_task_t *task, const parsec_flow_t *flow)
+{
+    const parsec_zgeqrf_taskpool_t *tp = (const parsec_zgeqrf_taskpool_t*)task->taskpool;
+    return (0 == strcmp(flow->name, "T")) ? tp->_g_ddescT : tp->_g_ddescA;
+}
+DPLASMA_LAPACK_STAGE_FUNCTIONS(zgeqrf, zgeqrf_lapack_collection)
+
 %}
 
 ddescA     [type = "dplasma_data_collection_t*"]
@@ -443,13 +452,8 @@ ztsmqr(k,m,n)
 ; (descA->mt-k)*(descA->mt-n)*(descA->mt-n)
 
 BODY [type=CUDA device=%{ return n; %}
-      A1.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      A2.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      V.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      T.size=%{ return descT->mb*descT->nb*parsec_datadist_getsizeoftype(descT->mtype);%}
-      A1.dc=ddescA A2.dc=ddescA V.dc=ddescA T.dc=ddescT
-      stage_in=dplasma_cuda_lapack_stage_in
-      stage_out=dplasma_cuda_lapack_stage_out]
+      stage_in=zgeqrf_cuda_lapack_stage_in
+      stage_out=zgeqrf_cuda_lapack_stage_out]
 {
     dplasma_complex64_t *WORK, *WORKC;
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : descA->mb;
@@ -488,13 +492,8 @@ BODY [type=CUDA device=%{ return n; %}
 END
 
 BODY [type=HIP device=%{ return n; %}
-      A1.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      A2.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      V.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      T.size=%{ return descT->mb*descT->nb*parsec_datadist_getsizeoftype(descT->mtype);%}
-      A1.dc=ddescA A2.dc=ddescA V.dc=ddescA T.dc=ddescT
-      stage_in=dplasma_hip_lapack_stage_in
-      stage_out=dplasma_hip_lapack_stage_out]
+      stage_in=zgeqrf_hip_lapack_stage_in
+      stage_out=zgeqrf_hip_lapack_stage_out]
 {
     dplasma_complex64_t *WORK, *WORKC;
     int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : descA->mb;

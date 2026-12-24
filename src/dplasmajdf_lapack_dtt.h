@@ -239,6 +239,13 @@ void ADTT_INFO_internal(parsec_data_copy_t *cp, const dplasma_data_collection_t 
 
 
 
+/* The collection a flow of a task comes from, which gives the LAPACK layout of
+ * its host copies. A copy received from another process carries no collection,
+ * so the stage functions ask the JDF instead.
+ */
+typedef dplasma_data_collection_t *(dplasma_lapack_collection_fn_t)(const parsec_task_t *task,
+                                                                    const parsec_flow_t *flow);
+
 /* Functions to transfer data in and out of the GPU.
  * Assuming a full tiled has been allocated on the GPU (mb*nb*size(elem))
  */
@@ -246,24 +253,62 @@ void ADTT_INFO_internal(parsec_data_copy_t *cp, const dplasma_data_collection_t 
 int
 dplasma_cuda_lapack_stage_in(parsec_gpu_task_t *gtask,
                 uint32_t flow_mask,
-                parsec_gpu_exec_stream_t *gpu_stream);
+                parsec_gpu_exec_stream_t *gpu_stream,
+                dplasma_lapack_collection_fn_t *collection_of);
 
 int
 dplasma_cuda_lapack_stage_out(parsec_gpu_task_t *gtask,
                  uint32_t flow_mask,
-                 parsec_gpu_exec_stream_t *gpu_stream);
+                 parsec_gpu_exec_stream_t *gpu_stream,
+                 dplasma_lapack_collection_fn_t *collection_of);
+#define DPLASMA_LAPACK_CUDA_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)                          \
+static int PREFIX##_cuda_lapack_stage_in(parsec_gpu_task_t *gtask, uint32_t flow_mask,      \
+                                         parsec_gpu_exec_stream_t *gpu_stream)              \
+{                                                                                           \
+    return dplasma_cuda_lapack_stage_in(gtask, flow_mask, gpu_stream, COLLECTION_OF);       \
+}                                                                                           \
+static int PREFIX##_cuda_lapack_stage_out(parsec_gpu_task_t *gtask, uint32_t flow_mask,     \
+                                          parsec_gpu_exec_stream_t *gpu_stream)             \
+{                                                                                           \
+    return dplasma_cuda_lapack_stage_out(gtask, flow_mask, gpu_stream, COLLECTION_OF);      \
+}
+#else
+#define DPLASMA_LAPACK_CUDA_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)
 #endif /* defined(DPLASMA_HAVE_CUDA) */
 #if defined(DPLASMA_HAVE_HIP)
 int
 dplasma_hip_lapack_stage_in(parsec_gpu_task_t *gtask,
                 uint32_t flow_mask,
-                parsec_gpu_exec_stream_t *gpu_stream);
+                parsec_gpu_exec_stream_t *gpu_stream,
+                dplasma_lapack_collection_fn_t *collection_of);
 
 int
 dplasma_hip_lapack_stage_out(parsec_gpu_task_t *gtask,
                  uint32_t flow_mask,
-                 parsec_gpu_exec_stream_t *gpu_stream);
+                 parsec_gpu_exec_stream_t *gpu_stream,
+                 dplasma_lapack_collection_fn_t *collection_of);
+#define DPLASMA_LAPACK_HIP_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)                           \
+static int PREFIX##_hip_lapack_stage_in(parsec_gpu_task_t *gtask, uint32_t flow_mask,       \
+                                        parsec_gpu_exec_stream_t *gpu_stream)               \
+{                                                                                           \
+    return dplasma_hip_lapack_stage_in(gtask, flow_mask, gpu_stream, COLLECTION_OF);        \
+}                                                                                           \
+static int PREFIX##_hip_lapack_stage_out(parsec_gpu_task_t *gtask, uint32_t flow_mask,      \
+                                         parsec_gpu_exec_stream_t *gpu_stream)              \
+{                                                                                           \
+    return dplasma_hip_lapack_stage_out(gtask, flow_mask, gpu_stream, COLLECTION_OF);       \
+}
+#else
+#define DPLASMA_LAPACK_HIP_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)
 #endif /* defined(DPLASMA_HAVE_HIP) */
+
+/* Define PREFIX_cuda_lapack_stage_in/out and PREFIX_hip_lapack_stage_in/out, the
+ * stage functions a JDF names in the BODY of its GPU incarnations, finding the
+ * collection of each flow with COLLECTION_OF.
+ */
+#define DPLASMA_LAPACK_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)                               \
+    DPLASMA_LAPACK_CUDA_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)                              \
+    DPLASMA_LAPACK_HIP_STAGE_FUNCTIONS(PREFIX, COLLECTION_OF)
 
 #endif /* INCLUDE_DPLASMA_LAPACK_DTT_H */
 

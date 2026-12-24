@@ -158,7 +158,8 @@ int dplasma_add_incarnations(parsec_taskpool_t *tp,
 {
     for( int i = 0; i < nb_incarnations; i++ ) {
         int rc = parsec_taskpool_add_incarnation(tp, incarnations[i].tc_name, incarnations[i].type,
-                                                 NULL, incarnations[i].body);
+                                                 NULL, incarnations[i].body,
+                                                 incarnations[i].stage_in, incarnations[i].stage_out);
         if( PARSEC_SUCCESS != rc ) {
             parsec_warning("Taskpool %s refused incarnation %d of task class %s (error %d)",
                            (NULL == tp->taskpool_name) ? "(anonymous)" : tp->taskpool_name,
