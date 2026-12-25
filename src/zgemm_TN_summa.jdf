@@ -249,7 +249,7 @@ BODY [type=HIP
 #endif
     int tempmm = m == descC->mt-1 ? descC->m - m * descC->mb : descC->mb;
     int tempnn = n == descC->nt-1 ? descC->n - n * descC->nb : descC->nb;
-    int tempkk = k == descA->nt-1 ? descA->m - k * descA->nb : descA->nb;
+    int tempkk = k == descA->mt-1 ? descA->m - k * descA->mb : descA->mb;
     int ldak = descA->mb;
     int ldbk = descB->mb;
     int ldcm = descC->mb;
