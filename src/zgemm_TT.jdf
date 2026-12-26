@@ -145,13 +145,7 @@ RW   C <- (k == 0)             ? ddescC(m, n)         [ shape = %{ SHAPE_FROM_LO
 CTL ctla -> (k < (descA->mt-lookQ)) ? ctla READ_A(k+lookQ, m)
 CTL ctlb -> (k < (descA->mt-lookP)) ? ctlb READ_B(n, k+lookP)
 
-BODY [type=CUDA
-      A.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      B.size=%{ return descB->mb*descB->nb*parsec_datadist_getsizeoftype(descB->mtype);%}
-      C.size=%{ return descC->mb*descC->nb*parsec_datadist_getsizeoftype(descC->mtype);%}
-      A.dc=ddescA B.dc=ddescB C.dc=ddescC
-      stage_in=dplasma_cuda_lapack_stage_in
-      stage_out=dplasma_cuda_lapack_stage_out]
+BODY [type=CUDA]
 {
 #if defined(PRECISION_z) || defined(PRECISION_c)
     cuDoubleComplex lalpha = make_cuDoubleComplex(creal(alpha), cimag(alpha));
@@ -164,9 +158,9 @@ BODY [type=CUDA
     int tempmm = m == descC->mt-1 ? descC->m - m * descC->mb : descC->mb;
     int tempnn = n == descC->nt-1 ? descC->n - n * descC->nb : descC->nb;
     int tempkk = k == descA->nt-1 ? descA->m - k * descA->mb : descA->mb;
-    int ldam = descA->mb;
-    int ldbn = descB->mb;
-    int ldcm = descC->mb;
+    int ldam = LDA(ddescA, A);
+    int ldbn = LDA(ddescB, B);
+    int ldcm = LDA(ddescC, C);
 
     cublasStatus_t status;
     dplasma_cuda_handles_t *handles;
@@ -182,13 +176,7 @@ BODY [type=CUDA
 }
 END
 
-BODY [type=HIP
-      A.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
-      B.size=%{ return descB->mb*descB->nb*parsec_datadist_getsizeoftype(descB->mtype);%}
-      C.size=%{ return descC->mb*descC->nb*parsec_datadist_getsizeoftype(descC->mtype);%}
-      A.dc=ddescA B.dc=ddescB C.dc=ddescC
-      stage_in=dplasma_hip_lapack_stage_in
-      stage_out=dplasma_hip_lapack_stage_out]
+BODY [type=HIP]
 {
 #if defined(PRECISION_z) || defined(PRECISION_c)
     hipblasDoubleComplex lalpha;
@@ -204,9 +192,9 @@ BODY [type=HIP
     int tempmm = m == descC->mt-1 ? descC->m - m * descC->mb : descC->mb;
     int tempnn = n == descC->nt-1 ? descC->n - n * descC->nb : descC->nb;
     int tempkk = k == descA->nt-1 ? descA->m - k * descA->mb : descA->mb;
-    int ldam = descA->mb;
-    int ldbn = descB->mb;
-    int ldcm = descC->mb;
+    int ldam = LDA(ddescA, A);
+    int ldbn = LDA(ddescB, B);
+    int ldcm = LDA(ddescC, C);
 
     hipblasStatus_t status;
     dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);

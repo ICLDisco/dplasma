@@ -8,12 +8,31 @@ extern "C" %{
  *
  * @precisions normal z -> c d s
  *
- * WARNING: This jdf works only in 1D distribution, and doesn't respect dataflow.
- *
+ * Each block k of pivots swaps rows of the tile row k (the top tile) with
+ * rows of the tiles below it, in each tile column n:
+ *   - LASWP_perm(k) turns the pivots into a map (see dplasma_laswp.h): where
+ *     each row of the top tile takes its content from, and which rows below
+ *     receive which original row of the top tile.
+ *   - LASWP_top(k, n) saves the original top tile in U0, and moves the rows
+ *     that stay within the top tile.
+ *   - LASWP_low(k, m, n), for each tile m below, gathers the rows the top
+ *     tile takes from tile m into G, then scatters the original top rows it
+ *     receives from U0.
+ *   - The gathered rows reach the top tile either along a chain (G is the top
+ *     tile, passed from one tile below to the next), or through a binary tree
+ *     of LASWP_merge tasks (G is a partial top tile), as the tree global says.
+ *   - LASWP_final(k, n) merges the root of the tree into the top tile (a
+ *     no-op for the chain), and passes the top tile on.
+ * The steps k follow each other in increasing order if inc > 0, in decreasing
+ * order otherwise, each tile flowing from one step to the next.
  */
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
+#include "dplasma_laswp.h"
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#include "dplasmaaux.h"
+#endif
 
 /* Define the different shapes this JDF is using */
 #define A_SHAPE 0
@@ -21,11 +40,6 @@ extern "C" %{
 
 /* Assume the functions on type & type_remote will return parsec_arena_datatype_t */
 #define JDF2C_TYPE_ADT_NOT_INDEX
-
-/* The row swaps work in place on the LAPACK array, across the tiles of a
- * column: the tiles read from the collection must stay in LAPACK layout,
- * whatever DPLASMA_FULL_CONVERSION says. */
-#define DPLASMA_ADTT_KEEP_LAPACK_LAYOUT
 
 /* Include the functions to obtain the parsec_arena_datatype_t */
 #include "dplasmajdf_lapack_dtt.h"
@@ -40,6 +54,31 @@ extern "C" %{
  * read by another task).
  */
 
+/* Number of levels of the tree over nl leaves. */
+static inline int laswp_nlevels(int nl)
+{
+    int l = 0;
+    while( (1 << l) < nl ) l++;
+    return l;
+}
+
+/* The highest level, up to cap, at which leaf j still merges a right
+ * subtree: node (l, j) exists when j is a multiple of 2^l and j + 2^(l-1)
+ * is a leaf. 0 when leaf j is a right subtree on its own. */
+static inline int laswp_up(int nl, int j, int cap)
+{
+    int l = 0;
+    while( (l < cap) && (0 == (j % (2 << l))) && ((j + (1 << l)) < nl) ) l++;
+    return l;
+}
+
+/* The node whose top level is up hands its partial tile to the left of the
+ * node above if there is one, else to the right of the node (ctz(j)+1, pj). */
+static inline int laswp_ctz(int j)
+{
+    return (j > 0) ? __builtin_ctz(j) : 0;
+}
+
 %}
 
 /** Globals */
@@ -48,64 +87,354 @@ descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_co
 ddescIP [type = "dplasma_data_collection_t*"]
 descIP  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescIP)->dc_original"]
 inc       [type = "int"]
+tree      [type = "int"]
 
 /************************************************************************************
- *                              SWAP                                                *
+ *                              MAP OF THE PIVOTS                                   *
  ************************************************************************************/
 
-LASWP_IPIV_in(k) [profile = off]
-  k = 0..descIP->nt-1
+LASWP_perm(k) [profile = off]
+  k = 0 .. descIP->nt-1
+  nfin = %{ return dplasma_imin(descIP->nt-1, descA->mt-2); %}
 
 :descIP(0, k)
 
-READ IP <- ddescIP(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(IP, 0, k); %} ]
-        -> IPIV LASWP_laswp(k, 0..descA->nt-1)
+READ  IP <- ddescIP(0, k)  [ shape = %{ SHAPE_FROM_LOCAL(IP, 0, k); %} ]
+WRITE P  <- NEW                                                       [ shape = %{ SHAPE_NEW(PARSEC_zlaswp_PERM_ADT); %} ]
+         -> P LASWP_top(k, 0 .. descA->nt-1)                          [ shape = %{ SHAPE_SEND(PARSEC_zlaswp_DEFAULT_ADT->arena, PARSEC_zlaswp_PERM_ADT); %} ]
+         -> P LASWP_low(k, k+1 .. descA->mt-1, 0 .. descA->nt-1)      [ shape = %{ SHAPE_SEND(PARSEC_zlaswp_DEFAULT_ADT->arena, PARSEC_zlaswp_PERM_ADT); %} ]
+         -> (k <= nfin) ? P LASWP_final(k, 0 .. descA->nt-1)          [ shape = %{ SHAPE_SEND(PARSEC_zlaswp_DEFAULT_ADT->arena, PARSEC_zlaswp_PERM_ADT); %} ]
 
 BODY
 {
-    /* Nothing */
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int npiv   = (k == (descIP->nt-1)) ? (descIP->n - k * descIP->nb) : descIP->nb;
+
+    if( 0 != dplasma_laswp_build_map( (const int *)IP, npiv, tempkm, inc, descA->mb, (int *)P ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+    printlog("laswp_build_map(%d)\n", k);
 }
 END
 
+/************************************************************************************
+ *                              TOP TILE                                            *
+ ************************************************************************************/
 
-LASWP_laswp(k, n)
-  /* Execution space */
-  k = 0..descIP->nt-1
-  n = 0..descA->nt-1
+LASWP_top(k, n)
+  k = 0 .. descIP->nt-1
+  n = 0 .. descA->nt-1
+  last = %{ return descA->mt-1; %}
 
-  /* Locality */
-  :descA(k, n)
+:descA(k, n)
 
-  /* The body swaps the rows of A in place, so the write must be declared. */
-  RW    A    <- ddescA(k, n)  [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
-             -> ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, k, n); %} ]
-  READ  IPIV <- IP LASWP_IPIV_in(k)  [ shape = %{ SHAPE_FROM_REMOTE(IP, 0, k); %} ]
-  CTL   ctl  <- ( (inc > 0) && (k > 0 )          ) ? ctl LASWP_laswp(k-1, n)
-             <- ( (inc < 0) && (k < descIP->nt-1 )) ? ctl LASWP_laswp(k+1, n)
-             -> ( (inc > 0) && (k < descIP->nt-1 )) ? ctl LASWP_laswp(k+1, n)
-             -> ( (inc < 0) && (k > 0 )          ) ? ctl LASWP_laswp(k-1, n)
+READ  P  <- P LASWP_perm(k)                                      [ shape = %{ SHAPE_DATA(PARSEC_zlaswp_PERM_ADT); %} ]
+RW    A  <- ((inc > 0) && (k > 0)) ? A LASWP_low(k-1, k, n)      [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- ((inc < 0) || (k == 0)) ? ddescA(k, n)               [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
+         -> ((k == last) && ((inc > 0) || (k == 0))) ? ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(A, A, k, n); %} ]
+         -> ((k == last) && (inc < 0) && (k > 0)) ? A LASWP_low(k-1, k, n)
+         -> ((k <  last) &&  tree) ? T LASWP_final(k, n)
+         -> ((k <  last) && !tree) ? G LASWP_low(k, k+1, n)
+WRITE U0 <- NEW                                                  [ shape = %{ SHAPE_NEW(ADTT_REMOTE(A, k, n)); %} ]
+         -> (k < last) ? U0 LASWP_low(k, k+1 .. last, n)
+
+BODY [type=CUDA]
+{
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lda = LDA(ddescA, A);
+    int ldu = LDA(ddescA, U0);
+
+    if( (0 != dplasma_cuda_lacpy( dplasmaUpperLower, tempkm, tempnn, sizeof(dplasma_complex64_t),
+                                  A, lda, U0, ldu, parsec_body.stream )) ||
+        (0 != dplasma_cuda_laswp_rows( DPLASMA_LASWP_GATHER, (const int *)P, descA->mb, tempkm, 0, tempkm,
+                                       tempnn, sizeof(dplasma_complex64_t), U0, ldu, A, lda,
+                                       parsec_body.stream )) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+#else
+    return PARSEC_HOOK_RETURN_ERROR;
+#endif
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lda = LDA(ddescA, A);
+    int ldu = LDA(ddescA, U0);
+
+    if( (0 != dplasma_hip_lacpy( dplasmaUpperLower, tempkm, tempnn, sizeof(dplasma_complex64_t),
+                                 A, lda, U0, ldu, parsec_body.stream )) ||
+        (0 != dplasma_hip_laswp_rows( DPLASMA_LASWP_GATHER, (const int *)P, descA->mb, tempkm, 0, tempkm,
+                                      tempnn, sizeof(dplasma_complex64_t), U0, ldu, A, lda,
+                                      parsec_body.stream )) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
 
 BODY
 {
-        int tempkm = ((k)==(descA->mt-1)) ? (descA->m-(k*descA->mb)) : (descA->mb);
-        int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : (descA->nb);
-        int ldak = LDA(ddescA, A);
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lda = LDA(ddescA, A);
+    int ldu = LDA(ddescA, U0);
 
-        if ( descA->storage == PARSEC_MATRIX_TILE ) {
-            int tempk = k * descA->mb;
-            int tempm = descA->m - tempk;
-            PLASMA_desc pdescA = plasma_desc_init( PlasmaComplexDouble,
-                                                   descA->mb, descA->nb, descA->mb * descA->nb,
-                                                   (descA->mt-k)*descA->mb, descA->nb, 0, 0,
-                                                   tempm, tempnn);
-            pdescA.mat = A;
-            CORE_zlaswp_ontile( pdescA, 1, tempkm, IPIV, 1);
-        } else {
-            CORE_zlaswp( tempnn, A, ldak, 1, tempkm, IPIV, inc );
-        }
+    LAPACKE_zlacpy_work( LAPACK_COL_MAJOR, 'A', tempkm, tempnn,
+                         (dplasma_complex64_t *)A, lda, (dplasma_complex64_t *)U0, ldu );
+    dplasma_laswp_rows( DPLASMA_LASWP_GATHER, (const int *)P, descA->mb, tempkm, 0, tempkm,
+                        tempnn, sizeof(dplasma_complex64_t), U0, ldu, A, lda );
 
-    printlog("CORE_zlaswp(%d, %d)\n"
-             "\t(%d, A(%d,%d)[%p], %d, %d, %d, IPIV(%d)[%p], %d)\n",
-             k, n, tempnn, k, n, A, ldak, 1, tempkm, k, IPIV, inc);
+    printlog("laswp_top(%d, %d)\n", k, n);
+}
+END
+
+/************************************************************************************
+ *                              TILES BELOW THE TOP TILE                            *
+ ************************************************************************************/
+
+LASWP_low(k, m, n)
+  k = 0 .. descIP->nt-1
+  m = k+1 .. descA->mt-1
+  n = 0 .. descA->nt-1
+  K    = %{ return descIP->nt; %}
+  last = %{ return descA->mt-1; %}
+  nl   = %{ return descA->mt-1-k; %}
+  j    = %{ return m-k-1; %}
+  up   = %{ return tree ? laswp_up(nl, j, laswp_nlevels(nl)) : 0; %}
+  cz   = %{ return laswp_ctz(j); %}
+  pj   = %{ return j - (1 << cz); %}
+
+:descA(m, n)
+
+READ  P  <- P LASWP_perm(k)                                      [ shape = %{ SHAPE_DATA(PARSEC_zlaswp_PERM_ADT); %} ]
+         -> (up > 0) ? P LASWP_merge(k, n, 1 .. up, j)
+READ  U0 <- U0 LASWP_top(k, n)                                   [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+RW    A  <- ((inc > 0) && (k == 0)) ? ddescA(m, n)                                              [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+         <- ((inc > 0) && (k >  0)) ? A LASWP_low(k-1, m, n)                                    [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+         <- ((inc < 0) && (k == K-1)) ? ddescA(m, n)                                            [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
+         <- ((inc < 0) && (k <  K-1) && (m >  k+1)) ? A LASWP_low(k+1, m, n)                    [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+         <- ((inc < 0) && (k <  K-1) && (m == k+1) && (m == last)) ? A LASWP_top(k+1, n)        [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+         <- ((inc < 0) && (k <  K-1) && (m == k+1) && (m <  last)) ? T LASWP_final(k+1, n)      [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
+         -> ((inc > 0) && (k == K-1)) ? ddescA(m, n)                                            [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
+         -> ((inc > 0) && (k <  K-1) && (m >  k+1)) ? A LASWP_low(k+1, m, n)
+         -> ((inc > 0) && (k <  K-1) && (m == k+1)) ? A LASWP_top(k+1, n)
+         -> ((inc < 0) && (k == 0)) ? ddescA(m, n)                                              [ shape = %{ SHAPE_WRITE_TILE(A, A, m, n); %} ]
+         -> ((inc < 0) && (k >  0)) ? A LASWP_low(k-1, m, n)
+RW    G  <- (!tree && (m == k+1)) ? A LASWP_top(k, n)                    [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- (!tree && (m >  k+1)) ? G LASWP_low(k, m-1, n)               [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- tree ? NEW                                                   [ shape = %{ SHAPE_NEW(ADTT_REMOTE(A, k, n)); %} ]
+         -> (!tree && (m <  last)) ? G LASWP_low(k, m+1, n)
+         -> (!tree && (m == last)) ? T LASWP_final(k, n)
+         -> (tree && (up >  0)) ? C LASWP_merge(k, n, 1, j)
+         -> (tree && (up == 0) && (j == 0)) ? R LASWP_final(k, n)
+         -> (tree && (up == 0) && (j >  0)) ? R LASWP_merge(k, n, cz+1, pj)
+
+BODY [type=CUDA]
+{
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lo = (m - k) * descA->mb;
+
+    if( (0 != dplasma_cuda_laswp_rows( DPLASMA_LASWP_GATHER, (const int *)P, descA->mb, tempkm, lo, lo + tempmm,
+                                       tempnn, sizeof(dplasma_complex64_t), A, LDA(ddescA, A), G, LDA(ddescA, G),
+                                       parsec_body.stream )) ||
+        (0 != dplasma_cuda_laswp_rows( DPLASMA_LASWP_SCATTER, (const int *)P, descA->mb, tempkm, lo, lo + tempmm,
+                                       tempnn, sizeof(dplasma_complex64_t), U0, LDA(ddescA, U0), A, LDA(ddescA, A),
+                                       parsec_body.stream )) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+#else
+    return PARSEC_HOOK_RETURN_ERROR;
+#endif
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lo = (m - k) * descA->mb;
+
+    if( (0 != dplasma_hip_laswp_rows( DPLASMA_LASWP_GATHER, (const int *)P, descA->mb, tempkm, lo, lo + tempmm,
+                                      tempnn, sizeof(dplasma_complex64_t), A, LDA(ddescA, A), G, LDA(ddescA, G),
+                                      parsec_body.stream )) ||
+        (0 != dplasma_hip_laswp_rows( DPLASMA_LASWP_SCATTER, (const int *)P, descA->mb, tempkm, lo, lo + tempmm,
+                                      tempnn, sizeof(dplasma_complex64_t), U0, LDA(ddescA, U0), A, LDA(ddescA, A),
+                                      parsec_body.stream )) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lo = (m - k) * descA->mb;
+
+    dplasma_laswp_rows( DPLASMA_LASWP_GATHER, (const int *)P, descA->mb, tempkm, lo, lo + tempmm,
+                        tempnn, sizeof(dplasma_complex64_t), A, LDA(ddescA, A), G, LDA(ddescA, G) );
+    dplasma_laswp_rows( DPLASMA_LASWP_SCATTER, (const int *)P, descA->mb, tempkm, lo, lo + tempmm,
+                        tempnn, sizeof(dplasma_complex64_t), U0, LDA(ddescA, U0), A, LDA(ddescA, A) );
+
+    printlog("laswp_low(%d, %d, %d)\n", k, m, n);
+}
+END
+
+/************************************************************************************
+ *                              TREE OF PARTIAL TOP TILES                           *
+ ************************************************************************************/
+
+/* Node (l, j) adds to the partial tile of leaf j the rows of the right
+ * subtree, rooted at leaf jr = j + 2^(l-1), which covers the leaves
+ * [jr, jr + 2^(l-1)). */
+LASWP_merge(k, n, l, j)
+  k  = 0 .. %{ return tree ? descIP->nt-1 : -1; %}
+  n  = 0 .. descA->nt-1
+  nl = %{ return descA->mt-1-k; %}
+  lmax = %{ return laswp_nlevels(nl); %}
+  l  = 1 .. lmax
+  half = %{ return 1 << (l-1); %}
+  j  = 0 .. nl-1-half .. 2*half
+  jr = %{ return j + half; %}
+  fl = %{ return laswp_up(nl, jr, l-1); %}
+  up = %{ return laswp_up(nl, j, lmax); %}
+  cz = %{ return laswp_ctz(j); %}
+  pj = %{ return j - (1 << cz); %}
+
+:descA(k+1+j, n)
+
+READ  P  <- P LASWP_low(k, k+1+j, n)                             [ shape = %{ SHAPE_DATA(PARSEC_zlaswp_PERM_ADT); %} ]
+RW    C  <- (l == 1) ? G LASWP_low(k, k+1+j, n)                  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- (l >  1) ? C LASWP_merge(k, n, l-1, j)               [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         -> (up >  l) ? C LASWP_merge(k, n, l+1, j)
+         -> ((up == l) && (j == 0)) ? R LASWP_final(k, n)
+         -> ((up == l) && (j >  0)) ? R LASWP_merge(k, n, cz+1, pj)
+READ  R  <- (fl == 0) ? G LASWP_low(k, k+1+jr, n)                [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- (fl >  0) ? C LASWP_merge(k, n, fl, jr)              [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+
+BODY [type=CUDA]
+{
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lo = (1 + jr) * descA->mb;
+    int hi = (1 + dplasma_imin(jr + half, nl)) * descA->mb;
+
+    if( 0 != dplasma_cuda_laswp_rows( DPLASMA_LASWP_MERGE, (const int *)P, descA->mb, tempkm, lo, hi,
+                                      tempnn, sizeof(dplasma_complex64_t), R, LDA(ddescA, R), C, LDA(ddescA, C),
+                                      parsec_body.stream ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+#else
+    return PARSEC_HOOK_RETURN_ERROR;
+#endif
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lo = (1 + jr) * descA->mb;
+    int hi = (1 + dplasma_imin(jr + half, nl)) * descA->mb;
+
+    if( 0 != dplasma_hip_laswp_rows( DPLASMA_LASWP_MERGE, (const int *)P, descA->mb, tempkm, lo, hi,
+                                     tempnn, sizeof(dplasma_complex64_t), R, LDA(ddescA, R), C, LDA(ddescA, C),
+                                     parsec_body.stream ) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+    int lo = (1 + jr) * descA->mb;
+    int hi = (1 + dplasma_imin(jr + half, nl)) * descA->mb;
+
+    dplasma_laswp_rows( DPLASMA_LASWP_MERGE, (const int *)P, descA->mb, tempkm, lo, hi,
+                        tempnn, sizeof(dplasma_complex64_t), R, LDA(ddescA, R), C, LDA(ddescA, C) );
+
+    printlog("laswp_merge(%d, %d, %d, %d)\n", k, n, l, j);
+}
+END
+
+/************************************************************************************
+ *                              END OF A STEP                                       *
+ ************************************************************************************/
+
+LASWP_final(k, n)
+  k = 0 .. %{ return dplasma_imin(descIP->nt-1, descA->mt-2); %}
+  n = 0 .. descA->nt-1
+  last = %{ return descA->mt-1; %}
+  nl   = %{ return descA->mt-1-k; %}
+  lmax = %{ return laswp_nlevels(nl); %}
+
+:descA(k, n)
+
+READ  P  <- P LASWP_perm(k)                                      [ shape = %{ SHAPE_DATA(PARSEC_zlaswp_PERM_ADT); %} ]
+READ  R  <- !tree ? NULL
+         <- (tree && (lmax == 0)) ? G LASWP_low(k, k+1, n)       [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- (tree && (lmax >  0)) ? C LASWP_merge(k, n, lmax, 0) [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+RW    T  <-  tree ? A LASWP_top(k, n)                            [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         <- !tree ? G LASWP_low(k, last, n)                      [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+         -> ((inc > 0) || (k == 0)) ? ddescA(k, n)               [ shape = %{ SHAPE_WRITE_TILE(T, A, k, n); %} ]
+         -> ((inc < 0) && (k >  0)) ? A LASWP_low(k-1, k, n)
+
+BODY [type=CUDA]
+{
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+
+    if( tree &&
+        (0 != dplasma_cuda_laswp_rows( DPLASMA_LASWP_MERGE, (const int *)P, descA->mb, tempkm,
+                                       descA->mb, (1 + nl) * descA->mb,
+                                       tempnn, sizeof(dplasma_complex64_t), R, LDA(ddescA, R), T, LDA(ddescA, T),
+                                       parsec_body.stream )) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+#else
+    return PARSEC_HOOK_RETURN_ERROR;
+#endif
+}
+END
+
+BODY [type=HIP]
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+
+    if( tree &&
+        (0 != dplasma_hip_laswp_rows( DPLASMA_LASWP_MERGE, (const int *)P, descA->mb, tempkm,
+                                      descA->mb, (1 + nl) * descA->mb,
+                                      tempnn, sizeof(dplasma_complex64_t), R, LDA(ddescA, R), T, LDA(ddescA, T),
+                                      parsec_body.stream )) ) {
+        return PARSEC_HOOK_RETURN_ERROR;
+    }
+}
+END
+
+BODY
+{
+    int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? (descA->n - n * descA->nb) : descA->nb;
+
+    if( tree ) {
+        dplasma_laswp_rows( DPLASMA_LASWP_MERGE, (const int *)P, descA->mb, tempkm,
+                            descA->mb, (1 + nl) * descA->mb,
+                            tempnn, sizeof(dplasma_complex64_t), R, LDA(ddescA, R), T, LDA(ddescA, T) );
+    }
+    printlog("laswp_final(%d, %d)\n", k, n);
 }
 END

@@ -23,6 +23,8 @@ set(TESTS
    # Lapack Auxiliary
    testing_zgeadd.c
    testing_zgeadd_sub.c
+   testing_zlacpy.c
+   testing_zlaswp.c
    testing_zprint.c
    testing_zlange.c
    testing_zlanm2.c
@@ -87,6 +89,24 @@ endif()
 
 testings_addexec(targets "${DPLASMA_PRECISIONS}" "${TESTS}")
 
+if(TARGET testing_dgemm)
+  add_executable(testing_dlapack testing_dlapack.c)
+  target_link_libraries(testing_dlapack PRIVATE dplasma_tests_common)
+  add_executable(benchmark_dlacpy benchmark_dlacpy.c)
+  target_link_libraries(benchmark_dlacpy PRIVATE dplasma_tests_common)
+  list(APPEND targets testing_dlapack benchmark_dlacpy)
+endif()
+
+if(TARGET dplasma_scalapack AND TARGET testing_dgemm AND MPI_C_FOUND)
+  add_executable(testing_scalapack testing_scalapack.c)
+  # Resolve the wrapped symbols before BLACS, which may itself be ScaLAPACK.
+  target_link_libraries(testing_scalapack PRIVATE dplasma_scalapack BLACS::blacs MPI::MPI_C)
+  if(SCALAPACK_SUP_UNDERSCORE)
+    target_compile_definitions(testing_scalapack PRIVATE SCALAPACK_SUP_UNDERSCORE)
+  endif()
+  list(APPEND targets testing_scalapack)
+endif()
+
 option(DPLASMA_INSTALL_TESTS OFF "Install the DPLASMA tests (in libexec)")
 if(DPLASMA_INSTALL_TESTS)
   install(TARGETS ${targets}
@@ -118,6 +138,9 @@ set_tests_properties(dplasma_blas_threadsafety PROPERTIES
 
 # Define Testings
 include(Testings.cmake)
+if(TARGET testing_scalapack)
+  include(ScalapackTestings.cmake)
+endif()
 
 get_property(dplasma_tests DIRECTORY PROPERTY TESTS)
 list(REMOVE_ITEM dplasma_tests dplasma_blas_threadsafety)
