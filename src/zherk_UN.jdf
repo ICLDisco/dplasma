@@ -43,6 +43,9 @@ beta      [type = "double"]
 ddescC    [type = "dplasma_data_collection_t*"]
 descC     [type = "parsec_tiled_matrix_t *" hidden = on default = "((dplasma_data_collection_t*)ddescC)->dc_original" aligned=ddescC]
 
+/* Look ahead on both dimensions */
+lookX  [type = "int" hidden=on default="dplasma_aux_getGEMMLookahead(descC)"]
+
 
 zherk(n, k) [flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
   /* Execution Space */
@@ -57,6 +60,8 @@ zherk(n, k) [flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descC, n), CLEAN_NB
              <- ((k>=1)) ? C zherk(n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, n); %} ]
              -> ((descA->nt>=(2+k))) ? C zherk(n, k+1)
              -> ((descA->nt==(k+1))) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
+
+  CTL ctlx -> (k < (descA->nt-lookX)) ? ctlx zherk_in_data_A0(n, k+lookX)
 
 BODY
 {
@@ -86,6 +91,7 @@ zherk_in_data_A0(n, k) [profile = off]
 
   READ  A    <- ddescA(n,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
              -> A zherk(n, k)
+  CTL ctlx   <- (k >= lookX) ? ctlx zherk(n, k-lookX)
 
 BODY
 {
@@ -108,6 +114,9 @@ zgemm(n, m, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_NB(descC, n), CLEAN_
              <- ((k>=1)) ? C zgemm(n, m, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, m); %} ]
              -> ((descA->nt>=(k+2))) ? C zgemm(n, m, k+1)
              -> ((descA->nt==(k+1))) ? ddescC(n,m)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, m); %} ]
+
+  CTL ctla -> (k < (descA->nt-lookX)) ? ctla zgemm_in_data_A1(m, k+lookX)
+  CTL ctlb -> (k < (descA->nt-lookX)) ? ctlb zgemm_in_data_A0(n, k+lookX)
 
 BODY
 {
@@ -141,6 +150,7 @@ zgemm_in_data_A1(m, k) [profile = off]
 
   READ  B    <- ddescA(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
              -> B zgemm(0..(descC->mt-2), m, k)
+  CTL ctla   <- (k >= lookX) ? ctla zgemm(0 .. (m-1), m, k-lookX)
 
 BODY
 {
@@ -158,6 +168,7 @@ zgemm_in_data_A0(n, k) [profile = off]
 
   READ  A    <- ddescA(n,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
              -> A zgemm(n, (n+1)..(descC->mt-1), k)
+  CTL ctlb   <- (k >= lookX) ? ctlb zgemm(n, (n+1) .. (descC->mt-1), k-lookX)
 
 BODY
 {

@@ -46,6 +46,10 @@ beta      [type = "dplasma_complex64_t"]
 ddescC    [type = "dplasma_data_collection_t*"]
 descC     [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescC)->dc_original" aligned=ddescC]
 
+/* Look ahead on the k dimension: limits how many k-steps of A and B
+ * are read (and broadcast) ahead of the C updates, as lookP/lookQ in GEMM */
+lookX  [type = "int" hidden=on default="dplasma_aux_getGEMMLookahead(descC)"]
+
 
 zsyr2k(n, k) [flops = inline_c %{ return FLOPS_ZSYR2K(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
   /* Execution Space */
@@ -61,6 +65,9 @@ zsyr2k(n, k) [flops = inline_c %{ return FLOPS_ZSYR2K(CLEAN_NB(descC, n), CLEAN_
              <- (k >  0) ? C zsyr2k(n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, n); %} ]
              -> (k <  (descA->nt-1)) ? C zsyr2k(n, k+1)
              -> (k == (descA->nt-1)) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
+
+  CTL   ctld -> (k < (descA->nt-lookX)) ? ctld in_data_A(n, k+lookX)
+             -> (k < (descA->nt-lookX)) ? ctld in_data_B(n, k+lookX)
 
 BODY
 {
@@ -134,6 +141,11 @@ zgemm_BA(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
              -> (k <  (descA->nt-1)) ? C zgemm_AB(m, n, k+1)
              -> (k == (descA->nt-1)) ? ddescC(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
 
+  CTL   ctlr -> (k < (descA->nt-lookX)) ? ctlr in_data_A(m, k+lookX)
+             -> (k < (descA->nt-lookX)) ? ctlr in_data_B(m, k+lookX)
+  CTL   ctlc -> (k < (descA->nt-lookX)) ? ctlc in_data_A(n, k+lookX)
+             -> (k < (descA->nt-lookX)) ? ctlc in_data_B(n, k+lookX)
+
 BODY
 {
     int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
@@ -170,6 +182,10 @@ in_data_A(m, n) [profile = off]
              -> A zgemm_AB(m, 0 .. m-1, n)
              -> B zgemm_BA(m+1 .. descC->mt-1, m, n)
 
+  CTL   ctld <- (n >= lookX) ? ctld zsyr2k(m, n-lookX)
+  CTL   ctlr <- ((n >= lookX) && (m > 0)) ? ctlr zgemm_BA(m, 0 .. m-1, n-lookX)
+  CTL   ctlc <- ((n >= lookX) && (m < (descC->mt-1))) ? ctlc zgemm_BA(m+1 .. descC->mt-1, m, n-lookX)
+
 BODY
 {
     /* nothing */
@@ -188,6 +204,10 @@ in_data_B(m, n) [profile = off]
              -> B zsyr2k(m, n)
              -> B zgemm_AB(m+1 .. descC->mt-1, m, n)
              -> A zgemm_BA(m, 0 .. m-1, n)
+
+  CTL   ctld <- (n >= lookX) ? ctld zsyr2k(m, n-lookX)
+  CTL   ctlr <- ((n >= lookX) && (m > 0)) ? ctlr zgemm_BA(m, 0 .. m-1, n-lookX)
+  CTL   ctlc <- ((n >= lookX) && (m < (descC->mt-1))) ? ctlc zgemm_BA(m+1 .. descC->mt-1, m, n-lookX)
 
 BODY
 {
