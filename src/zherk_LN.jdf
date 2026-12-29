@@ -55,7 +55,7 @@ zherk(n, k) [flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descC, n), CLEAN_NB
   /* Locality */
   : descC(n,n)
 
-  READ  A    <- A zherk_in_data_A0(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+  READ  A    <- A in_data_A(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
   RW    C    <- ((k>=1)) ? C zherk(n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, n, n); %} ]
              <- ((0==k)) ? ddescC(n,n)  [ shape = %{ SHAPE_FROM_LOCAL(C, n, n); %} ]
              -> ((descA->nt>=(k+2))) ? C zherk(n, k+1)
@@ -122,7 +122,7 @@ BODY
 }
 END
 
-zherk_in_data_A0(n, k) [profile = off]
+in_data_A(n, k) [profile = off]
   /* Execution Space */
   n = 0..(descC->nt-1)
   k = 0..(descA->nt-1)
@@ -132,6 +132,8 @@ zherk_in_data_A0(n, k) [profile = off]
 
   READ  A    <- ddescA(n,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
              -> A zherk(n, k)
+             -> A zgemm(0..(n-1), n, k)
+             -> B zgemm(n, (n+1)..(descC->mt-1), k)
 
 BODY
 {
@@ -148,8 +150,8 @@ zgemm(n, m, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_
   /* Locality */
   : descC(m,n)
 
-  READ  A    <- A zgemm_in_data_A0(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
-  READ  B    <- B zgemm_in_data_A1(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+  READ  A    <- A in_data_A(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ  B    <- A in_data_A(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
   RW    C    <- ((0==k)) ? ddescC(m,n)  [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
              <- ((k>=1)) ? C zgemm(n, m, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> ((descA->nt==(k+1))) ? ddescC(m,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
@@ -225,39 +227,5 @@ BODY
                A /* descA(m,k) */, ldam, B /* descA(n,k) */,
                ldan, zbeta, C /* descC(m,n) */,
                ldcm );
-}
-END
-
-zgemm_in_data_A1(n, k) [profile = off]
-  /* Execution Space */
-  n = 0..(descC->mt-2)
-  k = 0..(descA->nt-1)
-
-  /* Locality */
-  : descA(n,k)
-
-  READ  B    <- ddescA(n,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
-             -> B zgemm(n, (n+1)..(descC->mt-1), k)
-
-BODY
-{
-    /* nothing */
-}
-END
-
-zgemm_in_data_A0(m, k) [profile = off]
-  /* Execution Space */
-  m = 1..(descC->mt-1) /* tight bound is (n+1)..(descC->mt-1) */
-  k = 0..(descA->nt-1)
-
-  /* Locality */
-  : descA(m,k)
-
-  READ  A    <- ddescA(m,k)  [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
-             -> A zgemm(0..(descC->mt-2), m, k)
-
-BODY
-{
-    /* nothing */
 }
 END
