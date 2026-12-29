@@ -13,6 +13,7 @@ extern "C" %{
 #include <math.h>
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/matrix.h"
 
 #define get_diag( _buf_ )  (((dplasma_complex64_t*)(_buf_)))
@@ -148,6 +149,9 @@ Q            [type = "int"]
 INFO         [type = "int*"]
 
 minmnt       [type = "int" hidden=on default="( dplasma_imin( descA->mt, descA->nt ) - 1 )" ]
+
+cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
+hip_handles_infokey     [type = "int" hidden = on default = -1 ]
 
 /**************************************************
  *                    IP_in (pseudo task)
@@ -1031,6 +1035,77 @@ READ    B <- Rtop SWAP_SND(k, depth, 0, n)
 
 ;inline_c %{ return get_priority(k, n); %}
 
+BODY [type=CUDA]
+{
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    cuDoubleComplex zone  = make_cuDoubleComplex(  1., 0.);
+    cuDoubleComplex zzero = make_cuDoubleComplex(  0., 0.);
+#else
+    double zone  =   1.;
+    double zzero =   0.;
+#endif
+
+    int tempkm = (k == (descA->mt-1)) ? descA->m - k * descA->mb : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
+    int ldak = LDA(ddescA, T);
+    int ldak_C = LDA(ddescA, C);
+    cublasStatus_t status;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    /* Put back the swapped tile: A(k,n) = Buf(k,n)^T. With beta = 0 the
+     * second operand is not read, so C stands in for it. */
+    status = cublasZgeam( handles->cublas_handle, CUBLAS_OP_T, CUBLAS_OP_N,
+                          tempkm, tempnn,
+                          &zone,  B /* Buf(k,n)*/, descA->mb,
+                          &zzero, C /* A(k, n) */, ldak_C,
+                                  C /* A(k, n) */, ldak_C );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgeam ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+
+    status = cublasZtrsm_v2( handles->cublas_handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_LOWER,
+                             CUBLAS_OP_N, CUBLAS_DIAG_UNIT, tempkm, tempnn,
+                             &zone, T /*A(k, k)*/, ldak,
+                                    C /*A(k, n)*/, ldak_C );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    hipblasDoubleComplex zone  = {   1., 0. };
+    hipblasDoubleComplex zzero = {   0., 0. };
+#else
+    double zone  =   1.;
+    double zzero =   0.;
+#endif
+
+    int tempkm = (k == (descA->mt-1)) ? descA->m - k * descA->mb : descA->mb;
+    int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
+    int ldak = LDA(ddescA, T);
+    int ldak_C = LDA(ddescA, C);
+    hipblasStatus_t status;
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    assert(NULL != handles);
+
+    /* Put back the swapped tile: A(k,n) = Buf(k,n)^T. With beta = 0 the
+     * second operand is not read, so C stands in for it. */
+    status = hipblasZgeam( handles->hipblas_handle, HIPBLAS_OP_T, HIPBLAS_OP_N,
+                           tempkm, tempnn,
+                           &zone,  (hipblasDoubleComplex*)B /* Buf(k,n)*/, descA->mb,
+                           &zzero, (hipblasDoubleComplex*)C /* A(k, n) */, ldak_C,
+                                   (hipblasDoubleComplex*)C /* A(k, n) */, ldak_C );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgeam ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+
+    status = hipblasZtrsm( handles->hipblas_handle, HIPBLAS_SIDE_LEFT, HIPBLAS_FILL_MODE_LOWER,
+                           HIPBLAS_OP_N, HIPBLAS_DIAG_UNIT, tempkm, tempnn,
+                           &zone, (hipblasDoubleComplex*)T /*A(k, k)*/, ldak,
+                                  (hipblasDoubleComplex*)C /*A(k, n)*/, ldak_C );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZtrsm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
 BODY
 {
     int tempkm = (k == (descA->mt-1)) ? descA->m - k * descA->mb : descA->mb;
@@ -1081,6 +1156,63 @@ RW    C <- T SWAP_RECV(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
         -> ((n >  k+1) && (m >  k+1)) ? T SWAP_COLLECT(k+1,m,n) /* Everything else */
 
 ;inline_c %{ return get_priority(k, n); %}
+
+BODY [type=CUDA]
+{
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    cuDoubleComplex zone  = make_cuDoubleComplex(  1., 0.);
+    cuDoubleComplex mzone = make_cuDoubleComplex( -1., 0.);
+#else
+    double zone  =   1.;
+    double mzone =  -1.;
+#endif
+
+    int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : (descA->mb);
+    int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : (descA->nb);
+    int ldak = LDA(ddescA, B);
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    cublasStatus_t status;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    assert(NULL != handles);
+    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+
+    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, CUBLAS_OP_N,
+                             tempmm, tempnn, descA->mb,
+                             &mzone, A /*A(m, k)*/, ldam,
+                                     B /*A(k, n)*/, ldak,
+                             &zone,  C /*A(m, n)*/, ldam_C );
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
+
+BODY [type=HIP]
+{
+#if defined(PRECISION_z) || defined(PRECISION_c)
+    hipblasDoubleComplex zone  = {   1., 0. };
+    hipblasDoubleComplex mzone = {  -1., 0. };
+#else
+    double zone  =   1.;
+    double mzone =  -1.;
+#endif
+
+    int tempmm = ((m)==(descA->mt-1)) ? (descA->m-(m*descA->mb)) : (descA->mb);
+    int tempnn = ((n)==(descA->nt-1)) ? (descA->n-(n*descA->nb)) : (descA->nb);
+    int ldak = LDA(ddescA, B);
+    int ldam = LDA(ddescA, A);
+    int ldam_C = LDA(ddescA, C);
+    hipblasStatus_t status;
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    assert(NULL != handles);
+
+    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_N, HIPBLAS_OP_N,
+                           tempmm, tempnn, descA->mb,
+                           &mzone, (hipblasDoubleComplex*)A /*A(m, k)*/, ldam,
+                                   (hipblasDoubleComplex*)B /*A(k, n)*/, ldak,
+                           &zone,  (hipblasDoubleComplex*)C /*A(m, n)*/, ldam_C );
+    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgemm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+}
+END
 
 BODY
 {

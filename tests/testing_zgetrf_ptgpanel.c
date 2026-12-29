@@ -33,7 +33,6 @@ int main(int argc, char ** argv)
     iparam_default_ibnbmb(iparam, 40, 200, 200);
     iparam[IPARAM_LDA] = -'m';
     iparam[IPARAM_LDB] = -'m';
-    iparam[IPARAM_NGPUS] = DPLASMA_ERR_NOT_SUPPORTED;
 
     /* Initialize PaRSEC */
     parsec = setup_parsec(argc, argv, iparam);
@@ -57,6 +56,7 @@ int main(int argc, char ** argv)
         parsec_matrix_block_cyclic, (&dcIPIV, PARSEC_MATRIX_INTEGER, PARSEC_MATRIX_TILE,
                                rank, 1, NB, P, dplasma_imin(M, N), 0, 0,
                                P, dplasma_imin(M, N), P, nodes/P, KP, KQ, IP, JQ));
+    PASTE_CODE_REGISTER_MATRIX(dcIPIV);
 
     int t;
     for(t = 0; t < nruns; t++) {
