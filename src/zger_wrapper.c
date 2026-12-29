@@ -2,6 +2,7 @@
  * Copyright (c) 2010-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -11,12 +12,44 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "parsec/data_internal.h"
+#include "parsec/mca/device/device.h"
 
 #include "zger.h"
 
 /* Number of shapes registered below; must match the *_SHAPE defines of
  * zger.jdf */
 #define MAX_SHAPES 1
+
+/* GER does O(1) work per entry of A, so moving A to a GPU costs more than the
+ * update itself. Go to the GPUs only when a local tile of A is already owned
+ * by one, or prefers one. Inspect only the existing local handles: querying
+ * data_of would create the missing ones. */
+static int
+ger_gpu_bound( const parsec_tiled_matrix_t *A )
+{
+    if( NULL == A->data_map || 0 == A->lmt )
+        return 0;
+
+    for( int i = 0; i < A->nb_local_tiles; ++i ) {
+        const parsec_data_t *tile = A->data_map[i];
+        if( NULL == tile )
+            continue;
+        parsec_device_module_t *preferred = parsec_mca_device_get(tile->preferred_device);
+        parsec_device_module_t *owner = parsec_mca_device_get(tile->owner_device);
+        if( !(NULL != preferred && PARSEC_DEV_IS_GPU(preferred->type)) &&
+            !(NULL != owner && PARSEC_DEV_IS_GPU(owner->type)) )
+            continue;
+
+        /* Submatrices share the parent's data map and column-major keys. */
+        int row = (int)(tile->key % A->lmt) - A->i / A->mb;
+        int col = (int)(tile->key / A->lmt) - A->j / A->nb;
+        if( row < 0 || row >= A->mt || col < 0 || col >= A->nt )
+            continue;
+        return 1;
+    }
+    return 0;
+}
 
 /**
  *******************************************************************************
@@ -62,12 +95,16 @@ dplasma_zger_internal_New( int trans, dplasma_complex64_t alpha,
         dplasma_error("dplasma_zger", "illegal value of trans");
         return NULL /*-1*/;
     }
+    /* On the CPU, a LAPACK-layout A is updated in place. */
+    const int on_gpu = ger_gpu_bound(A);
     dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection(A);
 
     zger_tp = parsec_zger_new(trans, alpha,
                               X,
                               Y,
                               ddc_A);
+    if( !on_gpu )
+        zger_tp->super.devices_index_mask = 1 << 0;
 
     int shape = 0;
     dplasma_setup_adtt_all_loc( ddc_A,
@@ -82,7 +119,23 @@ dplasma_zger_internal_New( int trans, dplasma_complex64_t alpha,
                                  X->mb*sizeof(dplasma_complex64_t),
                                  PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_complex_t, X->mb, 1, -1);
+    dplasma_add2arena_rectangle( &zger_tp->arenas_datatypes[PARSEC_zger_YVECTOR_ADT_IDX],
+                                 Y->mb*sizeof(dplasma_complex64_t),
+                                 PARSEC_ARENA_ALIGNMENT_SSE,
+                                 parsec_datatype_double_complex_t, Y->mb, 1, -1);
 
+#if defined(DPLASMA_HAVE_CUDA)
+    zger_tp->_g_cuda_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
+#else
+    zger_tp->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    zger_tp->_g_hip_handles_infokey =
+        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
+#else
+    zger_tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
+#endif
 
     return (parsec_taskpool_t*)zger_tp;
 }
@@ -94,6 +147,7 @@ dplasma_zger_internal_Destruct( parsec_taskpool_t *tp )
 
     dplasma_clean_adtt_all_loc(ddc_A, MAX_SHAPES);
     dplasma_matrix_del2arena( &((parsec_zger_taskpool_t *)tp)->arenas_datatypes[PARSEC_zger_VECTOR_ADT_IDX] );
+    dplasma_matrix_del2arena( &((parsec_zger_taskpool_t *)tp)->arenas_datatypes[PARSEC_zger_YVECTOR_ADT_IDX] );
 
     parsec_taskpool_free(tp);
 
@@ -142,6 +196,10 @@ dplasma_zger_internal( parsec_context_t *parsec,
  *
  *  where alpha is a scalar, x is an m element vector, y is an n element
  *  vector and A is an m by n matrix.
+ *
+ *  The update stays on the CPU unless a local tile of A has a GPU owner or a
+ *  preferred GPU when the taskpool is created. Registering host memory alone
+ *  does not enable GPU updates.
  *
  *  WARNING: The computations are not done by this call.
  *
@@ -281,6 +339,10 @@ dplasma_zgeru( parsec_context_t *parsec,
  *
  *  where alpha is a scalar, x is an m element vector, y is an n element
  *  vector and A is an m by n matrix.
+ *
+ *  The update stays on the CPU unless a local tile of A has a GPU owner or a
+ *  preferred GPU when the taskpool is created. Registering host memory alone
+ *  does not enable GPU updates.
  *
  *  WARNING: The computations are not done by this call.
  *
