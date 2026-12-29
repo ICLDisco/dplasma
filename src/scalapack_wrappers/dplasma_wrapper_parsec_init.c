@@ -103,7 +103,16 @@ GENERATE_F77_BINDINGS (PARSEC_FINI_WRAPPER,
                            (void), ())
 
 void parsec_init_wrapped_call(MPI_Comm comm){
-    parsec_remote_dep_set_ctx(parsec_ctx, (intptr_t)comm);
+    /* PaRSEC owns a duplicate of the grid communicator. Replacing it on
+     * every call tears down the communication engine between taskpools,
+     * even when the next redistribution uses the same ranks in order. */
+    if( -1 != parsec_ctx->comm_ctx ) {
+        int relation;
+        MPI_Comm_compare((MPI_Comm)parsec_ctx->comm_ctx, comm, &relation);
+        if( MPI_IDENT == relation || MPI_CONGRUENT == relation ) return;
+    }
+    int rc = parsec_remote_dep_set_ctx(parsec_ctx, (intptr_t)comm);
+    PARSEC_CHECK_ERROR(rc, "set ScaLAPACK grid communicator");
 }
 
 void parsec_wrapper_devices_release_memory_(void){

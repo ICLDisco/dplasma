@@ -102,8 +102,8 @@ dplasma_ztrsm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
                    parsec_tiled_matrix_t *B )
 {
     parsec_taskpool_t *parsec_trsm = NULL;
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
 
     if ( side == dplasmaLeft ) {
         if ( uplo == dplasmaLower ) {

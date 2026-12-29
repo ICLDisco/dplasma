@@ -1,0 +1,41 @@
+#
+# Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+#
+# Keep the variants of each operation in one process: repeated calls on the
+# same grid exercise communicator reuse and matrix registration lifetimes.
+function(dplasma_scalapack_tests backend grid)
+  set(labels dplasma scalapack)
+  set(environment ${DEVICE_ENV} PARSEC_WRAPPER_CORES=2 PARSEC_WRAPPER_IB=16 REDIS_BLOCKSZ=64)
+  if(grid STREQUAL "2x2")
+    set(launcher ${MPI_TEST_CMD_LIST} 4)
+    list(APPEND labels mpi)
+  else()
+    set(launcher ${SHM_TEST_CMD_LIST})
+    list(APPEND labels shm)
+  endif()
+  if(NOT backend STREQUAL "cpu")
+    list(APPEND launcher ${CTEST_GPU_LAUNCHER_OPTIONS})
+    list(APPEND labels gpu)
+    list(REMOVE_ITEM environment "PARSEC_MCA_device_${backend}_enabled=0")
+    list(APPEND environment "PARSEC_MCA_device_${backend}_enabled=1"
+                            "PARSEC_MCA_device_${backend}_memory_number_of_blocks=48")
+  endif()
+  foreach(routine potrf geqrf gemm trmm trsm)
+    set(name dplasma_scalapack_${routine}_${backend}_${grid})
+    add_test(NAME ${name} COMMAND ${launcher} $<TARGET_FILE:testing_scalapack> ${routine} ${backend})
+    set_tests_properties(${name} PROPERTIES LABELS "${labels}" ENVIRONMENT "${environment}" TIMEOUT 180)
+    if(NOT backend STREQUAL "cpu")
+      set_property(TEST ${name} APPEND PROPERTY FIXTURES_REQUIRED dplasma_gpu_usable)
+    endif()
+  endforeach()
+endfunction()
+
+foreach(grid 1x1 2x2)
+  dplasma_scalapack_tests(cpu ${grid})
+  if(DPLASMA_HAVE_CUDA)
+    dplasma_scalapack_tests(cuda ${grid})
+  endif()
+  if(DPLASMA_HAVE_HIP)
+    dplasma_scalapack_tests(hip ${grid})
+  endif()
+endforeach()

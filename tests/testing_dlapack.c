@@ -1,0 +1,104 @@
+/*
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ *
+ * Exercise the layout used by ScaLAPACK without requiring BLACS. The
+ * leading dimension, tile pitch and size of the final tile all differ.
+ */
+#include "common.h"
+#include "parsec/mca/device/device.h"
+
+static int compare(const char *operation, const double *actual, const double *reference,
+                   int order, int stride)
+{
+    for(int j = 0; j < order; ++j) {
+        for(int i = 0; i < stride; ++i) {
+            size_t index = (size_t)j * stride + i;
+            double tolerance = i < order ? 1.e-10 * (1. + fabs(reference[index])) : 0.;
+            if( !isfinite(actual[index]) || fabs(actual[index] - reference[index]) > tolerance ) {
+                fprintf(stderr, "%s(%d,%d): got %.17g, expected %.17g\n",
+                        operation, i, j, actual[index], reference[index]);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int iparam[IPARAM_SIZEOF];
+    iparam_default_gemm(iparam);
+    iparam_default_ibnbmb(iparam, 0, 128, 128);
+    parsec_context_t *parsec = setup_parsec(argc, argv, iparam);
+    const int order = iparam[IPARAM_N], block = iparam[IPARAM_NB];
+    const int stride = order + 13;
+    const size_t bytes = (size_t)stride * order * sizeof(double);
+    parsec_matrix_block_cyclic_t factor, rhs, product;
+    parsec_matrix_block_cyclic_t *matrices[] = { &factor, &rhs, &product };
+    double *reference[3];
+    int failed = 0;
+
+    if( iparam[IPARAM_NNODES] != 1 ) {
+        fprintf(stderr, "The LAPACK layout test requires one rank\n");
+        cleanup_parsec(parsec, iparam);
+        return 1;
+    }
+    for(int k = 0; k < 3; ++k) {
+        parsec_matrix_block_cyclic_t *matrix = matrices[k];
+        parsec_matrix_block_cyclic_lapack_init(matrix, PARSEC_MATRIX_DOUBLE, PARSEC_MATRIX_LAPACK,
+            0, block, block, order, order, 0, 0, order, order, 1, 1, 1, 1, 0, 0, stride, order);
+        matrix->mat = parsec_data_allocate(bytes);
+        reference[k] = malloc(bytes);
+        for(int j = 0; j < order; ++j) {
+            for(int i = 0; i < stride; ++i) {
+                double value = k == 0 ? (i == j ? order : 0.) + cos(i + j)
+                                      : sin(i + 13*j + k);
+                reference[k][(size_t)j * stride + i] = i < order ? value : -12345.;
+            }
+        }
+        memcpy(matrix->mat, reference[k], bytes);
+        int rc = parsec_data_collection_register_memory(&matrix->super.super, bytes, PARSEC_DEVICES_ALL);
+        PARSEC_CHECK_ERROR(rc, "register LAPACK matrix");
+    }
+
+    failed |= dplasma_dgemm(parsec, dplasmaNoTrans, dplasmaNoTrans, 0.75,
+                            &factor.super, &rhs.super, 0.5, &product.super);
+    cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, order, order, order, 0.75,
+                reference[0], stride, reference[1], stride, 0.5, reference[2], stride);
+    failed |= compare("gemm", product.mat, reference[2], order, stride);
+
+    failed |= dplasma_dpotrf(parsec, dplasmaLower, &factor.super);
+    failed |= LAPACKE_dpotrf(LAPACK_COL_MAJOR, 'L', order, reference[0], stride);
+    failed |= compare("potrf", factor.mat, reference[0], order, stride);
+
+    failed |= dplasma_dtrmm(parsec, dplasmaLeft, dplasmaLower, dplasmaNoTrans, dplasmaNonUnit,
+                           1., &factor.super, &rhs.super);
+    cblas_dtrmm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasNonUnit,
+                order, order, 1., reference[0], stride, reference[1], stride);
+    failed |= compare("trmm", rhs.mat, reference[1], order, stride);
+
+    failed |= dplasma_dtrsm(parsec, dplasmaRight, dplasmaLower, dplasmaTrans, dplasmaNonUnit,
+                           1., &factor.super, &rhs.super);
+    cblas_dtrsm(CblasColMajor, CblasRight, CblasLower, CblasTrans, CblasNonUnit,
+                order, order, 1., reference[0], stride, reference[1], stride);
+    failed |= compare("trsm", rhs.mat, reference[1], order, stride);
+
+    if( iparam[IPARAM_NGPUS] > 0 ) {
+        uint64_t gpu_tasks = 0;
+        for(unsigned int i = 0; i < parsec_nb_devices; ++i)
+            if( parsec_mca_device_is_gpu(i) ) gpu_tasks += parsec_mca_device_get(i)->executed_tasks;
+        if( !gpu_tasks ) {
+            fprintf(stderr, "No LAPACK tasks ran on the GPU\n");
+            failed = 1;
+        }
+    }
+    for(int k = 0; k < 3; ++k) {
+        int rc = parsec_data_collection_unregister_memory(&matrices[k]->super.super, PARSEC_DEVICES_ALL);
+        PARSEC_CHECK_ERROR(rc, "unregister LAPACK matrix");
+        parsec_data_free(matrices[k]->mat);
+        parsec_tiled_matrix_destroy(&matrices[k]->super);
+        free(reference[k]);
+    }
+    cleanup_parsec(parsec, iparam);
+    return failed != 0;
+}

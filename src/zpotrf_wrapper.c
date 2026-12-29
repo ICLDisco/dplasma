@@ -213,7 +213,7 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
     static int uid = 0;
 #endif
     parsec_taskpool_t *tp = NULL;
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection(A);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection(A);
 
     /* Check input arguments */
     if ((uplo != dplasmaUpper) && (uplo != dplasmaLower)) {
