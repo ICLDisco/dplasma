@@ -1,0 +1,22 @@
+extern "C" %{
+/*
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ *
+ * @precisions normal z -> s d c
+ *
+ * The task interface ZPOTRF: the Cholesky factorization of the N x N tile T.
+ * The kernel adds info_offset to a non zero info of the tile, and stores the
+ * first one in *info. The workspaces are the info keys of the per device
+ * workspaces of the GPU kernels.
+ * The kernels written against it are in dplasma_zkernels.c.
+ */
+#include "dplasma/types.h"
+%}
+
+ZPOTRF(k)
+  dplasma_enum_t uplo
+  int            N, lda
+  int           *info
+  int            info_offset
+  int            cuda_workspaces, hip_workspaces
+RW T

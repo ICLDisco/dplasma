@@ -18,6 +18,7 @@
 
 #include "zpotrf_U.h"
 #include "zpotrf_L.h"
+#include "dplasma_zkernels.h"
 #include "cores/dplasma_plasmatypes.h"
 #include "dplasmajdf_lapack_dtt.h"
 #if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
@@ -146,10 +147,12 @@ static void zpotrf_destroy_hip_workspace(void *_ws, void *_n)
 #endif
 
 /*
- * The incarnations of the task classes of zpotrf_L.jdf and zpotrf_U.jdf. The
- * runtime manages the flows of a task before calling them, as it did before
- * the BODY of the JDF, and PARSEC_<jdf>_<task class>_BODY_ARGS() gives them
- * the names a BODY could use.
+ * The incarnations of the task classes of zpotrf_L.jdf and zpotrf_U.jdf. They
+ * implement the task interfaces ZPOTRF, ZTRSM, ZHERK and ZGEMM: the CPU, CUDA
+ * and HIP kernels of these interfaces (dplasma_zkernels.c) serve both JDFs.
+ * The recursive versions build a new taskpool on the tiles of descA, so they
+ * stay specific to each task class, and PARSEC_<jdf>_<task class>_BODY_ARGS()
+ * gives them the names a BODY could use.
  */
 
 #if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
@@ -198,196 +201,6 @@ static void zpotrf_ztrsm_recursive_cb(parsec_taskpool_t* tp, const parsec_recurs
     dplasma_ztrsm_Destruct(tp);
 }
 #endif /* PARSEC_HAVE_DEV_RECURSIVE_SUPPORT */
-
-/**************************************************
- *               zpotrf_L: CPU                    *
- **************************************************/
-static int zpotrf_L_potrf_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
-    int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
-    int iinfo = 0;
-    int ldak = LDA(ddescA, T);
-
-    CORE_zpotrf( uplo, tempkm, T, ldak, &iinfo );
-    if ( iinfo != 0 && *INFO == 0 )
-            *INFO = k*descA->mb+iinfo; /* Should return here */
-
-    printlog("CORE_zpotrf( %d )\n\t( %s, %d, A(%d,%d)[%p], ldak %d) return info = %d\n",
-             k,
-             &dplasma_lapack_const(uplo), tempkm, k, k, T, ldak, iinfo );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_trsm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
-    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    int ldak = LDA(ddescA, T);
-    int ldam = LDA(ddescA, C);
-
-    CORE_ztrsm(dplasmaRight, dplasmaLower, dplasmaConjTrans, dplasmaNonUnit,
-               tempmm, descA->nb,
-               (dplasma_complex64_t)1.0, T /*A(k, k)*/, ldak,
-                                         C /*A(m, k)*/, ldam);
-
-    printlog("CORE_ztrsm( %d, %d )\n\t( %s, %s, %s, %s, %d, %d, %f, A(%d,%d)[%p], %d,  A(%d,%d)[%p], %d)\n",
-             m, k,
-             &dplasma_lapack_const( dplasmaRight ), &dplasma_lapack_const( dplasmaLower ),
-             &dplasma_lapack_const( dplasmaConjTrans ), &dplasma_lapack_const( dplasmaNonUnit ),
-             tempmm, descA->nb,
-             1.0, k, k, T, ldak,
-                  m, k, C, ldam);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_herk_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
-    int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
-    int ldam_A = LDA(ddescA, A);
-    int ldam_T = LDA(ddescA, T);
-
-    CORE_zherk(dplasmaLower, dplasmaNoTrans,
-               tempmm, descA->mb,
-               (double)-1.0, A /*A(m, k)*/, ldam_A,
-               (double) 1.0, T /*A(m, m)*/, ldam_T);
-    printlog("CORE_zherk( %d, %d )\n\t( %s, %s, %d, %d, %f, A(%d,%d)[%p], %d, %f, A(%d,%d)[%p], %d)\n",
-             k, m,
-             &dplasma_lapack_const( dplasmaLower ), &dplasma_lapack_const( dplasmaNoTrans ),
-             tempmm, descA->mb,
-             -1.0, m, k, A, ldam_A,
-              1.0, m, m, T, ldam_T);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_gemm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
-    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    int ldam_A = LDA(ddescA, A);
-    int ldan_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-
-    CORE_zgemm(dplasmaNoTrans, dplasmaConjTrans,
-               tempmm, descA->mb, descA->mb,
-               (dplasma_complex64_t)-1.0, A /*A(m, k)*/, ldam_A,
-                                          B /*A(n, k)*/, ldan_B,
-               (dplasma_complex64_t) 1.0, C /*A(m, n)*/, ldam_C);
-
-    printlog("CORE_zgemm( %d, %d, %d )\n\t( %s, %s, %d, %d, %d, %f, A(%d,%d)[%p], %d, A(%d,%d)[%p], %d, %f, A(%d,%d)[%p], %d)\n",
-             m, n, k,
-             &dplasma_lapack_const( dplasmaNoTrans ),  &dplasma_lapack_const( dplasmaConjTrans ),
-             tempmm, descA->mb, descA->mb,
-             -1.0, m, k, A, ldam_A,
-                   n, k, B, ldan_B,
-              1.0, m, n, C, ldam_C);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-/**************************************************
- *               zpotrf_U: CPU                    *
- **************************************************/
-static int zpotrf_U_potrf_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
-    int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
-    int iinfo = 0;
-    int ldak = LDA(ddescA, T);
-
-    CORE_zpotrf(uplo, tempkn, T, ldak, &iinfo );
-
-    if( iinfo != 0 && *INFO == 0 )
-        *INFO = k*descA->nb+iinfo; /* Should return here */
-
-    printlog("CORE_zpotrf( %d )\n\t( %s, %d, A(%d,%d)[%p], %d) return info = %d\n",
-             k,
-             &dplasma_lapack_const(uplo), tempkn, k, k, T, ldak, iinfo );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_trsm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
-    int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
-    int ldak_T = LDA(ddescA, T);
-    int ldak_C = LDA(ddescA, C);
-
-    CORE_ztrsm(dplasmaLeft, dplasmaUpper, dplasmaConjTrans, dplasmaNonUnit,
-               descA->mb, tempnn,
-               (dplasma_complex64_t)1.0, T /*A(k, k)*/, ldak_T,
-                                         C /*A(k, n)*/, ldak_C);
-
-    printlog("CORE_ztrsm( %d, %d )\n\t( %s, %s, %s, %s, %d, %d, %f, A(%d,%d)[%p], %d,  A(%d,%d)[%p], %d)\n",
-             k, n,
-             &dplasma_lapack_const( dplasmaLeft ), &dplasma_lapack_const( dplasmaUpper ),
-             &dplasma_lapack_const( dplasmaConjTrans ), &dplasma_lapack_const( dplasmaNonUnit ),
-             descA->mb, tempnn,
-             1.0, k, k, T, ldak_T,
-                  k, n, C, ldak_C);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_herk_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
-    int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
-    int ldak = LDA(ddescA, A);
-    int ldan = LDA(ddescA, T);
-
-    CORE_zherk(dplasmaUpper, dplasmaConjTrans,
-               tempnn, descA->mb,
-               (double)-1.0, A /*A(k, n)*/, ldak,
-               (double) 1.0, T /*A(n, n)*/, ldan);
-
-    printlog("CORE_zherk( %d, %d )\n\t( %s, %s, %d, %d, %f, A(%d,%d)[%p], %d, %f, A(%d,%d)[%p], %d)\n",
-             k, n,
-             &dplasma_lapack_const( dplasmaUpper ), &dplasma_lapack_const( dplasmaConjTrans ),
-             tempnn, descA->mb,
-             -1.0, k, n, A, ldak,
-              1.0, n, n, T, ldan);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_gemm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
-    int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
-    int ldak_A = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-
-    CORE_zgemm(dplasmaConjTrans, dplasmaNoTrans,
-               descA->mb, tempnn, descA->nb,
-               (dplasma_complex64_t)-1.0, A /*A(k, m)*/, ldak_A,
-                                          B /*A(k, n)*/, ldak_B,
-               (dplasma_complex64_t) 1.0, C /*A(m, n)*/, ldam_C);
-
-    printlog("CORE_zgemm( %d, %d, %d )\n\t( %s, %s, %d, %d, %d, %f, A(%d,%d)[%p], %d, A(%d,%d)[%p], %d, %f, A(%d,%d)[%p], %d)\n",
-             m, n, k,
-             &dplasma_lapack_const( dplasmaConjTrans ),  &dplasma_lapack_const( dplasmaNoTrans ),
-             descA->mb, tempnn, descA->nb,
-             -1.0, k, m, A, ldak_A,
-                   k, n, B, ldak_B,
-              1.0, m, n, C, ldam_C);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
 
 #if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
 /**************************************************
@@ -572,10 +385,10 @@ static int zpotrf_U_trsm_recursive(parsec_execution_stream_t *es, parsec_task_ex
 {
     parsec_task_t *task = exec->task;
     PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
-    int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
+    int tempmm = m == descA->nt-1 ? descA->n - m * descA->nb : descA->nb;
     (void)es;
 
-    if ( (tempnn > smallnb) || (descA->mb > smallnb) )
+    if ( (tempmm > smallnb) || (descA->mb > smallnb) )
     {
         subtile_desc_t *small_descT;
         subtile_desc_t *small_descC;
@@ -585,8 +398,8 @@ static int zpotrf_U_trsm_recursive(parsec_execution_stream_t *es, parsec_task_ex
                                            smallnb, smallnb, 0, 0, descA->mb, descA->mb );
         small_descT->mat = T;
 
-        small_descC = subtile_desc_create( descA, k, n,
-                                           smallnb, smallnb, 0, 0, descA->mb, tempnn );
+        small_descC = subtile_desc_create( descA, k, m,
+                                           smallnb, smallnb, 0, 0, descA->mb, tempmm );
         small_descC->mat = C;
 
         parsec_ztrsm = dplasma_ztrsm_New(dplasmaLeft, dplasmaUpper,
@@ -609,21 +422,21 @@ static int zpotrf_U_herk_recursive(parsec_execution_stream_t *es, parsec_task_ex
 {
     parsec_task_t *task = exec->task;
     PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
-    int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
+    int tempmm = m == descA->nt-1 ? descA->n - m*descA->nb : descA->nb;
     (void)es;
 
-    if ( (tempnn > smallnb) || (descA->mb > smallnb) )
+    if ( (tempmm > smallnb) || (descA->mb > smallnb) )
     {
         subtile_desc_t *small_descT;
         subtile_desc_t *small_descA;
         parsec_taskpool_t* parsec_zherk;
 
-        small_descT = subtile_desc_create( descA, n, n,
-                                           smallnb, smallnb, 0, 0, tempnn, tempnn );
+        small_descT = subtile_desc_create( descA, m, m,
+                                           smallnb, smallnb, 0, 0, tempmm, tempmm );
         small_descT->mat = T;
 
-        small_descA = subtile_desc_create( descA, k, n,
-                                           smallnb, smallnb, 0, 0, descA->mb, tempnn );
+        small_descA = subtile_desc_create( descA, k, m,
+                                           smallnb, smallnb, 0, 0, descA->mb, tempmm );
         small_descA->mat = A;
 
         parsec_zherk = dplasma_zherk_New( dplasmaUpper, dplasmaConjTrans,
@@ -683,508 +496,40 @@ static int zpotrf_U_gemm_recursive(parsec_execution_stream_t *es, parsec_task_ex
 }
 #endif /* PARSEC_HAVE_DEV_RECURSIVE_SUPPORT */
 
-#if defined(DPLASMA_HAVE_CUDA)
-/**************************************************
- *               CUDA                             *
- **************************************************/
-static int zpotrf_cuda_potrf(parsec_device_gpu_module_t *gpu_device,
-                             int ldak, int tempkk, void *T, dplasma_enum_t uplo,
-                             int cuda_workspaces_infokey, dplasma_cuda_handles_t *handles)
-{
-    cusolverStatus_t status;
-    dplasma_potrf_gpu_workspaces_t *wp;
-    cuDoubleComplex *workspace;
-    int             *d_iinfo;
-
-    wp = parsec_info_get(&gpu_device->super.infos, cuda_workspaces_infokey);
-    /* The scratch allocation failed; retry once device memory frees up.
-     * parsec_info_get does not cache a NULL, so the constructor runs again. */
-    if( NULL == wp ) return PARSEC_HOOK_RETURN_AGAIN;
-
-    workspace = (cuDoubleComplex*)wp->tmpmem;
-    d_iinfo   = (int*)(wp->tmpmem + wp->lwork * sizeof(cuDoubleComplex));
-
-    status = cusolverDnZpotrf( handles->cusolverDn_handle, dplasma_cublas_fill(uplo), tempkk, T, ldak, workspace, wp->lwork, d_iinfo);
-    DPLASMA_CUSOLVER_CHECK_STATUS( "cusolverDnZpotrf ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_potrf_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
-    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    (void)es;
-    return zpotrf_cuda_potrf(gpu_device, LDA(ddescA, T), tempkm, T, uplo, cuda_workspaces_infokey, handles);
-}
-
-static int zpotrf_U_potrf_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
-    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    (void)es;
-    return zpotrf_cuda_potrf(gpu_device, LDA(ddescA, T), tempkn, T, uplo, cuda_workspaces_infokey, handles);
-}
-
-static int zpotrf_L_trsm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    int ldak = LDA(ddescA, T);
-    int ldam = LDA(ddescA, C);
-    dplasma_cuda_handles_t *handles;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
-#else
-    double zone = 1.;
-#endif
-    cublasStatus_t status;
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
-    status = cublasZtrsm_v2(handles->cublas_handle,
-                            CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_LOWER,
-                            CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT,
-                            tempmm, descA->nb,
-                            &zone, T, ldak, C, ldam);
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_trsm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempnn = n == descA->nt - 1 ? descA->n - n * descA->nb : descA->nb;
-    int ldak_T = LDA(ddescA, T);
-    int ldak_C = LDA(ddescA, C);
-    dplasma_cuda_handles_t *handles;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
-#else
-    double zone = 1.;
-#endif
-    cublasStatus_t status;
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
-    status = cublasZtrsm_v2(handles->cublas_handle,
-                            CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
-                            CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT,
-                            descA->mb, tempnn,
-                            &zone, T, ldak_T, C, ldak_C);
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_herk_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
-    int ldam_A = LDA(ddescA, A);
-    int ldam_T = LDA(ddescA, T);
-    dplasma_cuda_handles_t *handles;
-    double zone  =  1.;
-    double mzone = -1.;
-    cublasStatus_t status;
-
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
-    status = cublasZherk_v2( handles->cublas_handle,
-                             CUBLAS_FILL_MODE_LOWER, CUBLAS_OP_N,
-                             tempmm, descA->mb,
-                             &mzone, A, ldam_A,
-                             &zone, T, ldam_T);
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZherk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_herk_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
-    int ldak = LDA(ddescA, A);
-    int ldan = LDA(ddescA, T);
-    dplasma_cuda_handles_t *handles;
-    double zone  =  1.;
-    double mzone = -1.;
-    cublasStatus_t status;
-
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
-    status = cublasZherk_v2( handles->cublas_handle,
-                             CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_C,
-                             tempnn, descA->mb,
-                             &mzone, A, ldak,
-                             &zone, T, ldan);
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZherk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_gemm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
-    cuDoubleComplex mzone = make_cuDoubleComplex(-1., 0.);
-#else
-    double zone  =  1.;
-    double mzone = -1.;
-#endif
-    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    int ldam_A = LDA(ddescA, A);
-    int ldan_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-    assert( ldam_A <= descA->mb );
-    assert( ldan_B <= descA->mb );
-    assert( ldam_C <= descA->mb );
-
-    cublasStatus_t status;
-    dplasma_cuda_handles_t *handles;
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-
-    cublasSetStream( handles->cublas_handle, ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
-    status = cublasZgemm_v2( handles->cublas_handle,
-                             CUBLAS_OP_N, CUBLAS_OP_C,
-                             tempmm, descA->mb, descA->mb,
-                             &mzone, (cuDoubleComplex*)A, ldam_A,
-                                     (cuDoubleComplex*)B, ldan_B,
-                             &zone,  (cuDoubleComplex*)C, ldam_C );
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_gemm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
-    cuDoubleComplex mzone = make_cuDoubleComplex(-1., 0.);
-#else
-    double zone  =  1.;
-    double mzone = -1.;
-#endif
-    int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
-    int ldak_A = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-    assert( ldak_A <= descA->mb );
-    assert( ldak_B <= descA->mb );
-    assert( ldam_C <= descA->mb );
-
-    cublasStatus_t status;
-    dplasma_cuda_handles_t *handles;
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-
-    cublasSetStream( handles->cublas_handle, ((parsec_cuda_exec_stream_t*)gpu_stream)->cuda_stream );
-    status = cublasZgemm_v2( handles->cublas_handle,
-                             CUBLAS_OP_C, CUBLAS_OP_N,
-                             descA->mb, tempnn, descA->nb,
-                             &mzone, (cuDoubleComplex*)A, ldak_A,
-                                     (cuDoubleComplex*)B, ldak_B,
-                             &zone,  (cuDoubleComplex*)C, ldam_C);
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-
-    printloggpu("zgemm( %d, %d, %d )\n\t( %s, %s, %d, %d, %d, %f, A(%d,%d)[%p], %d, A(%d,%d)[%p], %d, %f, A(%d,%d)[%p], %d)\n",
-                 m, n, k,
-                 &dplasma_lapack_const( dplasmaConjTrans ),  &dplasma_lapack_const( dplasmaNoTrans ),
-                 descA->mb, tempnn, descA->nb,
-                 -1.0, k, m, A, ldak_A,
-                       k, n, B, ldak_B,
-                  1.0, m, n, C, ldam_C);
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-#endif /* defined(DPLASMA_HAVE_CUDA) */
-
-#if defined(DPLASMA_HAVE_HIP)
-/**************************************************
- *               HIP                              *
- **************************************************/
-static int zpotrf_hip_potrf(parsec_device_gpu_module_t *gpu_device,
-                            int ldak, int tempkk, void *T, dplasma_enum_t uplo,
-                            int hip_workspaces_infokey, dplasma_hip_handles_t *handles)
-{
-    rocblas_status status;
-    rocblas_fill rocblas_uplo = (PlasmaLower == uplo) ? rocblas_fill_lower : rocblas_fill_upper;
-    dplasma_potrf_gpu_workspaces_t *wp;
-    int *d_iinfo;
-
-    wp = parsec_info_get(&gpu_device->super.infos, hip_workspaces_infokey);
-    /* The scratch allocation failed; retry once device memory frees up.
-     * parsec_info_get does not cache a NULL, so the constructor runs again. */
-    if( NULL == wp ) return PARSEC_HOOK_RETURN_AGAIN;
-    d_iinfo = (int*)wp->tmpmem;
-
-    status = rocsolver_zpotrf( handles->hipblas_handle, rocblas_uplo, tempkk, T, ldak, d_iinfo);
-    DPLASMA_ROCBLAS_CHECK_ERROR("rocsolver_zpotrf", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_potrf_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
-    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    (void)es;
-    return zpotrf_hip_potrf(gpu_device, LDA(ddescA, T), tempkm, T, uplo, hip_workspaces_infokey, handles);
-}
-
-static int zpotrf_U_potrf_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
-    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
-    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    (void)es;
-    return zpotrf_hip_potrf(gpu_device, LDA(ddescA, T), tempkn, T, uplo, hip_workspaces_infokey, handles);
-}
-
-static int zpotrf_L_trsm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    int ldak = LDA(ddescA, T);
-    int ldam = LDA(ddescA, C);
-    dplasma_hip_handles_t *handles;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone  = { 1., 0. };
-#else
-    double zone = 1.;
-#endif
-    hipblasStatus_t status;
-    handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZtrsm(handles->hipblas_handle,
-                                 HIPBLAS_SIDE_RIGHT, HIPBLAS_FILL_MODE_LOWER,
-                                 HIPBLAS_OP_C, HIPBLAS_DIAG_NON_UNIT,
-                                 tempmm, descA->nb,
-                                 &zone, T, ldak, C, ldam);
-    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_trsm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempnn = n == descA->nt - 1 ? descA->n - n * descA->nb : descA->nb;
-    int ldak_T = LDA(ddescA, T);
-    int ldak_C = LDA(ddescA, C);
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone  = { 1., 0. };
-#else
-    double zone = 1.;
-#endif
-    hipblasStatus_t status;
-    dplasma_hip_handles_t *handles;
-    handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZtrsm(handles->hipblas_handle,
-                                 HIPBLAS_SIDE_LEFT, HIPBLAS_FILL_MODE_UPPER,
-                                 HIPBLAS_OP_C, HIPBLAS_DIAG_NON_UNIT,
-                                 descA->mb, tempnn,
-                                 &zone, T, ldak_T, C, ldak_C);
-    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_herk_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
-    int ldam_A = LDA(ddescA, A);
-    int ldam_T = LDA(ddescA, T);
-    dplasma_hip_handles_t *handles;
-    double zone  =  1.;
-    double mzone = -1.;
-    hipblasStatus_t status;
-
-    handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZherk( handles->hipblas_handle,
-                                  HIPBLAS_FILL_MODE_LOWER, HIPBLAS_OP_N,
-                                  tempmm, descA->mb,
-                                  &mzone, A, ldam_A,
-                                  &zone, T, ldam_T);
-    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZherk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_herk_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-    int tempnn = n == descA->nt-1 ? descA->n - n*descA->nb : descA->nb;
-    int ldak = LDA(ddescA, A );
-    int ldan = LDA(ddescA, T );
-    double zone  =  1.;
-    double mzone = -1.;
-    hipblasStatus_t status;
-    dplasma_hip_handles_t *handles;
-
-    handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZherk(handles->hipblas_handle,
-                                  HIPBLAS_FILL_MODE_UPPER, HIPBLAS_OP_T,
-                                  tempnn, descA->mb,
-                                  &mzone, A, ldak,
-                                  &zone, T, ldan);
-    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZherk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_L_gemm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone  = {  1., 0. };
-    hipblasDoubleComplex mzone = { -1., 0. };
-#else
-    double zone  =  1.;
-    double mzone = -1.;
-#endif
-    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
-    int ldam_A = LDA(ddescA, A);
-    int ldan_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-    assert( ldam_A <= descA->mb );
-    assert( ldan_B <= descA->mb );
-    assert( ldam_C <= descA->mb );
-
-    hipblasStatus_t status;
-    dplasma_hip_handles_t *handles;
-    handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZgemm( handles->hipblas_handle,
-                                  HIPBLAS_OP_N, HIPBLAS_OP_C,
-                                  tempmm, descA->mb, descA->mb,
-                                  &mzone, A, ldam_A,
-                                          B, ldan_B,
-                                  &zone,  C, ldam_C );
-    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-
-static int zpotrf_U_gemm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
-{
-    parsec_task_t *task = exec->task;
-    PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
-    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone  = {  1., 0. };
-    hipblasDoubleComplex mzone = { -1., 0. };
-#else
-    double zone  =  1.;
-    double mzone = -1.;
-#endif
-    int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
-    int ldak_A = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-    assert( ldak_A <= descA->mb );
-    assert( ldak_B <= descA->mb );
-    assert( ldam_C <= descA->mb );
-
-    hipblasStatus_t status;
-    dplasma_hip_handles_t *handles;
-    handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZgemm( handles->hipblas_handle,
-                                  HIPBLAS_OP_C, HIPBLAS_OP_N,
-                                  descA->mb, tempnn, descA->nb,
-                                  &mzone, A, ldak_A,
-                                          B, ldak_B,
-                                  &zone,  C, ldam_C);
-    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
-    (void)es;
-    return PARSEC_HOOK_RETURN_DONE;
-}
-#endif /* defined(DPLASMA_HAVE_HIP) */
-
 /* For each task class, in the order the runtime tries them: GPUs, then the
  * recursive version, which falls back to the CPU one for small tiles. */
-#define ZPOTRF_INCARNATIONS(UPLO, TC, KERNEL)                                                    \
-    ZPOTRF_CUDA_INCARNATION(UPLO, TC, KERNEL)                                                    \
-    ZPOTRF_HIP_INCARNATION(UPLO, TC, KERNEL)                                                     \
-    ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, KERNEL)                                               \
-    { TC, PARSEC_DEV_CPU, zpotrf_##UPLO##_##KERNEL##_cpu, NULL, NULL },
+#define ZPOTRF_INCARNATIONS(UPLO, TC, RECURSIVE, KERNEL)                                         \
+    ZPOTRF_CUDA_INCARNATION(TC, KERNEL)                                                          \
+    ZPOTRF_HIP_INCARNATION(TC, KERNEL)                                                           \
+    ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, RECURSIVE)                                            \
+    { TC, PARSEC_DEV_CPU, KERNEL##_cpu, NULL, NULL },
 #if defined(DPLASMA_HAVE_CUDA)
-#define ZPOTRF_CUDA_INCARNATION(UPLO, TC, KERNEL) { TC, PARSEC_DEV_CUDA, zpotrf_##UPLO##_##KERNEL##_cuda, NULL, NULL },
+#define ZPOTRF_CUDA_INCARNATION(TC, KERNEL) { TC, PARSEC_DEV_CUDA, KERNEL##_cuda, NULL, NULL },
 #else
-#define ZPOTRF_CUDA_INCARNATION(UPLO, TC, KERNEL)
+#define ZPOTRF_CUDA_INCARNATION(TC, KERNEL)
 #endif
 #if defined(DPLASMA_HAVE_HIP)
-#define ZPOTRF_HIP_INCARNATION(UPLO, TC, KERNEL) { TC, PARSEC_DEV_HIP, zpotrf_##UPLO##_##KERNEL##_hip, NULL, NULL },
+#define ZPOTRF_HIP_INCARNATION(TC, KERNEL) { TC, PARSEC_DEV_HIP, KERNEL##_hip, NULL, NULL },
 #else
-#define ZPOTRF_HIP_INCARNATION(UPLO, TC, KERNEL)
+#define ZPOTRF_HIP_INCARNATION(TC, KERNEL)
 #endif
 #if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
-#define ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, KERNEL) { TC, PARSEC_DEV_RECURSIVE, zpotrf_##UPLO##_##KERNEL##_recursive, NULL, NULL },
+#define ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, RECURSIVE) { TC, PARSEC_DEV_RECURSIVE, zpotrf_##UPLO##_##RECURSIVE##_recursive, NULL, NULL },
 #else
-#define ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, KERNEL)
+#define ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, RECURSIVE)
 #endif
 
 static const dplasma_incarnation_t zpotrf_L_incarnations[] = {
-    ZPOTRF_INCARNATIONS(L, "potrf_zpotrf", potrf)
-    ZPOTRF_INCARNATIONS(L, "potrf_ztrsm",  trsm)
-    ZPOTRF_INCARNATIONS(L, "potrf_zherk",  herk)
-    ZPOTRF_INCARNATIONS(L, "potrf_zgemm",  gemm)
+    ZPOTRF_INCARNATIONS(L, "potrf_zpotrf", potrf, dplasma_zpotrf)
+    ZPOTRF_INCARNATIONS(L, "potrf_ztrsm",  trsm,  dplasma_ztrsm)
+    ZPOTRF_INCARNATIONS(L, "potrf_zherk",  herk,  dplasma_zherk)
+    ZPOTRF_INCARNATIONS(L, "potrf_zgemm",  gemm,  dplasma_zgemm)
 };
 static const dplasma_incarnation_t zpotrf_U_incarnations[] = {
-    ZPOTRF_INCARNATIONS(U, "potrf_zpotrf", potrf)
-    ZPOTRF_INCARNATIONS(U, "potrf_ztrsm",  trsm)
-    ZPOTRF_INCARNATIONS(U, "potrf_zherk",  herk)
-    ZPOTRF_INCARNATIONS(U, "potrf_zgemm",  gemm)
+    ZPOTRF_INCARNATIONS(U, "potrf_zpotrf", potrf, dplasma_zpotrf)
+    ZPOTRF_INCARNATIONS(U, "potrf_ztrsm",  trsm,  dplasma_ztrsm)
+    ZPOTRF_INCARNATIONS(U, "potrf_zherk",  herk,  dplasma_zherk)
+    ZPOTRF_INCARNATIONS(U, "potrf_zgemm",  gemm,  dplasma_zgemm)
 };
 
 /**
@@ -1299,27 +644,23 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
 #if defined(DPLASMA_HAVE_CUDA)
     /* It doesn't cost anything to define these infos if we have CUDA but
      * don't have GPUs on the current machine, so we do it non-conditionally */
-    parsec_zpotrf->_g_cuda_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
     snprintf(workspace_info_name, 64, "DPLASMA::ZPOTRF(%d)::WS", uid++);
     parsec_zpotrf->_g_cuda_workspaces_infokey = parsec_info_register(&parsec_per_device_infos, workspace_info_name,
                                                            zpotrf_destroy_cuda_workspace, NULL,
                                                            zpotrf_create_cuda_workspace, parsec_zpotrf,
                                                            NULL);
 #else
-    parsec_zpotrf->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpotrf->_g_cuda_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 #if defined(DPLASMA_HAVE_HIP)
     /* It doesn't cost anything to define these infos if we have HIP but
      * don't have GPUs on the current machine, so we do it non-conditionally */
-    parsec_zpotrf->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
     snprintf(workspace_info_name, 64, "DPLASMA::ZPOTRF(%d)::WS", uid++);
     parsec_zpotrf->_g_hip_workspaces_infokey = parsec_info_register(&parsec_per_device_infos, workspace_info_name,
                                                            zpotrf_destroy_hip_workspace, NULL,
                                                            zpotrf_create_hip_workspace, parsec_zpotrf,
                                                            NULL);
 #else
-    parsec_zpotrf->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpotrf->_g_hip_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
     int shape = 0;

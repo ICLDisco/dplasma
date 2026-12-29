@@ -38,8 +38,8 @@ extern "C" %{
 /*
  * Priorities used in this jdf:
  *      - potrf_zpotrf(k)    : (MT-k)**3
- *      - potrf_zherk(k,n)   : (MT-n)**3 + 3 * (n - k)
- *      - potrf_ztrsm(n,k)   : (MT-n)**3 + 3 * (n - k) * (2 * MT - k - n - 1)
+ *      - potrf_zherk(k,m)   : (MT-m)**3 + 3 * (m - k)
+ *      - potrf_ztrsm(m,k)   : (MT-m)**3 + 3 * (m - k) * (2 * MT - k - m - 1)
  *      - potrf_zgemm(m,n,k) : (MT-n)**3 + 3 * (n - m) * (2 * MT - m - n - 3) + 6 * (n - k)
  *
  * So max priority is:
@@ -47,7 +47,9 @@ extern "C" %{
  *
  * WARNING: If mt is greater than 1200, we might get integer overflow.
  *
- * The task classes have no BODY: zpotrf_wrapper.c gives them their incarnations.
+ * The task classes have no BODY: they implement the task interfaces ZPOTRF,
+ * ZTRSM, ZHERK and ZGEMM, and zpotrf_wrapper.c gives them the kernels of
+ * dplasma_zkernels.c, written against the interfaces, as incarnations.
  */
 
 static int64_t zpotrf_time_estimate(const parsec_task_t *task, parsec_device_module_t *dev);
@@ -55,6 +57,11 @@ static int64_t ztrsm_time_estimate(const parsec_task_t *task, parsec_device_modu
 static int64_t zherk_time_estimate(const parsec_task_t *task, parsec_device_module_t *dev);
 static int64_t zgemm_time_estimate(const parsec_task_t *task, parsec_device_module_t *dev);
 %}
+
+include "zpotrf.jdfi"
+include "ztrsm.jdfi"
+include "zherk.jdfi"
+include "zgemm.jdfi"
 
 /* Globals
  */
@@ -67,15 +74,14 @@ PRI_CHANGE [type = "int" hidden = on default = 0 ]
 PRI_MAX    [type = "int" hidden = on default = "(descA->mt * ( 6 + descA->mt * ( 6 + descA->mt )))" ]
 smallnb    [type = "int" hidden = on default = "descA->mb" ]
 
-cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
 cuda_workspaces_infokey [type = "int" hidden = on default = -1 ]
-hip_handles_infokey     [type = "int" hidden = on default = -1 ]
 hip_workspaces_infokey  [type = "int" hidden = on default = -1 ]
 
 /**************************************************
  *               potrf_zpotrf                     *
  **************************************************/
-potrf_zpotrf(k) [high_priority = on
+potrf_zpotrf(k) [implements = ZPOTRF
+                 high_priority = on
                  flops = inline_c %{ return FLOPS_ZPOTRF( CLEAN_NB(descA, k) ); %}
                  time_estimate = zpotrf_time_estimate]
 
@@ -88,10 +94,19 @@ info = 0  /* For the info in the case of recursive calls */
 // Parallel partitioning
 :descA(k, k)
 
+// Values of ZPOTRF
+@uplo            = uplo
+@N               = (k == descA->nt-1) ? descA->n - k * descA->nb : descA->nb
+@lda             = LDA(ddescA, T)
+@info            = INFO
+@info_offset     = k * descA->nb
+@cuda_workspaces = cuda_workspaces_infokey
+@hip_workspaces  = hip_workspaces_infokey
+
 // Parameters
 RW T <- (k == 0) ? ddescA(k, k)            [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
      <- (k != 0) ? T potrf_zherk(k-1, k)   [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
-     -> T potrf_ztrsm(k, k+1..descA->nt-1) /* dep OUT: rely on datacopy dtt for sending */
+     -> T potrf_ztrsm(k+1..descA->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
      -> ddescA(k, k)                       [ shape = %{ SHAPE_WRITE_TILE(T, A, k, k); %} ]
 
 ; (k >= (descA->nt - PRI_CHANGE)) ? (descA->nt - k) * (descA->nt - k) * (descA->nt - k) : PRI_MAX
@@ -99,58 +114,83 @@ RW T <- (k == 0) ? ddescA(k, k)            [ shape = %{ SHAPE_FROM_LOCAL(A, k, k
 /**************************************************
  *               potrf_ztrsm                      *
  **************************************************/
-potrf_ztrsm(k, n) [high_priority = on
-                   flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, descA->mb, CLEAN_NB(descA, n)); %}
+/* The parameters are the ones of ZTRSM(m, k): m is the column of the tile */
+potrf_ztrsm(m, k) [implements = ZTRSM
+                   high_priority = on
+                   flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, descA->mb, CLEAN_NB(descA, m)); %}
                    time_estimate = ztrsm_time_estimate]
 
 // Execution space
-k = 0   .. descA->nt-2
-n = k+1 .. descA->nt-1
+m = 1 .. descA->nt-1
+k = 0 .. m-1
 
 
 // Parallel partitioning
-: descA(k, n)
+: descA(k, m)
+
+// Values of ZTRSM
+@side  = dplasmaLeft
+@uplo  = dplasmaUpper
+@trans = dplasmaConjTrans
+@diag  = dplasmaNonUnit
+@M     = descA->mb
+@N     = (m == descA->nt-1) ? descA->n - m * descA->nb : descA->nb
+@lda   = LDA(ddescA, T)
+@ldb   = LDA(ddescA, C)
+@alpha = 1.0
 
 // Parameters
 READ  T <- T potrf_zpotrf(k)                     [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
-RW    C <- (k == 0) ? ddescA(k, n)               [ shape = %{ SHAPE_FROM_LOCAL(A, k, n); %} ]
-        <- (k != 0) ? C potrf_zgemm(k, n, k-1)   [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
-        -> A potrf_zherk(k, n)                   /* dep OUT: rely on datacopy dtt for sending */
-        -> A potrf_zgemm(n, n+1..descA->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
-        -> B potrf_zgemm(k+1..n-1, n, k)         /* dep OUT: rely on datacopy dtt for sending */
-        -> ddescA(k, n)                         [ shape = %{ SHAPE_WRITE_TILE(C, A, k, n); %} ]
+RW    C <- (k == 0) ? ddescA(k, m)               [ shape = %{ SHAPE_FROM_LOCAL(A, k, m); %} ]
+        <- (k != 0) ? C potrf_zgemm(k, m, k-1)   [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+        -> A potrf_zherk(k, m)                   /* dep OUT: rely on datacopy dtt for sending */
+        -> A potrf_zgemm(m, m+1..descA->nt-1, k) /* dep OUT: rely on datacopy dtt for sending */
+        -> B potrf_zgemm(k+1..m-1, m, k)         /* dep OUT: rely on datacopy dtt for sending */
+        -> ddescA(k, m)                         [ shape = %{ SHAPE_WRITE_TILE(C, A, k, m); %} ]
 
-; (n >= (descA->nt - PRI_CHANGE)) ? (descA->nt - n) * (descA->nt - n) * (descA->nt - n) + 3 * ((2 * descA->nt) - k - n - 1) * (n - k) : PRI_MAX
+; (m >= (descA->nt - PRI_CHANGE)) ? (descA->nt - m) * (descA->nt - m) * (descA->nt - m) + 3 * ((2 * descA->nt) - k - m - 1) * (m - k) : PRI_MAX
 
 /**************************************************
  *               potrf_zherk                      *
  **************************************************/
-potrf_zherk(k, n) [high_priority = on
-                   flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descA, n), descA->mb); %}
+potrf_zherk(k, m) [implements = ZHERK
+                   high_priority = on
+                   flops = inline_c %{ return FLOPS_ZHERK(CLEAN_NB(descA, m), descA->mb); %}
                    time_estimate = zherk_time_estimate]
 
 // Execution space
 k = 0   .. descA->nt-2
-n = k+1 .. descA->nt-1
+m = k+1 .. descA->nt-1
 
 
 // Parallel partitioning
-: descA(n, n)
+: descA(m, m)
+
+// Values of ZHERK
+@uplo  = dplasmaUpper
+@trans = dplasmaConjTrans
+@N     = (m == descA->nt-1) ? descA->n - m * descA->nb : descA->nb
+@K     = descA->mb
+@lda   = LDA(ddescA, A)
+@ldc   = LDA(ddescA, T)
+@alpha = -1.0
+@beta  =  1.0
 
 //Parameters
 
-READ  A <- C potrf_ztrsm(k, n)                [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
-RW    T <- (k == 0)   ? ddescA(n, n)          [ shape = %{ SHAPE_FROM_LOCAL(A, n, n); %} ]
-        <- (k != 0)   ? T potrf_zherk(k-1, n) [ shape = %{ SHAPE_FROM_REMOTE(A, n, n); %} ]
-        -> (n == k+1) ? T potrf_zpotrf(n) : T potrf_zherk(k+1, n) /* dep OUT: rely on datacopy dtt for sending */
+READ  A <- C potrf_ztrsm(m, k)                [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+RW    T <- (k == 0)   ? ddescA(m, m)          [ shape = %{ SHAPE_FROM_LOCAL(A, m, m); %} ]
+        <- (k != 0)   ? T potrf_zherk(k-1, m) [ shape = %{ SHAPE_FROM_REMOTE(A, m, m); %} ]
+        -> (m == k+1) ? T potrf_zpotrf(m) : T potrf_zherk(k+1, m) /* dep OUT: rely on datacopy dtt for sending */
 
-; (n >= (descA->nt - PRI_CHANGE)) ? (descA->nt - n) * (descA->nt - n) * (descA->nt - n) + 3 * (n - k) : PRI_MAX
+; (m >= (descA->nt - PRI_CHANGE)) ? (descA->nt - m) * (descA->nt - m) * (descA->nt - m) + 3 * (m - k) : PRI_MAX
 
 /**************************************************
  *               potrf_zgemm                      *
  **************************************************/
 // Name
-potrf_zgemm(m, n, k) [ flops = inline_c %{ return FLOPS_ZGEMM(descA->mb, CLEAN_NB(descA, n), descA->nb); %}
+potrf_zgemm(m, n, k) [ implements = ZGEMM
+                       flops = inline_c %{ return FLOPS_ZGEMM(descA->mb, CLEAN_NB(descA, n), descA->nb); %}
                        time_estimate = zgemm_time_estimate]
 
 // Execution space
@@ -162,12 +202,24 @@ n = m+1 .. descA->nt-1
 // Parallel partitioning
 : descA(m, n)
 
+// Values of ZGEMM
+@transA = dplasmaConjTrans
+@transB = dplasmaNoTrans
+@M      = descA->mb
+@N      = (n == descA->nt-1) ? descA->n - n * descA->nb : descA->nb
+@K      = descA->nb
+@lda    = LDA(ddescA, A)
+@ldb    = LDA(ddescA, B)
+@ldc    = LDA(ddescA, C)
+@alpha  = -1.0
+@beta   =  1.0
+
 // Parameters
-READ  A <- C potrf_ztrsm(k, m)                   [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
-READ  B <- C potrf_ztrsm(k, n)                   [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+READ  A <- C potrf_ztrsm(m, k)                   [ shape = %{ SHAPE_FROM_REMOTE(A, k, m); %} ]
+READ  B <- C potrf_ztrsm(n, k)                   [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
 RW    C <- (k == 0)   ? ddescA(m, n)             [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
         <- (k != 0)   ? C potrf_zgemm(m, n, k-1) [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
-        -> (m == k+1) ? C potrf_ztrsm(m, n) : C potrf_zgemm(m, n, k+1) /* dep OUT: rely on datacopy dtt for sending */
+        -> (m == k+1) ? C potrf_ztrsm(n, m) : C potrf_zgemm(m, n, k+1) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (n >= (descA->nt - PRI_CHANGE)) ? (descA->nt - n) * (descA->nt - n) * (descA->nt - n) + 3 * ((2 * descA->nt) - m - n - 3) * (n - m) + 6 * (n - k) : PRI_MAX
 
