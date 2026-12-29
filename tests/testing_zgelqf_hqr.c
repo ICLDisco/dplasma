@@ -101,9 +101,11 @@ int main(int argc, char ** argv)
                             (parsec_tiled_matrix_t *)&dcA, (parsec_tiled_matrix_t *)&dcA0 );
             PASTE_CODE_REGISTER_MATRIX(dcA0);
         }
-        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTS);
+        /* TS and TT are outputs only: no kernel may read a part of them it
+         * did not write first, on any device. */
+        dplasma_zlaset( parsec, dplasmaUpperLower, NAN, NAN, (parsec_tiled_matrix_t *)&dcTS);
         PASTE_CODE_REGISTER_MATRIX(dcTS);
-        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&dcTT);
+        dplasma_zlaset( parsec, dplasmaUpperLower, NAN, NAN, (parsec_tiled_matrix_t *)&dcTT);
         PASTE_CODE_REGISTER_MATRIX(dcTT);
         if(loud > 3) printf("Done\n");
 

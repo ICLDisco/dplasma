@@ -103,6 +103,11 @@ int  CORE_ztsmlq(PLASMA_enum side, PLASMA_enum trans,
                  const PLASMA_Complex64_t *V, int LDV,
                  const PLASMA_Complex64_t *T, int LDT,
                  PLASMA_Complex64_t *WORK, int LDWORK);
+#define CORE_zlaset PCORE_zlaset
+void
+CORE_zlaset(PLASMA_enum uplo, int n1, int n2,
+            PLASMA_Complex64_t alpha, PLASMA_Complex64_t beta,
+            PLASMA_Complex64_t *tileA, int ldtilea);
 #endif
 int CORE_ztslqt(int M, int N, int IB,
                 PLASMA_Complex64_t *A1, int LDA1,
@@ -137,6 +142,10 @@ int CORE_ztslqt(int M, int N, int IB,
     /* Quick return */
     if ((M == 0) || (N == 0) || (IB == 0))
         return PLASMA_SUCCESS;
+
+    /* The device TSMLQ multiplies by the full IB-by-IB blocks of T. */
+    CORE_zlaset( PlasmaUpperLower, IB, M,
+                 0., 0., T, LDT);
 
     for(ii = 0; ii < M; ii += IB) {
         sb = min(M-ii, IB);
