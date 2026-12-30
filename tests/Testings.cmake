@@ -105,6 +105,13 @@ foreach(prec ${DPLASMA_PRECISIONS} )
 
     # BLAS Shared memory
     dplasma_add_test(gemm               lange   shm -M 106 -N 283 -K 97 -t 56 ${OPTIONS})
+    # Tall and skinny, then short and wide. M != K and neither is a tile
+    # multiple, so a transposed A is not square and ends in a partial tile row:
+    # a body that sizes k by the wrong dimension of A gives a wrong product.
+    # The tiles stay square, since the tester tiles A, B and C alike and they
+    # only line up when mb == nb.
+    dplasma_add_test(gemm               gemm    tall_shm -M 487 -N 61 -K 211 -t 56 ${OPTIONS})
+    dplasma_add_test(gemm               gemm    wide_shm -M 61 -N 487 -K 211 -t 56 ${OPTIONS})
     dplasma_add_test(symm               lange   shm -M 106 -N 283 -K 97 -t 56 ${OPTIONS})
     dplasma_add_test(trmm               lange   shm -M 106 -N 150 -K 97 -t 56 ${OPTIONS})
     dplasma_add_test(trsm               trmm    shm -M 106 -N 150 -K 97 -t 56 ${OPTIONS})
@@ -199,6 +206,9 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(gemm               gemm    1gpu_cuda_shm -N 1280 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(gemm               gemm    1gpu_cuda_~knb_shm -N 1000 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(gemm               gemm    2gpu_cuda_shm -N 1940 -t 320 ${OPTIONS} -g 2 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # See the tall and wide gemm tests on the cpu.
+    dplasma_add_test(gemm               gemm    1gpu_cuda_tall_shm -M 1940 -N 300 -K 650 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(gemm               gemm    1gpu_cuda_wide_shm -M 300 -N 1940 -K 650 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     # Nothing drives the trsm device bodies directly; potrf's solve check is the
     # only thing that reaches them, and it fails on two devices while passing on
     # one. The device count is the only difference between these two, so they
@@ -254,6 +264,8 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     dplasma_add_test(gemm               gemm    1gpu_hip_shm -N 1280 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(gemm               gemm    1gpu_hip_~knb_shm -N 1000 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(gemm               gemm    2gpu_hip_shm -N 1940 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(gemm               gemm    1gpu_hip_tall_shm -M 1940 -N 300 -K 650 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(gemm               gemm    1gpu_hip_wide_shm -M 300 -N 1940 -K 650 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     # See the cuda block above.
     dplasma_add_test(trsm               trsm    1gpu_hip_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(trsm               trsm    2gpu_hip_shm -M 1940 -N 300 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
@@ -310,6 +322,8 @@ if( MPI_C_FOUND )
     dplasma_add_test(trmm               lange mpi:${PROCS} -M 106 -N 150 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(trsm               trmm  mpi:${PROCS} -M 106 -N 150 -K 97 -t 19 ${OPTIONS})
     dplasma_add_test(gemm               lange mpi:${PROCS} -M 106 -N 283 -K 97 -t 19 ${OPTIONS})
+    dplasma_add_test(gemm               gemm  tall_mpi:${PROCS} -M 487 -N 61 -K 211 -t 23 -P 2 ${OPTIONS})
+    dplasma_add_test(gemm               gemm  wide_mpi:${PROCS} -M 61 -N 487 -K 211 -t 23 -P 2 ${OPTIONS})
     dplasma_add_test(gemm_dtd           lange mpi:${PROCS} -M 106 -N 283 -K 97 -t 19 ${OPTIONS})
     # The dtd tests above leave P at its default of one process per row, so a 2d
     # grid has never been exercised through the insert_task interface. Same sizes

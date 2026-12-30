@@ -25,6 +25,7 @@ int main(int argc, char ** argv)
     parsec_context_t* parsec;
     int iparam[IPARAM_SIZEOF];
     int info_solution = 0;
+    int ret = 0;
     int Aseed = 3872;
     int Bseed = 4674;
     int Cseed = 2873;
@@ -191,6 +192,7 @@ int main(int argc, char ** argv)
                                                        Bm, Bn, Bseed,
                                                 beta,  M,  N,  Cseed,
                                                 &dcC);
+                ret |= info_solution;
                 if ( rank == 0 ) {
                     if (info_solution == 0) {
                         printf(" ---- TESTING ZGEMM (%s, %s) ...... PASSED !\n",
@@ -210,7 +212,7 @@ int main(int argc, char ** argv)
 
     cleanup_parsec(parsec, iparam);
 
-    return info_solution;
+    return ret;
 }
 
 /**********************************
