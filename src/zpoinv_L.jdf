@@ -230,13 +230,8 @@ potrf_zherk(k, m)
 
 BODY [type=CUDA]
 {
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone = make_cuDoubleComplex( 1., 0. );
-    cuDoubleComplex mzone = make_cuDoubleComplex( -1., 0. );
-#else
     double zone = 1.;
     double mzone = -1.;
-#endif
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int ldam = LDA(ddescA, A);
     int ldam_C = LDA(ddescA, C);
@@ -255,13 +250,8 @@ END
 
 BODY [type=HIP]
 {
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone = { 1., 0. };
-    hipblasDoubleComplex mzone = { -1., 0. };
-#else
     double zone = 1.;
     double mzone = -1.;
-#endif
     int tempmm = (m == (descA->mt-1)) ? (descA->m - m * descA->mb) : descA->mb;
     int ldam = LDA(ddescA, A);
     int ldam_C = LDA(ddescA, C);
@@ -705,11 +695,7 @@ lauum_zherk(k, n)
 
 BODY [type=CUDA]
 {
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone = make_cuDoubleComplex( 1., 0. );
-#else
     double zone = 1.;
-#endif
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int ldak = LDA(ddescA, A);
     int ldan = LDA(ddescA, C);
@@ -728,11 +714,7 @@ END
 
 BODY [type=HIP]
 {
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone = { 1., 0. };
-#else
     double zone = 1.;
-#endif
     int tempkm = (k == (descA->mt-1)) ? (descA->m - k * descA->mb) : descA->mb;
     int ldak = LDA(ddescA, A);
     int ldan = LDA(ddescA, C);
