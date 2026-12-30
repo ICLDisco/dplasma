@@ -49,6 +49,7 @@ extern parsec_info_id_t dplasma_dtd_hip_workspace_infoid;
 
 typedef struct {
     hipblasHandle_t hipblas_handle;
+    void *norm_scratch;  /* device memory for dplasma_hip_tile_norm() */
 } dplasma_hip_handles_t;
 
 void *dplasma_create_hip_handles(void *obj, void *user);
@@ -83,6 +84,26 @@ int dplasma_hip_lascal(int uplo, int m, int n,
                        size_t elem_size, int is_complex,
                        const void *alpha, void *A, int lda,
                        hipStream_t stream);
+
+/* Accumulates a norm of the m-by-n tile A into the work array W of the norm
+ * JDFs, as their CPU bodies do with the CORE kernels:
+ *   dplasmaMaxNorm:       W[0] = max(W[0], max |A(i,j)|)
+ *   dplasmaFrobeniusNorm: (W[0], W[1]), the (scale, sumsq) couple, updated
+ *   dplasmaInfNorm:       W[i] += sum_j |A(i,j)|
+ *   dplasmaOneNorm:       W[j] += sum_i |A(i,j)|
+ * Only the uplo part of A counts, with ones on a dplasmaUnit diagonal. mtype
+ * is dplasmaGeneral, or dplasmaSymmetric/dplasmaHermitian for a diagonal tile
+ * of such a matrix stored in its uplo part. init > 0 initializes W first, its
+ * first init elements for the sums. W holds the real type of the elements.
+ * The max and Frobenius norms need scratch, the norm_scratch of the stream's
+ * handles. Returns 0 once queued on the stream, -1 otherwise. */
+int dplasma_hip_tile_norm(int norm, int uplo, int diag, int mtype, int m, int n,
+                          size_t elem_size, int is_complex,
+                          const void *A, int lda, void *W, int init,
+                          void *scratch, hipStream_t stream);
+
+/* Bytes of device memory the norm_scratch of the handles holds. */
+size_t dplasma_hip_tile_norm_scratch_size(void);
 
 #define DPLASMA_ROCBLAS_CHECK_ERROR(STR, ERROR, CODE) \
     do { \

@@ -11,6 +11,19 @@
 #include "common.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+#include "dplasmaaux.h"
+
+/* The memory-bound operations use the GPUs only for a matrix that is already
+ * on one, or prefers one. */
+static void advise_on_gpus( parsec_context_t *parsec, parsec_tiled_matrix_t *A )
+{
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    dplasma_advise_data_on_device( parsec, dplasmaUpperLower, A,
+                                   (parsec_tiled_matrix_unary_op_t)dplasma_advise_data_on_device_ops_2D, NULL );
+#else
+    (void)parsec; (void)A;
+#endif
+}
 
 double check_zlanm2(int M, int N, dplasma_complex64_t *A, int LDA, int *info )
 {
@@ -121,6 +134,7 @@ int main(int argc, char ** argv)
         PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  3872);
         PASTE_CODE_REGISTER_MATRIX(dcA);
+        advise_on_gpus( parsec, (parsec_tiled_matrix_t *)&dcA );
         if(loud > 2) printf("Done\n");
 
         if ( rank == 0 ) {

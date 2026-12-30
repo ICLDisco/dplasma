@@ -11,6 +11,19 @@
 #include "common.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+#include "dplasmaaux.h"
+
+/* The memory-bound operations use the GPUs only for a matrix that is already
+ * on one, or prefers one. uplo is the part of A that it stores. */
+static void advise_on_gpus( parsec_context_t *parsec, parsec_matrix_uplo_t uplo, parsec_tiled_matrix_t *A )
+{
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    dplasma_advise_data_on_device( parsec, uplo, A,
+                                   (parsec_tiled_matrix_unary_op_t)dplasma_advise_data_on_device_ops_2D, NULL );
+#else
+    (void)parsec; (void)uplo; (void)A;
+#endif
+}
 
 int main(int argc, char ** argv)
 {
@@ -60,6 +73,7 @@ int main(int argc, char ** argv)
         PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  3872);
         PASTE_CODE_REGISTER_MATRIX(dcA);
+        advise_on_gpus( parsec, dplasmaUpperLower, (parsec_tiled_matrix_t *)&dcA );
         if(loud > 2) printf("Done\n");
 
         for(i=0; i<4; i++) {
@@ -159,6 +173,7 @@ int main(int argc, char ** argv)
         for(u=0; u<2; u++) {
             dplasma_zplrnt( parsec, 0., (parsec_tiled_matrix_t *)&dcA, 3872);
             PASTE_CODE_REGISTER_MATRIX(dcA);
+            advise_on_gpus( parsec, dplasmaUpperLower, (parsec_tiled_matrix_t *)&dcA );
 
             for(d=0; d<2; d++) {
                 for(i=0; i<4; i++) {
@@ -244,6 +259,7 @@ int main(int argc, char ** argv)
 
             dplasma_zplgsy( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcA, 3872);
             PASTE_CODE_REGISTER_MATRIX(dcA);
+            advise_on_gpus( parsec, uplos[u], (parsec_tiled_matrix_t *)&dcA );
 
             for(i=0; i<4; i++) {
                 if ( rank == 0 ) {
@@ -324,6 +340,7 @@ int main(int argc, char ** argv)
 
             dplasma_zplghe( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcA, 3872);
             PASTE_CODE_REGISTER_MATRIX(dcA);
+            advise_on_gpus( parsec, uplos[u], (parsec_tiled_matrix_t *)&dcA );
 
             for(i=0; i<4; i++) {
                 if ( rank == 0 ) {

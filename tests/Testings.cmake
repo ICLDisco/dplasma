@@ -262,6 +262,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # A host LAPACK view smaller than a tile: geadd must stay on the CPU, in place.
     dplasma_add_test(geadd_sub          geadd_sub 1gpu_cuda_shm -M 65 -N 31 -t 130 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
     dplasma_add_test(laset              laset   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    # The tile norms, also run by most checks. 24 device blocks force evictions.
+    dplasma_add_test(lange              lange   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
+    dplasma_add_test(lange              lange   1gpu_cuda_lowmem_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 24)
+    dplasma_add_test(lanm2              lanm2   1gpu_cuda_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_cuda_memory_number_of_blocks 4096)
   endif (DPLASMA_HAVE_CUDA)
   if (DPLASMA_HAVE_HIP)
     dplasma_add_gpu_probe(hip)
@@ -290,6 +294,10 @@ foreach(prec ${DPLASMA_PRECISIONS} )
     # A host LAPACK view smaller than a tile: geadd must stay on the CPU, in place.
     dplasma_add_test(geadd_sub          geadd_sub 1gpu_hip_shm -M 65 -N 31 -t 130 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(laset              laset   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    # The tile norms, also run by most checks. 24 device blocks force evictions.
+    dplasma_add_test(lange              lange   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
+    dplasma_add_test(lange              lange   1gpu_hip_lowmem_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 24)
+    dplasma_add_test(lanm2              lanm2   1gpu_hip_shm -M 1940 -N 1300 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   1gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 1 -- --mca device_hip_memory_number_of_blocks 4096)
     dplasma_add_test(geqrf              geqrf   2gpu_hip_shm -M 1940 -N 1300 -K 97 -t 320 ${OPTIONS} -g 2 -- --mca device_hip_memory_number_of_blocks 4096)
     # LU with partial pivoting: the trailing GEMMs and the TRSMs of the swapped

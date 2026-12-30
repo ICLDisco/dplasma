@@ -2,6 +2,7 @@
  * Copyright (c) 2023-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  */
 #include "dplasma/config.h"
@@ -95,6 +96,15 @@ void *dplasma_create_cuda_handles(void *obj, void *_n)
     new = malloc(sizeof(dplasma_cuda_handles_t));
     new->cublas_handle = cublas_handle;
     new->cusolverDn_handle = cusolver_handle;
+    new->norm_scratch = NULL;
+#if defined(DPLASMA_HAVE_CUDA_KERNELS)
+    /* The norm kernels expect the counter at the end of the scratch to start at 0. */
+    if( cudaSuccess != cudaMalloc(&new->norm_scratch, dplasma_cuda_tile_norm_scratch_size()) ||
+        cudaSuccess != cudaMemset(new->norm_scratch, 0, dplasma_cuda_tile_norm_scratch_size()) ) {
+        parsec_fatal("Unable to allocate the scratch of the CUDA norm kernels");
+        return NULL;
+    }
+#endif
 
     return new;
 }
@@ -105,6 +115,7 @@ void dplasma_destroy_cuda_handles(void *_h, void *_n)
     (void)_n;
     cublasDestroy_v2(handles->cublas_handle);
     cusolverDnDestroy(handles->cusolverDn_handle);
+    if( NULL != handles->norm_scratch ) cudaFree(handles->norm_scratch);
     free(handles);
 }
 
