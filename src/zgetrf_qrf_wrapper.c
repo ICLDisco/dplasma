@@ -17,7 +17,22 @@
 #include "parsec/private_mempool.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
+#include "dplasma_zkernels.h"
+#include "dplasmajdf_lapack_dtt.h"
 #include "zgetrf_qrf.h"
+
+/* Every flow of the GPU incarnations comes from A */
+static dplasma_data_collection_t *
+zgetrf_qrf_lapack_collection(const parsec_task_t *task, const parsec_flow_t *flow)
+{
+    (void)flow;
+    return ((const parsec_zgetrf_qrf_taskpool_t*)task->taskpool)->_g_ddescA;
+}
+DPLASMA_LAPACK_STAGE_FUNCTIONS(zgetrf_qrf, zgetrf_qrf_lapack_collection)
+
+static const dplasma_incarnation_t zgetrf_qrf_incarnations[] = {
+    DPLASMA_LAPACK_INCARNATIONS("zgemm", dplasma_zgemm, zgetrf_qrf)
+};
 
 /* Number of shapes registered below; must match the A_SHAPE ... TT_SHAPE
  * defines in zgetrf_qrf.jdf */
@@ -264,6 +279,12 @@ dplasma_zgetrf_qrf_New( dplasma_qrtree_t *qrtree,
                                  sizeof(int), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_int_t, 1, 1, -1);
 
+    if( PARSEC_SUCCESS != dplasma_add_incarnations((parsec_taskpool_t*)tp, zgetrf_qrf_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zgetrf_qrf_incarnations)) ) {
+        dplasma_error("dplasma_zgetrf_qrf_New", "the runtime refused an incarnation");
+        dplasma_zgetrf_qrf_Destruct((parsec_taskpool_t*)tp);
+        return NULL;
+    }
 
     return (parsec_taskpool_t*)tp;
 }

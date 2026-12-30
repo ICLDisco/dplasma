@@ -11,9 +11,24 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 
 #include "zlauum_L.h"
 #include "zlauum_U.h"
+
+static const dplasma_incarnation_t zlauum_L_incarnations[] = {
+    DPLASMA_INCARNATIONS("lauum_zherk", dplasma_zherk)
+    DPLASMA_INCARNATIONS("lauum_zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("lauum_ztrmm", dplasma_ztrmm)
+    DPLASMA_CPU_INCARNATION("lauum_zlauum", dplasma_zlauum)
+};
+
+static const dplasma_incarnation_t zlauum_U_incarnations[] = {
+    DPLASMA_INCARNATIONS("zherk", dplasma_zherk)
+    DPLASMA_INCARNATIONS("zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("ztrmm", dplasma_ztrmm)
+    DPLASMA_CPU_INCARNATION("zlauum", dplasma_zlauum)
+};
 
 #define MAX_SHAPES 2
 
@@ -107,6 +122,13 @@ dplasma_zlauum_New( dplasma_enum_t uplo,
     }
     assert(shape == MAX_SHAPES);
 
+    if( PARSEC_SUCCESS != ((dplasmaLower == uplo)
+                           ? dplasma_add_incarnations(parsec_lauum, zlauum_L_incarnations, DPLASMA_NB_INCARNATIONS(zlauum_L_incarnations))
+                           : dplasma_add_incarnations(parsec_lauum, zlauum_U_incarnations, DPLASMA_NB_INCARNATIONS(zlauum_U_incarnations))) ) {
+        dplasma_error("dplasma_zlauum_New", "the runtime refused an incarnation");
+        dplasma_zlauum_Destruct(parsec_lauum);
+        return NULL;
+    }
     return parsec_lauum;
 }
 

@@ -24,6 +24,8 @@ extern "C" %{
 
 %}
 
+#include "dplasma_zkernels.jdfi"
+
 side      [type = "dplasma_enum_t"]
 uplo      [type = "dplasma_enum_t"]
 trans     [type = "dplasma_enum_t"]
@@ -35,91 +37,30 @@ descA     [type = "const parsec_tiled_matrix_t*" hidden = on default = "((dplasm
 ddescB    [type = "dplasma_data_collection_t*"]
 descB     [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescB)->dc_original" aligned=ddescB]
 
-cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
-hip_handles_infokey     [type = "int" hidden = on default = -1 ]
-
-ztrsm(k,m) [ flops = inline_c %{ return FLOPS_ZTRSM(side, CLEAN_MB(descB, m), CLEAN_NB(descB, k)); %}]
+ztrsm(k,m) [implements = ZTRSM(m, k) flops = inline_c %{ return FLOPS_ZTRSM(side, CLEAN_MB(descB, m), CLEAN_NB(descB, k)); %}]
   /* Execution space */
   k = 0 .. (descB->nt-1)
   m = 0 .. (descB->mt-1)
 
-
   : descB(m,k)
+
+// Values of ZTRSM
+@side  = side
+@uplo  = uplo
+@trans = trans
+@diag  = diag
+@M     = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb
+@N     = ((k)==(descB->nt-1)) ? (descB->n-(k*descB->nb)) : descB->nb
+@alpha = alpha
+@lda   = LDA(ddescA, A)
+@ldb   = LDA(ddescB, B)
 
   READ  A <- A ztrsm_in_A0(k)                         [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
 
   RW    B <- (0==k) ? ddescB(m,k)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, k); %} ]
-          <- (k>=1) ? E zgemm(k-1, m, k)                         [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
-          -> (descB->nt>=(k+2)) ? C zgemm(k, m, (k+1) .. (descB->nt-1))
+          <- (k>=1) ? C zgemm(k-1, m, k)                         [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
+          -> (descB->nt>=(k+2)) ? A zgemm(k, m, (k+1) .. (descB->nt-1))
           -> ddescB(m,k)                         [ shape = %{ SHAPE_WRITE_TILE(B, B, m, k); %} ]
-
-BODY [type=CUDA]
-{
-    int tempmm = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb;
-    int tempkn = ((k)==(descB->nt-1)) ? (descB->n-(k*descB->nb)) : descB->nb;
-    int lda = LDA(ddescA, A);
-    int ldb = LDA(ddescB, B);
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex lalpha = make_cuDoubleComplex(creal(alpha), cimag(alpha));
-#else
-    dplasma_complex64_t lalpha = alpha;
-#endif
-
-    cublasStatus_t status;
-    dplasma_cuda_handles_t *handles;
-
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, cuda_stream->cuda_stream );
-    status = cublasZtrsm_v2( handles->cublas_handle, dplasma_cublas_side(side), dplasma_cublas_fill(uplo),
-                 dplasma_cublas_op(trans), dplasma_cublas_diag(diag),
-                 tempmm, tempkn, &lalpha,
-                 A, lda,
-                 B, ldb );
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-}
-END
-
-BODY [type=HIP]
-{
-    int tempmm = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb;
-    int tempkn = ((k)==(descB->nt-1)) ? (descB->n-(k*descB->nb)) : descB->nb;
-    int lda = LDA(ddescA, A);
-    int ldb = LDA(ddescB, B);
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex lalpha = {creal(alpha), cimag(alpha)};
-#else
-    dplasma_complex64_t lalpha = alpha;
-#endif
-
-    hipblasStatus_t status;
-    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZtrsm( handles->hipblas_handle, dplasma_hipblas_side(side), dplasma_hipblas_fill(uplo), dplasma_hipblas_op(trans), dplasma_hipblas_diag(diag),
-                         tempmm, tempkn, &lalpha,
-                         (hipblasDoubleComplex*)A, lda,
-                         (hipblasDoubleComplex*)B, ldb);
-    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZtrsm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-}
-END
-
-BODY
-{
-    int tempmm = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb;
-    int tempkn = ((k)==(descB->nt-1)) ? (descB->n-(k*descB->nb)) : descB->nb;
-    int lda = LDA(ddescA, A);
-    int ldb = LDA(ddescB, B);
-
-        CORE_ztrsm(side, uplo, trans, diag,
-                   tempmm, tempkn, alpha,
-                   A /* descA(k,k) */, lda,
-                   B /* descB(m,k) */, ldb );
-
-    printlog("CORE_ztrsm(%d, %d)\n"
-             "\t(side, uplo, trans, diag, tempmm, tempkn, alpha, descA(%d,%d)[%p], lda, descB(%d,%d)[%p], ldb)\n",
-             k, m, k, k, A, m, k, B);
-}
-END
 
 /*
  * Pseudo-task
@@ -140,105 +81,33 @@ BODY
 END
 
 
-zgemm(k,m,n) [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEAN_NB(descB, n), descB->mb); %} ]
+zgemm(k,m,n) [implements = ZGEMM flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descB, m), CLEAN_NB(descB, n), descB->mb); %} ]
   /* Execution space */
   k = 0 .. (descB->nt-2)
   m = 0 .. (descB->mt-1)
   n = (k+1) .. (descB->nt-1)
 
-
-
   : descB(m,n)
 
-  READ  C <- B ztrsm(k, m)                         [ shape = %{ SHAPE_FROM_REMOTE(B, (m), (k)); %} ]
-  READ  D <- D zgemm_in_A0(k,n)                         [ shape = %{ SHAPE_FROM_REMOTE(A, (n), (k)); %} ]
+// Values of ZGEMM
+@transA = dplasmaNoTrans
+@transB = trans
+@M      = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb
+@N      = ((n)==(descB->nt-1)) ? (descB->n-(n*descB->nb)) : descB->nb
+@K      = descB->mb
+@alpha  = ((dplasma_complex64_t)-1.000000)/alpha
+@lda    = LDA(ddescB, A)
+@ldb    = LDA(ddescA, B)
+@beta   = 1.0
+@ldc    = LDA(ddescB, C)
 
-  RW    E <- (0==k) ? ddescB(m,n)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
-          <- (k>=1) ? E zgemm(k-1, m, n)
+  READ  A <- B ztrsm(k, m)                         [ shape = %{ SHAPE_FROM_REMOTE(B, (m), (k)); %} ]
+  READ  B <- D zgemm_in_A0(k,n)                         [ shape = %{ SHAPE_FROM_REMOTE(A, (n), (k)); %} ]
+
+  RW    C <- (0==k) ? ddescB(m,n)                         [ shape = %{ SHAPE_FROM_LOCAL(B, m, n); %} ]
+          <- (k>=1) ? C zgemm(k-1, m, n)
           -> ((1+k)==n) ? B ztrsm(n, m)
-          -> (n>=(2+k)) ? E zgemm(k+1, m, n)
-
-BODY [type=CUDA]
-{
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    cuDoubleComplex zone  = make_cuDoubleComplex( 1., 0.);
-    cuDoubleComplex minvalpha = cuCdiv(make_cuDoubleComplex(-1.0, 0),
-                                       make_cuDoubleComplex(creal(alpha), cimag(alpha)));
-#else
-    dplasma_complex64_t zone = 1.;
-    dplasma_complex64_t minvalpha = ((dplasma_complex64_t)-1.0)/alpha;
-#endif
-
-    int tempmm = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb;
-    int tempnn = ((n)==(descB->nt-1)) ? (descB->n-(n*descB->nb)) : descB->nb;
-    int ldc = LDA(ddescB, C);
-    int ldan = LDA(ddescA, D);
-    int lde = LDA(ddescB, E);
-
-    cublasStatus_t status;
-    dplasma_cuda_handles_t *handles;
-
-    handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
-    assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, cuda_stream->cuda_stream );
-    status = cublasZgemm_v2( handles->cublas_handle, CUBLAS_OP_N, dplasma_cublas_op(trans),
-                         tempmm, tempnn, descB->mb,
-                         &minvalpha, C, ldc,
-                                     D, ldan,
-                         &zone,      E, lde );
-    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-}
-END
-
-BODY [type=HIP]
-{
-#if defined(PRECISION_z) || defined(PRECISION_c)
-    hipblasDoubleComplex zone = { 1., 0.};
-    hipDoubleComplex cdiv = hipCdiv(make_hipDoubleComplex(-1., 0.), make_hipDoubleComplex(creal(alpha), cimag(alpha)));
-    hipblasDoubleComplex minvalpha = { hipCreal(cdiv), hipCimag(cdiv) };
-#else
-    dplasma_complex64_t zone = 1.;
-    dplasma_complex64_t minvalpha = ((dplasma_complex64_t)-1.0)/alpha;
-#endif
-
-    int tempmm = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb;
-    int tempnn = ((n)==(descB->nt-1)) ? (descB->n-(n*descB->nb)) : descB->nb;
-    int ldc = LDA(ddescB, C);
-    int ldan = LDA(ddescA, D);
-    int lde = LDA(ddescB, E);
-
-    hipblasStatus_t status;
-    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
-    assert(NULL != handles);
-    status = hipblasZgemm( handles->hipblas_handle, HIPBLAS_OP_N, dplasma_hipblas_op(trans),
-                         tempmm, tempnn, descB->mb,
-                         &minvalpha, (hipblasDoubleComplex*)C, ldc,
-                                     (hipblasDoubleComplex*)D, ldan,
-                         &zone, (hipblasDoubleComplex*)E, lde );
-    DPLASMA_HIPBLAS_CHECK_ERROR( "hipblasZgemm ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
-}
-END
-
-BODY
-{
-    int tempmm = ((m)==(descB->mt-1)) ? (descB->m-(m*descB->mb)) : descB->mb;
-    int tempnn = ((n)==(descB->nt-1)) ? (descB->n-(n*descB->nb)) : descB->nb;
-    dplasma_complex64_t minvalpha = ((dplasma_complex64_t)-1.000000)/alpha;
-    int ldc = LDA(ddescB, C);
-    int ldan = LDA(ddescA, D);
-    int lde = LDA(ddescB, E);
-
-        CORE_zgemm(dplasmaNoTrans, trans,
-                   tempmm, tempnn, descB->mb,
-                   minvalpha, C /* descB(m,k) */, ldc,
-                              D /* descA(n,k) */, ldan,
-                   1.0,       E /* descB(m,n) */, lde );
-
-    printlog("CORE_zgemm(%d, %d, %d)\n"
-             "\t(dplasmaNoTrans, trans, tempmm, tempnn, descB->mb, minvalpha, descB(%d,%d)[%p], ldb, descA(%d,%d)[%p], ldan, zone, descB(%d,%d)[%p], ldb)\n",
-             k, m, n, m, k, C, n, k, D, m, n, E);
-}
-END
+          -> (n>=(2+k)) ? C zgemm(k+1, m, n)
 
 /*
  * Pseudo-task
@@ -252,7 +121,7 @@ zgemm_in_A0(k,n) [profile = off]
   : descA(n,k)
 
   READ D <- ddescA(n,k)                         [ shape = %{ SHAPE_FROM_LOCAL(A, n, k); %} ]
-       -> D zgemm(k,0 .. (descB->mt-1),n)
+       -> B zgemm(k,0 .. (descB->mt-1),n)
 BODY
 {
     /* nothing */

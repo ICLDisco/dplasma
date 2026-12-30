@@ -181,6 +181,51 @@ int dplasma_add_incarnations(parsec_taskpool_t *tp,
                              const dplasma_incarnation_t *incarnations,
                              int nb_incarnations);
 
+#define DPLASMA_NB_INCARNATIONS(TABLE) ((int)(sizeof(TABLE) / sizeof((TABLE)[0])))
+
+/**
+ * The entries of an incarnation table for the task class TC that implements a
+ * task interface: the kernels KERNEL_cuda, KERNEL_hip and KERNEL_cpu of
+ * dplasma_zkernels.c, for the devices DPLASMA is built with.
+ */
+#define DPLASMA_INCARNATIONS(TC, KERNEL) \
+    DPLASMA_CUDA_INCARNATION(TC, KERNEL) \
+    DPLASMA_HIP_INCARNATION(TC, KERNEL)  \
+    DPLASMA_CPU_INCARNATION(TC, KERNEL)
+#define DPLASMA_CPU_INCARNATION(TC, KERNEL) { TC, PARSEC_DEV_CPU, KERNEL##_cpu, NULL, NULL },
+#if defined(DPLASMA_HAVE_CUDA)
+#define DPLASMA_CUDA_INCARNATION(TC, KERNEL) { TC, PARSEC_DEV_CUDA, KERNEL##_cuda, NULL, NULL },
+#else
+#define DPLASMA_CUDA_INCARNATION(TC, KERNEL)
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+#define DPLASMA_HIP_INCARNATION(TC, KERNEL) { TC, PARSEC_DEV_HIP, KERNEL##_hip, NULL, NULL },
+#else
+#define DPLASMA_HIP_INCARNATION(TC, KERNEL)
+#endif
+
+/**
+ * The same, for a task class whose GPU incarnations move the tiles of a LAPACK
+ * matrix with the stage functions that DPLASMA_LAPACK_STAGE_FUNCTIONS(PREFIX, ...)
+ * defines.
+ */
+#define DPLASMA_LAPACK_INCARNATIONS(TC, KERNEL, PREFIX) \
+    DPLASMA_CUDA_LAPACK_INCARNATION(TC, KERNEL, PREFIX) \
+    DPLASMA_HIP_LAPACK_INCARNATION(TC, KERNEL, PREFIX)  \
+    DPLASMA_CPU_INCARNATION(TC, KERNEL)
+#if defined(DPLASMA_HAVE_CUDA)
+#define DPLASMA_CUDA_LAPACK_INCARNATION(TC, KERNEL, PREFIX) \
+    { TC, PARSEC_DEV_CUDA, KERNEL##_cuda, PREFIX##_cuda_lapack_stage_in, PREFIX##_cuda_lapack_stage_out },
+#else
+#define DPLASMA_CUDA_LAPACK_INCARNATION(TC, KERNEL, PREFIX)
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+#define DPLASMA_HIP_LAPACK_INCARNATION(TC, KERNEL, PREFIX) \
+    { TC, PARSEC_DEV_HIP, KERNEL##_hip, PREFIX##_hip_lapack_stage_in, PREFIX##_hip_lapack_stage_out },
+#else
+#define DPLASMA_HIP_LAPACK_INCARNATION(TC, KERNEL, PREFIX)
+#endif
+
 #define dplasma_wait_until_completion( object ) \
     do {                                        \
         parsec_context_start( object );         \

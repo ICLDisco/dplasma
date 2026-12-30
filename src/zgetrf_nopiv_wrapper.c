@@ -14,7 +14,24 @@
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
 
+#include "dplasma_zkernels.h"
+#include "dplasmajdf_lapack_dtt.h"
 #include "zgetrf_nopiv.h"
+
+/* Every flow of the GPU incarnations comes from A */
+static dplasma_data_collection_t *
+zgetrf_nopiv_lapack_collection(const parsec_task_t *task, const parsec_flow_t *flow)
+{
+    (void)flow;
+    return ((const parsec_zgetrf_nopiv_taskpool_t*)task->taskpool)->_g_ddescA;
+}
+DPLASMA_LAPACK_STAGE_FUNCTIONS(zgetrf_nopiv, zgetrf_nopiv_lapack_collection)
+
+static const dplasma_incarnation_t zgetrf_nopiv_incarnations[] = {
+    DPLASMA_LAPACK_INCARNATIONS("ztrsm_l", dplasma_ztrsm, zgetrf_nopiv)
+    DPLASMA_LAPACK_INCARNATIONS("ztrsm_u", dplasma_ztrsm, zgetrf_nopiv)
+    DPLASMA_LAPACK_INCARNATIONS("zgemm", dplasma_zgemm, zgetrf_nopiv)
+};
 
 #define MAX_SHAPES 1
 
@@ -77,19 +94,6 @@ dplasma_zgetrf_nopiv_New( parsec_tiled_matrix_t *A,
     parsec_zgetrf_nopiv_taskpool_t *parsec_getrf_nopiv;
     parsec_getrf_nopiv = parsec_zgetrf_nopiv_new( ddc_A, INFO );
 
-#if defined(DPLASMA_HAVE_CUDA)
-    parsec_getrf_nopiv->_g_cuda_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
-#else
-    parsec_getrf_nopiv->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
-#endif
-#if defined(DPLASMA_HAVE_HIP)
-    parsec_getrf_nopiv->_g_hip_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-    parsec_getrf_nopiv->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
-#endif
-
     int shape = 0;
     dplasma_setup_adtt_all_loc( ddc_A,
                                 parsec_datatype_double_complex_t,
@@ -97,6 +101,13 @@ dplasma_zgetrf_nopiv_New( parsec_tiled_matrix_t *A,
                                 &shape);
 
     assert(shape == MAX_SHAPES);
+
+    if( PARSEC_SUCCESS != dplasma_add_incarnations((parsec_taskpool_t*)parsec_getrf_nopiv, zgetrf_nopiv_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zgetrf_nopiv_incarnations)) ) {
+        dplasma_error("dplasma_zgetrf_nopiv_New", "the runtime refused an incarnation");
+        dplasma_zgetrf_nopiv_Destruct((parsec_taskpool_t*)parsec_getrf_nopiv);
+        return NULL;
+    }
     return (parsec_taskpool_t*)parsec_getrf_nopiv;
 }
 

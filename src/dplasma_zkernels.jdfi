@@ -1,0 +1,102 @@
+extern "C" %{
+/*
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ *
+ * @precisions normal z -> s d c
+ *
+ * The task interfaces of the kernels in dplasma_zkernels.c. In the real
+ * precisions, ZHERK and ZSYRK both become DSYRK, and ZHER2K and ZSYR2K both
+ * become DSYR2K, with identical declarations that ptgpp keeps once.
+ */
+#include "dplasma/types.h"
+%}
+
+/* The Cholesky factorization of the N x N tile A. The kernel adds info_offset
+ * to a non zero info of the tile, and stores the first one in *info. The
+ * workspaces are the info keys of the per device workspaces of the GPU
+ * kernels. */
+INTERFACE ZPOTRF(k)
+  dplasma_enum_t uplo
+  int            N, lda
+  int           *info
+  int            info_offset
+  int            cuda_workspaces, hip_workspaces
+RW A
+
+/* B = alpha * op(A)^-1 * B, or B * op(A)^-1, for the M x N tile B */
+INTERFACE ZTRSM(m, n)
+  dplasma_enum_t      side, uplo, trans, diag
+  int                 M, N, lda, ldb
+  dplasma_complex64_t alpha
+READ A
+RW   B
+
+/* B = alpha * op(A) * B, or B * op(A), for the M x N tile B */
+INTERFACE ZTRMM(m, n)
+  dplasma_enum_t      side, uplo, trans, diag
+  int                 M, N, lda, ldb
+  dplasma_complex64_t alpha
+READ A
+RW   B
+
+/* C = alpha * op(A) * op(B) + beta * C, for the M x N tile C */
+INTERFACE ZGEMM(m, n, k)
+  dplasma_enum_t      transA, transB
+  int                 M, N, K, lda, ldb, ldc
+  dplasma_complex64_t alpha, beta
+READ A
+READ B
+RW   C
+
+/* C = alpha * A * A^H + beta * C, or with A^H * A, for the N x N tile C */
+INTERFACE ZHERK(n, k)
+  dplasma_enum_t uplo, trans
+  int            N, K, lda, ldc
+  double         alpha, beta
+READ A
+RW   C
+
+/* C = alpha * A * A^T + beta * C, or with A^T * A, for the N x N tile C */
+INTERFACE ZSYRK(n, k)
+  dplasma_enum_t      uplo, trans
+  int                 N, K, lda, ldc
+  dplasma_complex64_t alpha, beta
+READ A
+RW   C
+
+/* C = alpha * A * B^H + conj(alpha) * B * A^H + beta * C, or with A^H * B,
+ * for the N x N tile C */
+INTERFACE ZHER2K(n, k)
+  dplasma_enum_t      uplo, trans
+  int                 N, K, lda, ldb, ldc
+  dplasma_complex64_t alpha
+  double              beta
+READ A
+READ B
+RW   C
+
+/* C = alpha * A * B^T + alpha * B * A^T + beta * C, or with A^T * B, for the
+ * N x N tile C */
+INTERFACE ZSYR2K(n, k)
+  dplasma_enum_t      uplo, trans
+  int                 N, K, lda, ldb, ldc
+  dplasma_complex64_t alpha, beta
+READ A
+READ B
+RW   C
+
+/* A = U * U^H or L^H * L for the triangle of the N x N tile A */
+INTERFACE ZLAUUM(k)
+  dplasma_enum_t uplo
+  int            N, lda
+RW A
+
+/* The inverse of the triangle of the N x N tile A on the diagonal k. A
+ * singular tile sets *info, when info is not NULL, to info_offset plus the
+ * column found singular. */
+INTERFACE ZTRTRI(k)
+  dplasma_enum_t uplo, diag
+  int            N, lda
+  int           *info
+  int            info_offset
+RW A

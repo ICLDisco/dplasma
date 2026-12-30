@@ -12,10 +12,27 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 #include "potrf_gpu_workspaces.h"
 
 #include "zpoinv_U.h"
 #include "zpoinv_L.h"
+
+/* The task classes are the same for both uplo */
+static const dplasma_incarnation_t zpoinv_incarnations[] = {
+    DPLASMA_INCARNATIONS("potrf_zpotrf", dplasma_zpotrf)
+    DPLASMA_INCARNATIONS("potrf_ztrsm", dplasma_ztrsm)
+    DPLASMA_INCARNATIONS("potrf_zherk", dplasma_zherk)
+    DPLASMA_INCARNATIONS("potrf_zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("trtri_ztrsmR", dplasma_ztrsm)
+    DPLASMA_INCARNATIONS("trtri_zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("trtri_ztrsmL", dplasma_ztrsm)
+    DPLASMA_CPU_INCARNATION("trtri_ztrtri", dplasma_ztrtri)
+    DPLASMA_INCARNATIONS("lauum_zherk", dplasma_zherk)
+    DPLASMA_INCARNATIONS("lauum_zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("lauum_ztrmm", dplasma_ztrmm)
+    DPLASMA_CPU_INCARNATION("lauum_zlauum", dplasma_zlauum)
+};
 
 #define MAX_SHAPES 1
 
@@ -181,27 +198,23 @@ dplasma_zpoinv_New( dplasma_enum_t uplo,
 #if defined(DPLASMA_HAVE_CUDA)
     /* It doesn't cost anything to define these infos if we have CUDA but
      * don't have GPUs on the current machine, so we do it non-conditionally. */
-    parsec_zpoinv->_g_cuda_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
     snprintf(workspace_info_name, 64, "DPLASMA::ZPOINV(%d)::CUDA::WS", uid++);
     parsec_zpoinv->_g_cuda_workspaces_infokey = parsec_info_register(&parsec_per_device_infos, workspace_info_name,
                                                            zpoinv_destroy_cuda_workspace, NULL,
                                                            zpoinv_create_cuda_workspace, parsec_zpoinv,
                                                            NULL);
 #else
-    parsec_zpoinv->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpoinv->_g_cuda_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 #if defined(DPLASMA_HAVE_HIP)
     /* It doesn't cost anything to define these infos if we have HIP but
      * don't have GPUs on the current machine, so we do it non-conditionally. */
-    parsec_zpoinv->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
     snprintf(workspace_info_name, 64, "DPLASMA::ZPOINV(%d)::HIP::WS", uid++);
     parsec_zpoinv->_g_hip_workspaces_infokey = parsec_info_register(&parsec_per_device_infos, workspace_info_name,
                                                           zpoinv_destroy_hip_workspace, NULL,
                                                           zpoinv_create_hip_workspace, parsec_zpoinv,
                                                           NULL);
 #else
-    parsec_zpoinv->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpoinv->_g_hip_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 
@@ -212,6 +225,12 @@ dplasma_zpoinv_New( dplasma_enum_t uplo,
                                 &shape);
     assert(shape == MAX_SHAPES);
 
+    if( PARSEC_SUCCESS != dplasma_add_incarnations(tp, zpoinv_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zpoinv_incarnations)) ) {
+        dplasma_error("dplasma_zpoinv_New", "the runtime refused an incarnation");
+        dplasma_zpoinv_Destruct(tp);
+        return NULL;
+    }
     return tp;
 }
 

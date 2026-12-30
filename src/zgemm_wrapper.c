@@ -13,6 +13,7 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 #include "parsec/mca/device/device_gpu.h"
 #include "utils/dplasma_info.h"
@@ -32,6 +33,23 @@
 #include "zgemm_NN_gpu.h"
 
 #include "parsec/utils/mca_param.h"
+
+/* The GEMM task class of the default and SUMMA variants */
+static const dplasma_incarnation_t zgemm_incarnations[] = {
+    DPLASMA_INCARNATIONS("GEMM", dplasma_zgemm)
+};
+
+static parsec_taskpool_t *
+zgemm_add_incarnations(parsec_taskpool_t *zgemm_tp)
+{
+    if( PARSEC_SUCCESS != dplasma_add_incarnations(zgemm_tp, zgemm_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zgemm_incarnations)) ) {
+        dplasma_error("dplasma_zgemm_New", "the runtime refused an incarnation");
+        dplasma_zgemm_Destruct(zgemm_tp);
+        return NULL;
+    }
+    return zgemm_tp;
+}
 
 static parsec_taskpool_t *
 dplasma_zgemm_summa_new(dplasma_enum_t transA, dplasma_enum_t transB,
@@ -78,26 +96,12 @@ dplasma_zgemm_summa_new(dplasma_enum_t transA, dplasma_enum_t transB,
             parsec_zgemm_NN_summa_taskpool_t* tp;
             tp = parsec_zgemm_NN_summa_new(transA, transB, alpha, beta,
                                            ddc_A, ddc_B, ddc_C, (parsec_data_collection_t*)Cdist);
-#if defined(DPLASMA_HAVE_HIP)
-            /* It doesn't cost anything to define these infos if we have HIP but
-             * don't have GPUs on the current machine, so we do it non-conditionally */
-            tp->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-            tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
-#endif
             zgemm_tp = (parsec_taskpool_t*)tp;
         } else {
             PARSEC_DEBUG_VERBOSE(3, parsec_debug_output, "zgemm_NT_summa");
             parsec_zgemm_NT_summa_taskpool_t* tp;
             tp = parsec_zgemm_NT_summa_new(transA, transB, alpha, beta,
                                            ddc_A, ddc_B, ddc_C, (parsec_data_collection_t*)Cdist);
-#if defined(DPLASMA_HAVE_HIP)
-            /* It doesn't cost anything to define these infos if we have HIP but
-             * don't have GPUs on the current machine, so we do it non-conditionally */
-            tp->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-            tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
-#endif
             zgemm_tp = (parsec_taskpool_t*)tp;
         }
     } else {
@@ -106,13 +110,6 @@ dplasma_zgemm_summa_new(dplasma_enum_t transA, dplasma_enum_t transB,
             parsec_zgemm_TN_summa_taskpool_t* tp;
             tp = parsec_zgemm_TN_summa_new(transA, transB, alpha, beta,
                                            ddc_A, ddc_B, ddc_C, (parsec_data_collection_t*)Cdist);
-#if defined(DPLASMA_HAVE_HIP)
-            /* It doesn't cost anything to define these infos if we have HIP but
-             * don't have GPUs on the current machine, so we do it non-conditionally */
-            tp->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-            tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
-#endif
             zgemm_tp = (parsec_taskpool_t*)tp;
         } else {
             PARSEC_DEBUG_VERBOSE(3, parsec_debug_output, "zgemm_TT_summa");
@@ -120,25 +117,9 @@ dplasma_zgemm_summa_new(dplasma_enum_t transA, dplasma_enum_t transB,
             tp = parsec_zgemm_TT_summa_new(transA, transB, alpha, beta,
                                            ddc_A, ddc_B, ddc_C,
                                            (parsec_data_collection_t*)Cdist);
-#if defined(DPLASMA_HAVE_HIP)
-            /* It doesn't cost anything to define these infos if we have HIP but
-             * don't have GPUs on the current machine, so we do it non-conditionally */
-            tp->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-            tp->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
-#endif
             zgemm_tp = (parsec_taskpool_t*)tp;
         }
     }
-
-
-#if defined(DPLASMA_HAVE_CUDA)
-    ((parsec_zgemm_NN_summa_taskpool_t*)zgemm_tp)->_g_cuda_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
-#else
-    ((parsec_zgemm_NN_summa_taskpool_t*)zgemm_tp)->_g_cuda_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
 
     int shape = 0;
     dplasma_setup_adtt_all_loc( ddc_A,
@@ -156,7 +137,7 @@ dplasma_zgemm_summa_new(dplasma_enum_t transA, dplasma_enum_t transB,
     assert(shape == MAX_SHAPES);
 
     (void)opt; //No user-defined options for this algorithm
-    return zgemm_tp;
+    return zgemm_add_incarnations(zgemm_tp);
 }
 
 static parsec_taskpool_t *
@@ -202,22 +183,6 @@ dplasma_zgemm_default_new(dplasma_enum_t transA, dplasma_enum_t transB,
         }
     }
 
-#if defined(DPLASMA_HAVE_CUDA)
-    ((parsec_zgemm_NN_taskpool_t*)zgemm_tp)->_g_cuda_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
-#else
-    ((parsec_zgemm_NN_taskpool_t*)zgemm_tp)->_g_cuda_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
-
-#if defined(DPLASMA_HAVE_HIP)
-    ((parsec_zgemm_NN_taskpool_t*)zgemm_tp)->_g_hip_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-    ((parsec_zgemm_NN_taskpool_t*)zgemm_tp)->_g_hip_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
-
     int shape = 0;
     dplasma_setup_adtt_all_loc( ddc_A,
                                 parsec_datatype_double_complex_t,
@@ -234,7 +199,7 @@ dplasma_zgemm_default_new(dplasma_enum_t transA, dplasma_enum_t transB,
     assert(shape == MAX_SHAPES);
 
     (void)opt; //No user-defined options for this algorithm
-    return zgemm_tp;
+    return zgemm_add_incarnations(zgemm_tp);
 }
 
 #if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)

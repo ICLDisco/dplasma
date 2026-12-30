@@ -136,12 +136,9 @@ list(APPEND generated_jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/map2.jdf
 )
 
-### Task interfaces, included by the JDF above (see dplasma_zkernels.c)
-set(JDFI
-  zpotrf.jdfi ztrsm.jdfi zherk.jdfi zgemm.jdfi
-)
+### The task interfaces of dplasma_zkernels.c, included by the JDF above
 precisions_rules_py(generated_jdfi
-  "${JDFI}"
+  dplasma_zkernels.jdfi
   PRECISIONS "${DPLASMA_PRECISIONS}")
 
 

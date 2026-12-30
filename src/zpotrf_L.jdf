@@ -58,10 +58,7 @@ static int64_t zherk_time_estimate(const parsec_task_t *task, parsec_device_modu
 static int64_t zgemm_time_estimate(const parsec_task_t *task, parsec_device_module_t *dev);
 %}
 
-include "zpotrf.jdfi"
-include "ztrsm.jdfi"
-include "zherk.jdfi"
-include "zgemm.jdfi"
+#include "dplasma_zkernels.jdfi"
 
 /* Globals
  */
@@ -97,7 +94,7 @@ info = 0  /* For the info in the case of recursive calls */
 // Values of ZPOTRF
 @uplo            = uplo
 @N               = (k == descA->mt-1) ? descA->m - k * descA->mb : descA->mb
-@lda             = LDA(ddescA, T)
+@lda             = LDA(ddescA, A)
 @info            = INFO
 @info_offset     = k * descA->mb
 @cuda_workspaces = cuda_workspaces_infokey
@@ -105,17 +102,17 @@ info = 0  /* For the info in the case of recursive calls */
 
 // Parameters
 
-RW T <- (k == 0) ? ddescA(k, k)            [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
-     <- (k != 0) ? T potrf_zherk(k-1, k)   [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
-     -> T potrf_ztrsm(k+1..descA->mt-1, k) /* dep OUT: rely on datacopy dtt for sending */
-     -> ddescA(k, k)                       [ shape = %{ SHAPE_WRITE_TILE(T, A, k, k); %} ]
+RW A <- (k == 0) ? ddescA(k, k)            [ shape = %{ SHAPE_FROM_LOCAL(A, k, k); %} ]
+     <- (k != 0) ? C potrf_zherk(k-1, k)   [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+     -> A potrf_ztrsm(k+1..descA->mt-1, k) /* dep OUT: rely on datacopy dtt for sending */
+     -> ddescA(k, k)                       [ shape = %{ SHAPE_WRITE_TILE(A, A, k, k); %} ]
 
 ; (k >= (descA->mt - PRI_CHANGE)) ? (descA->mt - k) * (descA->mt - k) * (descA->mt - k) : PRI_MAX
 
 /**************************************************
  *               potrf_ztrsm                      *
  **************************************************/
-potrf_ztrsm(m, k) [implements = ZTRSM
+potrf_ztrsm(m, k) [implements = ZTRSM(m, k)
                    high_priority = on
                    flops = inline_c %{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_MB(descA, m), descA->nb); %}
                    time_estimate = ztrsm_time_estimate]
@@ -135,25 +132,25 @@ k = 0 .. m-1
 @diag  = dplasmaNonUnit
 @M     = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb
 @N     = descA->nb
-@lda   = LDA(ddescA, T)
-@ldb   = LDA(ddescA, C)
+@lda   = LDA(ddescA, A)
+@ldb   = LDA(ddescA, B)
 @alpha = 1.0
 
 // Parameters
-READ  T <- T potrf_zpotrf(k)                     [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
-RW    C <- (k == 0) ? ddescA(m, k)               [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
+READ  A <- A potrf_zpotrf(k)                     [ shape = %{ SHAPE_FROM_REMOTE(A, k, k); %} ]
+RW    B <- (k == 0) ? ddescA(m, k)               [ shape = %{ SHAPE_FROM_LOCAL(A, m, k); %} ]
         <- (k != 0) ? C potrf_zgemm(m, k, k-1)   [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
         -> A potrf_zherk(k, m)                   /* dep OUT: rely on datacopy dtt for sending */
         -> A potrf_zgemm(m, k+1..m-1, k)         /* dep OUT: rely on datacopy dtt for sending */
         -> B potrf_zgemm(m+1..descA->mt-1, m, k) /* dep OUT: rely on datacopy dtt for sending */
-        -> ddescA(m, k)                          [ shape = %{ SHAPE_WRITE_TILE(C, A, m, k); %} ]
+        -> ddescA(m, k)                          [ shape = %{ SHAPE_WRITE_TILE(B, A, m, k); %} ]
 
 ; (m >= (descA->mt - PRI_CHANGE)) ? (descA->mt - m) * (descA->mt - m) * (descA->mt - m) + 3 * ((2 * descA->mt) - k - m - 1) * (m - k) : PRI_MAX
 
 /**************************************************
  *               potrf_zherk                      *
  **************************************************/
-potrf_zherk(k, m) [implements = ZHERK
+potrf_zherk(k, m) [implements = ZHERK(m, k)
                    high_priority = on
                    flops = inline_c %{ return FLOPS_ZHERK(CLEAN_MB(descA, m), descA->mb); %}
                    time_estimate = zherk_time_estimate]
@@ -172,15 +169,15 @@ m = k+1 .. descA->mt-1
 @N     = (m == descA->mt-1) ? descA->m - m * descA->mb : descA->mb
 @K     = descA->mb
 @lda   = LDA(ddescA, A)
-@ldc   = LDA(ddescA, T)
+@ldc   = LDA(ddescA, C)
 @alpha = -1.0
 @beta  =  1.0
 
 //Parameters
-READ  A <- C potrf_ztrsm(m, k)                [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
-RW    T <- (k == 0)   ? ddescA(m, m)          [ shape = %{ SHAPE_FROM_LOCAL(A, m, m); %} ]
-        <- (k != 0)   ? T potrf_zherk(k-1, m) [ shape = %{ SHAPE_FROM_REMOTE(A, m, m); %} ]
-        -> (m == k+1) ? T potrf_zpotrf(m)  : T potrf_zherk(k+1, m) /* dep OUT: rely on datacopy dtt for sending */
+READ  A <- B potrf_ztrsm(m, k)                [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+RW    C <- (k == 0)   ? ddescA(m, m)          [ shape = %{ SHAPE_FROM_LOCAL(A, m, m); %} ]
+        <- (k != 0)   ? C potrf_zherk(k-1, m) [ shape = %{ SHAPE_FROM_REMOTE(A, m, m); %} ]
+        -> (m == k+1) ? A potrf_zpotrf(m)  : C potrf_zherk(k+1, m) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (m >= (descA->mt - PRI_CHANGE)) ? (descA->mt - m) * (descA->mt - m) * (descA->mt - m) + 3 * (m - k) : PRI_MAX
 
@@ -214,11 +211,11 @@ n = k+1 .. m-1
 @beta   =  1.0
 
 // Parameters
-READ  A <- C potrf_ztrsm(m, k)                   [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
-READ  B <- C potrf_ztrsm(n, k)                   [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
+READ  A <- B potrf_ztrsm(m, k)                   [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+READ  B <- B potrf_ztrsm(n, k)                   [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
 RW    C <- (k == 0)   ? ddescA(m, n)             [ shape = %{ SHAPE_FROM_LOCAL(A, m, n); %} ]
         <- (k != 0)   ? C potrf_zgemm(m, n, k-1) [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
-        -> (n == k+1) ? C potrf_ztrsm(m, n) : C potrf_zgemm(m, n, k+1) /* dep OUT: rely on datacopy dtt for sending */
+        -> (n == k+1) ? B potrf_ztrsm(m, n) : C potrf_zgemm(m, n, k+1) /* dep OUT: rely on datacopy dtt for sending */
 
 ; (m >= (descA->mt - PRI_CHANGE)) ? (descA->mt - m) * (descA->mt - m) * (descA->mt - m) + 3 * ((2 * descA->mt) - m - n - 3) * (m - n) + 6 * (m - k) : PRI_MAX
 

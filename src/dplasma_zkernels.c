@@ -3,7 +3,7 @@
  *
  * @precisions normal z -> s d c
  *
- * The kernels of the task interfaces ZPOTRF, ZTRSM, ZHERK and ZGEMM. Each one
+ * The kernels of the task interfaces of dplasma (z*.jdfi). Each one
  * only knows the interface: PARSEC_<I>_ARGS(exec) gives it the locals, the
  * values (V) and the data of the task, which the task class that implements
  * the interface has computed and placed where the interface expects them.
@@ -15,10 +15,7 @@
 #include "potrf_gpu_workspaces.h"
 #include "dplasma_zkernels.h"
 
-#include "zpotrf_iface.h"
-#include "ztrsm_iface.h"
-#include "zherk_iface.h"
-#include "zgemm_iface.h"
+#include "dplasma_zkernels_iface.h"
 
 /**************************************************
  *               CPU                              *
@@ -28,7 +25,7 @@ int dplasma_zpotrf_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZPOTRF_ARGS(exec);
     int iinfo = 0;
 
-    CORE_zpotrf(V->uplo, V->N, T, V->lda, &iinfo);
+    CORE_zpotrf(V->uplo, V->N, A, V->lda, &iinfo);
     if( (0 != iinfo) && (0 == *V->info) )
         *V->info = V->info_offset + iinfo;
     (void)es;
@@ -40,7 +37,7 @@ int dplasma_ztrsm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZTRSM_ARGS(exec);
 
     CORE_ztrsm(V->side, V->uplo, V->trans, V->diag, V->M, V->N,
-               V->alpha, T, V->lda, C, V->ldb);
+               V->alpha, A, V->lda, B, V->ldb);
     (void)es;
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -50,7 +47,7 @@ int dplasma_zherk_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZHERK_ARGS(exec);
 
     CORE_zherk(V->uplo, V->trans, V->N, V->K,
-               V->alpha, A, V->lda, V->beta, T, V->ldc);
+               V->alpha, A, V->lda, V->beta, C, V->ldc);
     (void)es;
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -65,7 +62,77 @@ int dplasma_zgemm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     return PARSEC_HOOK_RETURN_DONE;
 }
 
+int dplasma_ztrmm_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZTRMM_ARGS(exec);
+
+    CORE_ztrmm(V->side, V->uplo, V->trans, V->diag, V->M, V->N,
+               V->alpha, A, V->lda, B, V->ldb);
+    (void)es;
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+#if defined(PRECISION_z) || defined(PRECISION_c)
+int dplasma_zsyrk_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZSYRK_ARGS(exec);
+
+    CORE_zsyrk(V->uplo, V->trans, V->N, V->K,
+               V->alpha, A, V->lda, V->beta, C, V->ldc);
+    (void)es;
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+int dplasma_zher2k_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZHER2K_ARGS(exec);
+
+    CORE_zher2k(V->uplo, V->trans, V->N, V->K,
+                V->alpha, A, V->lda, B, V->ldb, V->beta, C, V->ldc);
+    (void)es;
+    return PARSEC_HOOK_RETURN_DONE;
+}
+#endif  /* defined(PRECISION_z) || defined(PRECISION_c) */
+
+int dplasma_zsyr2k_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZSYR2K_ARGS(exec);
+
+    CORE_zsyr2k(V->uplo, V->trans, V->N, V->K,
+                V->alpha, A, V->lda, B, V->ldb, V->beta, C, V->ldc);
+    (void)es;
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+int dplasma_zlauum_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZLAUUM_ARGS(exec);
+
+    CORE_zlauum(V->uplo, V->N, A, V->lda);
+    (void)es;
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+int dplasma_ztrtri_cpu(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZTRTRI_ARGS(exec);
+    int iinfo = 0;
+
+    CORE_ztrtri(V->uplo, V->diag, V->N, A, V->lda, &iinfo);
+    if( (0 != iinfo) && (NULL != V->info) && (0 == *V->info) )
+        *V->info = V->info_offset + iinfo;
+    (void)es;
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
 #if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#include <string.h>
+/* A scalar of a task is aligned as dplasma_complex64_t, less than the complex
+ * types of cuBLAS and hipBLAS require: give them an aligned copy. */
+#define ALIGNED_SCALAR(TYPE, NAME, VALUE) \
+    TYPE NAME;                            \
+    memcpy(&NAME, &(VALUE), sizeof(NAME))
+
 /* The values of a task hold the leading dimensions of its host copies. On a
  * device, a tile of a LAPACK-layout matrix has mb rows: only the tiled
  * matrices of PaRSEC give their copies a device datatype. */
@@ -118,7 +185,7 @@ int dplasma_zpotrf_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     workspace = (cuDoubleComplex*)wp->tmpmem;
     d_iinfo   = (int*)(wp->tmpmem + wp->lwork * sizeof(cuDoubleComplex));
 
-    status = cusolverDnZpotrf(handles->cusolverDn_handle, dplasma_cublas_fill(V->uplo), V->N, T, DEVICE_LD(T, V->lda),
+    status = cusolverDnZpotrf(handles->cusolverDn_handle, dplasma_cublas_fill(V->uplo), V->N, A, DEVICE_LD(A, V->lda),
                               workspace, wp->lwork, d_iinfo);
     DPLASMA_CUSOLVER_CHECK_STATUS( "cusolverDnZpotrf ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
     return PARSEC_HOOK_RETURN_DONE;
@@ -129,13 +196,14 @@ int dplasma_ztrsm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZTRSM_ARGS(exec);
     dplasma_cuda_handles_t *handles = zkernels_cuda_handles(exec);
     cublasStatus_t status;
+    ALIGNED_SCALAR(cuDoubleComplex, alpha, V->alpha);
 
     (void)es;
     status = cublasZtrsm_v2(handles->cublas_handle,
                             dplasma_cublas_side(V->side), dplasma_cublas_fill(V->uplo),
                             dplasma_cublas_op(V->trans), dplasma_cublas_diag(V->diag),
                             V->M, V->N,
-                            (const cuDoubleComplex*)&V->alpha, T, DEVICE_LD(T, V->lda), C, DEVICE_LD(C, V->ldb));
+                            &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb));
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrsm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -151,7 +219,7 @@ int dplasma_zherk_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
                             dplasma_cublas_fill(V->uplo), dplasma_cublas_op(V->trans),
                             V->N, V->K,
                             &V->alpha, A, DEVICE_LD(A, V->lda),
-                            &V->beta,  T, DEVICE_LD(T, V->ldc));
+                            &V->beta,  C, DEVICE_LD(C, V->ldc));
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZherk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -161,15 +229,89 @@ int dplasma_zgemm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZGEMM_ARGS(exec);
     dplasma_cuda_handles_t *handles = zkernels_cuda_handles(exec);
     cublasStatus_t status;
+    ALIGNED_SCALAR(cuDoubleComplex, alpha, V->alpha);
+    ALIGNED_SCALAR(cuDoubleComplex, beta, V->beta);
 
     (void)es;
     status = cublasZgemm_v2(handles->cublas_handle,
                             dplasma_cublas_op(V->transA), dplasma_cublas_op(V->transB),
                             V->M, V->N, V->K,
-                            (const cuDoubleComplex*)&V->alpha, (cuDoubleComplex*)A, DEVICE_LD(A, V->lda),
+                            &alpha, (cuDoubleComplex*)A, DEVICE_LD(A, V->lda),
                                                                (cuDoubleComplex*)B, DEVICE_LD(B, V->ldb),
-                            (const cuDoubleComplex*)&V->beta,  (cuDoubleComplex*)C, DEVICE_LD(C, V->ldc));
+                            &beta,  (cuDoubleComplex*)C, DEVICE_LD(C, V->ldc));
     DPLASMA_CUBLAS_CHECK_STATUS( "cublasZgemm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    return PARSEC_HOOK_RETURN_DONE;
+}
+int dplasma_ztrmm_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZTRMM_ARGS(exec);
+    dplasma_cuda_handles_t *handles = zkernels_cuda_handles(exec);
+    cublasStatus_t status;
+    ALIGNED_SCALAR(cuDoubleComplex, alpha, V->alpha);
+
+    (void)es;
+    /* cuBLAS trmm is out of place: B is both the input and the output */
+    status = cublasZtrmm_v2(handles->cublas_handle,
+                            dplasma_cublas_side(V->side), dplasma_cublas_fill(V->uplo),
+                            dplasma_cublas_op(V->trans), dplasma_cublas_diag(V->diag),
+                            V->M, V->N,
+                            &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb), B, DEVICE_LD(B, V->ldb));
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZtrmm_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+#if defined(PRECISION_z) || defined(PRECISION_c)
+int dplasma_zsyrk_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZSYRK_ARGS(exec);
+    dplasma_cuda_handles_t *handles = zkernels_cuda_handles(exec);
+    cublasStatus_t status;
+    ALIGNED_SCALAR(cuDoubleComplex, alpha, V->alpha);
+    ALIGNED_SCALAR(cuDoubleComplex, beta, V->beta);
+
+    (void)es;
+    status = cublasZsyrk_v2(handles->cublas_handle,
+                            dplasma_cublas_fill(V->uplo), dplasma_cublas_op(V->trans),
+                            V->N, V->K,
+                            &alpha, A, DEVICE_LD(A, V->lda),
+                            &beta,  C, DEVICE_LD(C, V->ldc));
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZsyrk_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+int dplasma_zher2k_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZHER2K_ARGS(exec);
+    dplasma_cuda_handles_t *handles = zkernels_cuda_handles(exec);
+    cublasStatus_t status;
+    ALIGNED_SCALAR(cuDoubleComplex, alpha, V->alpha);
+
+    (void)es;
+    status = cublasZher2k_v2(handles->cublas_handle,
+                             dplasma_cublas_fill(V->uplo), dplasma_cublas_op(V->trans),
+                             V->N, V->K,
+                             &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb),
+                             &V->beta, C, DEVICE_LD(C, V->ldc));
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZher2k_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
+    return PARSEC_HOOK_RETURN_DONE;
+}
+#endif  /* defined(PRECISION_z) || defined(PRECISION_c) */
+
+int dplasma_zsyr2k_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZSYR2K_ARGS(exec);
+    dplasma_cuda_handles_t *handles = zkernels_cuda_handles(exec);
+    cublasStatus_t status;
+    ALIGNED_SCALAR(cuDoubleComplex, alpha, V->alpha);
+    ALIGNED_SCALAR(cuDoubleComplex, beta, V->beta);
+
+    (void)es;
+    status = cublasZsyr2k_v2(handles->cublas_handle,
+                             dplasma_cublas_fill(V->uplo), dplasma_cublas_op(V->trans),
+                             V->N, V->K,
+                             &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb),
+                             &beta,  C, DEVICE_LD(C, V->ldc));
+    DPLASMA_CUBLAS_CHECK_STATUS( "cublasZsyr2k_v2 ", status, {return PARSEC_HOOK_RETURN_DISABLE;} );
     return PARSEC_HOOK_RETURN_DONE;
 }
 #endif  /* defined(DPLASMA_HAVE_CUDA) */
@@ -206,7 +348,7 @@ int dplasma_zpotrf_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     if( NULL == wp ) return PARSEC_HOOK_RETURN_AGAIN;
     d_iinfo = (int*)wp->tmpmem;
 
-    status = rocsolver_zpotrf(handles->hipblas_handle, rocblas_uplo, V->N, T, DEVICE_LD(T, V->lda), d_iinfo);
+    status = rocsolver_zpotrf(handles->hipblas_handle, rocblas_uplo, V->N, A, DEVICE_LD(A, V->lda), d_iinfo);
     DPLASMA_ROCBLAS_CHECK_ERROR("rocsolver_zpotrf", status, {return PARSEC_HOOK_RETURN_DISABLE;});
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -216,13 +358,14 @@ int dplasma_ztrsm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZTRSM_ARGS(exec);
     dplasma_hip_handles_t *handles = zkernels_hip_handles(exec);
     hipblasStatus_t status;
+    ALIGNED_SCALAR(hipblasDoubleComplex, alpha, V->alpha);
 
     (void)es;
     status = hipblasZtrsm(handles->hipblas_handle,
                           dplasma_hipblas_side(V->side), dplasma_hipblas_fill(V->uplo),
                           dplasma_hipblas_op(V->trans), dplasma_hipblas_diag(V->diag),
                           V->M, V->N,
-                          (const hipblasDoubleComplex*)&V->alpha, T, DEVICE_LD(T, V->lda), C, DEVICE_LD(C, V->ldb));
+                          &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb));
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrsm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -238,7 +381,7 @@ int dplasma_zherk_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
                           dplasma_hipblas_fill(V->uplo), dplasma_hipblas_op(V->trans),
                           V->N, V->K,
                           &V->alpha, A, DEVICE_LD(A, V->lda),
-                          &V->beta,  T, DEVICE_LD(T, V->ldc));
+                          &V->beta,  C, DEVICE_LD(C, V->ldc));
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZherk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
     return PARSEC_HOOK_RETURN_DONE;
 }
@@ -248,15 +391,88 @@ int dplasma_zgemm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
     PARSEC_ZGEMM_ARGS(exec);
     dplasma_hip_handles_t *handles = zkernels_hip_handles(exec);
     hipblasStatus_t status;
+    ALIGNED_SCALAR(hipblasDoubleComplex, alpha, V->alpha);
+    ALIGNED_SCALAR(hipblasDoubleComplex, beta, V->beta);
 
     (void)es;
     status = hipblasZgemm(handles->hipblas_handle,
                           dplasma_hipblas_op(V->transA), dplasma_hipblas_op(V->transB),
                           V->M, V->N, V->K,
-                          (const hipblasDoubleComplex*)&V->alpha, A, DEVICE_LD(A, V->lda),
+                          &alpha, A, DEVICE_LD(A, V->lda),
                                                                   B, DEVICE_LD(B, V->ldb),
-                          (const hipblasDoubleComplex*)&V->beta,  C, DEVICE_LD(C, V->ldc));
+                          &beta,  C, DEVICE_LD(C, V->ldc));
     DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZgemm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
+    return PARSEC_HOOK_RETURN_DONE;
+}
+int dplasma_ztrmm_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZTRMM_ARGS(exec);
+    dplasma_hip_handles_t *handles = zkernels_hip_handles(exec);
+    hipblasStatus_t status;
+    ALIGNED_SCALAR(hipblasDoubleComplex, alpha, V->alpha);
+
+    (void)es;
+    status = hipblasZtrmm(handles->hipblas_handle,
+                          dplasma_hipblas_side(V->side), dplasma_hipblas_fill(V->uplo),
+                          dplasma_hipblas_op(V->trans), dplasma_hipblas_diag(V->diag),
+                          V->M, V->N,
+                          &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb), B, DEVICE_LD(B, V->ldb));
+    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZtrmm", status, {return PARSEC_HOOK_RETURN_DISABLE;});
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+#if defined(PRECISION_z) || defined(PRECISION_c)
+int dplasma_zsyrk_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZSYRK_ARGS(exec);
+    dplasma_hip_handles_t *handles = zkernels_hip_handles(exec);
+    hipblasStatus_t status;
+    ALIGNED_SCALAR(hipblasDoubleComplex, alpha, V->alpha);
+    ALIGNED_SCALAR(hipblasDoubleComplex, beta, V->beta);
+
+    (void)es;
+    status = hipblasZsyrk(handles->hipblas_handle,
+                          dplasma_hipblas_fill(V->uplo), dplasma_hipblas_op(V->trans),
+                          V->N, V->K,
+                          &alpha, A, DEVICE_LD(A, V->lda),
+                          &beta,  C, DEVICE_LD(C, V->ldc));
+    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZsyrk", status, {return PARSEC_HOOK_RETURN_DISABLE;});
+    return PARSEC_HOOK_RETURN_DONE;
+}
+
+int dplasma_zher2k_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZHER2K_ARGS(exec);
+    dplasma_hip_handles_t *handles = zkernels_hip_handles(exec);
+    hipblasStatus_t status;
+    ALIGNED_SCALAR(hipblasDoubleComplex, alpha, V->alpha);
+
+    (void)es;
+    status = hipblasZher2k(handles->hipblas_handle,
+                           dplasma_hipblas_fill(V->uplo), dplasma_hipblas_op(V->trans),
+                           V->N, V->K,
+                           &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb),
+                           &V->beta, C, DEVICE_LD(C, V->ldc));
+    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZher2k", status, {return PARSEC_HOOK_RETURN_DISABLE;});
+    return PARSEC_HOOK_RETURN_DONE;
+}
+#endif  /* defined(PRECISION_z) || defined(PRECISION_c) */
+
+int dplasma_zsyr2k_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    PARSEC_ZSYR2K_ARGS(exec);
+    dplasma_hip_handles_t *handles = zkernels_hip_handles(exec);
+    hipblasStatus_t status;
+    ALIGNED_SCALAR(hipblasDoubleComplex, alpha, V->alpha);
+    ALIGNED_SCALAR(hipblasDoubleComplex, beta, V->beta);
+
+    (void)es;
+    status = hipblasZsyr2k(handles->hipblas_handle,
+                           dplasma_hipblas_fill(V->uplo), dplasma_hipblas_op(V->trans),
+                           V->N, V->K,
+                           &alpha, A, DEVICE_LD(A, V->lda), B, DEVICE_LD(B, V->ldb),
+                           &beta,  C, DEVICE_LD(C, V->ldc));
+    DPLASMA_HIPBLAS_CHECK_ERROR("hipblasZsyr2k", status, {return PARSEC_HOOK_RETURN_DISABLE;});
     return PARSEC_HOOK_RETURN_DONE;
 }
 #endif  /* defined(DPLASMA_HAVE_HIP) */

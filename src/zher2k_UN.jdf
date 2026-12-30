@@ -35,6 +35,8 @@ extern "C" %{
 
 %}
 
+#include "dplasma_zkernels.jdfi"
+
 uplo      [type = "dplasma_enum_t"]
 trans     [type = "dplasma_enum_t"]
 alpha     [type = "dplasma_complex64_t"]
@@ -47,13 +49,24 @@ ddescC    [type = "dplasma_data_collection_t*"]
 descC     [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescC)->dc_original" aligned=ddescC]
 
 
-zher2k(n, k) [flops = inline_c %{ return FLOPS_ZHER2K(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
+zher2k(n, k) [implements = ZHER2K flops = inline_c %{ return FLOPS_ZHER2K(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
   /* Execution Space */
   n = 0 .. descC->nt-1
   k = 0 .. descA->nt-1
 
   /* Locality */
   : descC(n,n)
+
+// Values of ZHER2K
+@uplo  = uplo
+@trans = trans
+@N     = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb
+@K     = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb
+@alpha = alpha
+@lda   = LDA(ddescA, A)
+@ldb   = LDA(ddescB, B)
+@beta  = (k == 0) ? beta : (double)1.
+@ldc   = LDA(ddescC, C)
 
   READ  A    <- A in_data_A(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
   READ  B    <- B in_data_B(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(B, n, k); %} ]
@@ -62,26 +75,7 @@ zher2k(n, k) [flops = inline_c %{ return FLOPS_ZHER2K(CLEAN_NB(descC, n), CLEAN_
              -> (k <  (descA->nt-1)) ? C zher2k(n, k+1)
              -> (k == (descA->nt-1)) ? ddescC(n,n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, n, n); %} ]
 
-BODY
-{
-    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldan = LDA(ddescA, A);
-    int ldbn = LDA(ddescB, B);
-    int ldcn = LDA(ddescC, C);
-    double dbeta = (k == 0) ? beta : (double)1.;
-
-    printlog("CORE_zher2k(%d, %d)\n"
-             "\t(uplo, trans, tempnn, tempkn, alpha, A(%d,%d)[%p], ldan, B(%d,%d)[%p], ldbn, dbeta, C(%d,%d)[%p], ldcn)\n",
-             n, k, n, k, A, n, k, B, n, n, C);
-    CORE_zher2k(uplo, trans, tempnn, tempkn,
-                alpha, A /* descA(n,k) */, ldan,
-                       B /* descB(n,k) */, ldbn,
-                dbeta, C /* descC(n,n) */, ldcn );
-}
-END
-
-zgemm_AB(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
+zgemm_AB(m, n, k) [implements = ZGEMM flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
   /* Execution Space */
   m = 0   .. descC->mt-2
   n = m+1 .. descC->nt-1
@@ -90,36 +84,25 @@ zgemm_AB(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
   /* Locality */
   : descC(m,n)
 
+// Values of ZGEMM
+@transA = dplasmaNoTrans
+@transB = dplasmaConjTrans
+@M      = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb
+@N      = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb
+@K      = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb
+@alpha  = alpha
+@lda    = LDA(ddescA, A)
+@ldb    = LDA(ddescB, B)
+@beta   = (k == 0) ? ((dplasma_complex64_t)beta) : (dplasma_complex64_t)1.
+@ldc    = LDA(ddescC, C)
+
   READ  A    <- A in_data_A(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
   READ  B    <- B in_data_B(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(B, n, k); %} ]
   RW    C    <- (k == 0) ? ddescC(m, n)  [ shape = %{ SHAPE_FROM_LOCAL(C, m, n); %} ]
              <- (k >  0) ? C zgemm_BA(m, n, k-1)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> C zgemm_BA(m, n, k)
 
-BODY
-{
-    int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
-    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldam = LDA(ddescA, A);
-    int ldbn = LDA(ddescB, B);
-    int ldcm = LDA(ddescC, C);
-    dplasma_complex64_t zbeta = (k == 0) ? ((dplasma_complex64_t)beta) : (dplasma_complex64_t)1.;
-
-    printlog("CORE_zgemm_AB(%d, %d, %d)\n"
-             "\t(dplasmaNoTrans, dplasmaConjTrans, m=%d, n=%d, k=%d, alpha=(%e,%e), A(%d,%d)[%p], lda=%d, B(%d,%d)[%p], ldb=%d, beta=(%e,%e), C(%d,%d)[%p], ldc=%d)\n",
-             m, n, k, tempmm, tempnn, tempkn,
-             creal(alpha), cimag(alpha), m, k, A, ldam, n, k, B, ldbn,
-             creal(zbeta), cimag(zbeta), m, n, C, ldcm);
-    CORE_zgemm(dplasmaNoTrans, dplasmaConjTrans,
-               tempmm, tempnn, tempkn,
-               alpha, A /* descA(m,k) */, ldam,
-                      B /* descB(n,k) */, ldbn,
-               zbeta, C /* descC(m,n) */, ldcm );
-}
-END
-
-zgemm_BA(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
+zgemm_BA(m, n, k) [implements = ZGEMM flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %}]
   /* Execution Space */
   m = 0   .. (descC->mt-2)
   n = m+1 .. (descC->nt-1)
@@ -128,34 +111,23 @@ zgemm_BA(m, n, k) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descC, m), CLE
   /* Locality */
   : descC(m,n)
 
+// Values of ZGEMM
+@transA = dplasmaNoTrans
+@transB = dplasmaConjTrans
+@M      = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb
+@N      = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb
+@K      = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb
+@alpha  = conj(alpha)
+@lda    = LDA(ddescB, A)
+@ldb    = LDA(ddescA, B)
+@beta   = 1.
+@ldc    = LDA(ddescC, C)
+
   READ  A    <- B in_data_B(m, k)  [ shape = %{ SHAPE_FROM_REMOTE(B, m, k); %} ]
   READ  B    <- A in_data_A(n, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, n, k); %} ]
   RW    C    <- C zgemm_AB(m, n, k)  [ shape = %{ SHAPE_FROM_REMOTE(C, m, n); %} ]
              -> (k <  (descA->nt-1)) ? C zgemm_AB(m, n, k+1)
              -> (k == (descA->nt-1)) ? ddescC(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, C, m, n); %} ]
-
-BODY
-{
-    int tempmm = (m == (descC->mt-1)) ? (descC->m - m * descC->mb) : descC->mb;
-    int tempnn = (n == (descC->nt-1)) ? (descC->n - n * descC->nb) : descC->nb;
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k * descA->nb) : descA->nb;
-    int ldan = LDA(ddescA, B);
-    int ldbm = LDA(ddescB, A);
-    int ldcm = LDA(ddescC, C);
-
-    printlog("CORE_zgemm_BA(%d, %d, %d)\n"
-             "\t(dplasmaNoTrans, dplasmaConjTrans, m=%d, n=%d, k=%d, alpha=(%e,%e), B(%d,%d)[%p], ldb=%d, A(%d,%d)[%p], lda=%d, beta=(%e,%e), C(%d,%d)[%p], ldc=%d)\n",
-             m, n, k, tempmm, tempnn, tempkn,
-             creal(alpha), cimag(alpha), m, k, A, ldbm, n, k, B, ldan,
-             creal(1.),    cimag(1.),    m, n, C, ldcm);
-
-    CORE_zgemm(dplasmaNoTrans, dplasmaConjTrans,
-               tempmm, tempnn, tempkn,
-               conj(alpha), A /* descB(m,k) */, ldbm,
-                            B /* descA(n,k) */, ldan,
-               1.,          C /* descC(m,n) */, ldcm );
-}
-END
 
 in_data_A(m, n) [profile = off]
   /* Execution Space */
