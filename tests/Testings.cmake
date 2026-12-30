@@ -181,6 +181,18 @@ foreach(prec ${DPLASMA_PRECISIONS} )
 
   # GPU tests
   if(prec STREQUAL "d")
+    # Where the tasks run, for each value of dplasma_device_memory_bound,
+    # without a device and with one.
+    foreach(mode data always never)
+      dplasma_add_test(device_placement "" ${mode}_shm -t 320 ${OPTIONS} -- --mca dplasma_device_memory_bound ${mode})
+      foreach(backend cuda hip)
+        string(TOUPPER "${backend}" backend_upper)
+        if(DPLASMA_HAVE_${backend_upper})
+          dplasma_add_test(device_placement "" 1gpu_${backend}_${mode}_shm -t 320 ${OPTIONS} -g 1
+            -- --mca dplasma_device_memory_bound ${mode} --mca device_${backend}_memory_number_of_blocks 256)
+        endif()
+      endforeach()
+    endforeach()
     dplasma_add_test(lapack "" shm -N 509 -t 128 ${OPTIONS})
     foreach(backend cuda hip)
       string(TOUPPER "${backend}" backend_upper)
