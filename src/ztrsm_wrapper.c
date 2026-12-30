@@ -13,6 +13,8 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "parsec/data_internal.h"
+#include "parsec/mca/device/device.h"
 
 #include "ztrsm_LLN.h"
 #include "ztrsm_LLT.h"
@@ -24,6 +26,36 @@
 #include "ztrsm_RUT.h"
 
 #define MAX_SHAPES 2
+
+static int
+trsm_device_has_gpu( int index )
+{
+    parsec_device_module_t *device = parsec_mca_device_get( index );
+    return (NULL != device) && PARSEC_DEV_IS_GPU( device->type );
+}
+
+/* Whether a local tile of matrix is owned by a GPU or prefers one. */
+static int
+trsm_tiles_on_device( const parsec_tiled_matrix_t *matrix )
+{
+    if( NULL == matrix->data_map || 0 == matrix->lmt )
+        return 0;
+
+    for( int i = 0; i < matrix->nb_local_tiles; ++i ) {
+        const parsec_data_t *tile = matrix->data_map[i];
+        if( NULL == tile ||
+            !(trsm_device_has_gpu( tile->preferred_device ) || trsm_device_has_gpu( tile->owner_device )) )
+            continue;
+
+        /* Submatrices share the parent's data map and column-major keys. */
+        int row = (int)(tile->key % matrix->lmt) - matrix->i / matrix->mb;
+        int col = (int)(tile->key / matrix->lmt) - matrix->j / matrix->nb;
+        if( row < 0 || row >= matrix->mt || col < 0 || col >= matrix->nt )
+            continue;
+        return 1;
+    }
+    return 0;
+}
 
 /**
  *******************************************************************************
@@ -102,6 +134,11 @@ dplasma_ztrsm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
                    parsec_tiled_matrix_t *B )
 {
     parsec_taskpool_t *parsec_trsm = NULL;
+    /* Moving a LAPACK-layout matrix to the GPU and back costs more than the
+     * solve saves unless the data is already on a device. Tile-layout data
+     * moves as it is. */
+    int use_device = (PARSEC_MATRIX_LAPACK != A->storage && PARSEC_MATRIX_LAPACK != B->storage) ||
+                     trsm_tiles_on_device( A ) || trsm_tiles_on_device( B );
     dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
     dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
 
@@ -187,6 +224,8 @@ dplasma_ztrsm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
                                &shape);
     assert(shape == MAX_SHAPES);
 
+    if( !use_device )
+        (void)parsec_taskpool_trim_chores( parsec_trsm, "*:gpu" );
     dplasma_taskpool_trim_chores_from_mca( parsec_trsm );
 
     return parsec_trsm;
