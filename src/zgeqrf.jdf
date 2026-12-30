@@ -54,6 +54,19 @@ static void ztsmqr_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_ca
 
 #include "zgeqrf.h"
 
+/* Priority of a task that updates tile (m, n): the length of the longest path
+ * from the task to the end of the graph, up to a constant. zgeqrt and ztsqrt
+ * count 1, zunmqr counts 2 and ztsmqr 0, because ztsmqr is much shorter than
+ * the others on a GPU. The value does not depend on the step k.
+ * The columns n >= mt of a wide matrix all have the same longest path. They
+ * come after the columns of the panels, in the order of n: otherwise their
+ * zunmqr delay the ztsqrt, each of which releases a row of ztsmqr. */
+static inline int zgeqrf_priority(const parsec_tiled_matrix_t *descA, int m, int n)
+{
+    const int minmnt = dplasma_imin(descA->mt, descA->nt);
+    return (descA->mt - m) + dplasma_imax(minmnt - 1 - m, 0) + (descA->nt - n);
+}
+
 %}
 
 ddescA     [type = "dplasma_data_collection_t*"]
@@ -112,7 +125,7 @@ zgeqrt(k)
           -> (descA->nt-1 > k) ? T zunmqr(k, (k+1)..(descA->nt-1)) /* dep OUT: rely on datacopy dtt for sending */
 
   /* Priority */
-  ;(descA->nt-k)*(descA->nt-k)*(descA->nt-k)
+  ; %{ return zgeqrf_priority(descA, k, k); %}
 
 BODY [type=RECURSIVE]
 {
@@ -202,6 +215,9 @@ zunmqr(k,n)
           <- (k != 0) ? A2 ztsmqr(k-1, k, n)               [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, DEFAULT, k, n)); %} ]
           -> (k == (descA->mt-1)) ? ddescA(k, n)           [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(C, A, DEFAULT, k, n), ADTT_MEM_OUT_DATA_S(A, DEFAULT, k, n)); %} ]
           -> (k <  (descA->mt-1)) ? A1 ztsmqr(k, k+1, n)   /* dep OUT: rely on datacopy dtt for sending */
+
+  /* Priority */
+  ; %{ return zgeqrf_priority(descA, k, n); %}
 
 BODY [type=RECURSIVE]
 {
@@ -319,7 +335,7 @@ ztsqrt(k,m)
           -> (k < (descA->nt-1)) ? T ztsmqr(k, m, (k+1)..(descA->nt-1))      /* dep OUT: rely on datacopy dtt for sending */
 
     /* Priority */
-; (descA->mt-k)*(descA->mt-k)*(descA->mt-k)
+; %{ return zgeqrf_priority(descA, m, k); %}
 
 BODY [type=RECURSIVE]
 {
@@ -440,7 +456,7 @@ ztsmqr(k,m,n)
   READ T  <- T  ztsqrt(k, m)                                                              [ shape = %{ SHAPE_FROM_REMOTE(T, m, k); %} ]
 
     /* Priority */
-; (descA->mt-k)*(descA->mt-n)*(descA->mt-n)
+; %{ return zgeqrf_priority(descA, m, n); %}
 
 BODY [type=CUDA device=%{ return n; %}
       A1.size=%{ return descA->mb*descA->nb*parsec_datadist_getsizeoftype(descA->mtype);%}
