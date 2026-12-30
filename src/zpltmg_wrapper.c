@@ -442,7 +442,7 @@ dplasma_zpltmg_house( parsec_context_t *parsec,
 #if defined(PARSEC_HAVE_MPI)
     /* If we don't need to broadcast, don't do it, this way we don't require MPI to be initialized */
     if( A->super.nodes > 1 )
-        MPI_Bcast( &tau, 1, parsec_datatype_double_complex_t, 0, *(MPI_Comm*)dplasma_pcomm );
+        MPI_Bcast( &tau, 1, parsec_type_to_mpi(parsec_datatype_double_complex_t), 0, *(MPI_Comm*)dplasma_pcomm );
 #endif
 
     /* Compute the Householder matrix I - tau v * v' */

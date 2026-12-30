@@ -95,14 +95,14 @@ int main(int argc, char *argv[])
                 else
                 {
                     dplasma_complex64_t* dataout = parsec_data_copy_get_ptr(parsec_data_get_copy(dcLA.super.super.data_of(&dcLA.super.super, 0, t), 0));
-                    MPI_Recv(dataout, 2*NB, parsec_datatype_double_complex_t, rsrc, t, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                    MPI_Recv(dataout, 2*NB, parsec_type_to_mpi(parsec_datatype_double_complex_t), rsrc, t, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 }
             }
         }
         else
         {
             MPI_Datatype bidiagband_dtt;
-            MPI_Type_vector(NB, 2, MB+1, parsec_datatype_double_complex_t, &bidiagband_dtt);
+            MPI_Type_vector(NB, 2, MB+1, parsec_type_to_mpi(parsec_datatype_double_complex_t), &bidiagband_dtt);
 
             for(int t = 0; t < NT; t++) {
                 if(dcA.super.super.rank_of(&dcA.super.super, 0, t) == (uint32_t)rank)
