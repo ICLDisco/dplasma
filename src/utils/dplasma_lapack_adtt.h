@@ -103,12 +103,5 @@ typedef struct dplasma_data_collection_s {
 dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A);
 void dplasma_unwrap_data_collection(dplasma_data_collection_t *ddc);
 
-/* Register, and remove, the datatype of the device copies of a LAPACK-storage
- * matrix (parsec_tiled_matrix_t::packed_dtt). tile_adt is the full tile in
- * tile layout of the given shape. */
-void dplasma_set_device_datatype_info(const dplasma_data_collection_t *ddc,
-                                      const parsec_arena_datatype_t *tile_adt, int shape);
-void dplasma_cleanup_device_datatype_info(const dplasma_data_collection_t *ddc);
-
 #endif  /* DPLASMA_LAPACK_ADT_H_HAS_BEEN_INCLUDED */
 

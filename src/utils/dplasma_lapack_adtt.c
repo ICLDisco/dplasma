@@ -531,41 +531,6 @@ dplasma_data_collection_t *dplasma_wrap_data_collection(parsec_tiled_matrix_t *A
     return ddc;
 }
 
-/* PaRSEC moves the tiles of a LAPACK-storage matrix to and from the devices
- * itself, into device copies that are packed full tiles with the datatype
- * packed_dtt of the matrix. Describe it as a full tile in tile layout, so
- * that the bodies find the leading dimension of the device copies. Only the
- * datatype to info direction: no flow asks for this datatype. */
-void dplasma_set_device_datatype_info(const dplasma_data_collection_t *ddc,
-                                      const parsec_arena_datatype_t *tile_adt, int shape)
-{
-    const parsec_tiled_matrix_t *desc = ddc->dc_original;
-    parsec_arena_datatype_t adt = { .arena = tile_adt->arena, .opaque_dtt = desc->packed_dtt };
-    lapack_info_t info = { .lda = desc->mb, .rows = desc->mb, .cols = desc->nb,
-                           .loc = DFULL_T, .shape = shape, .layout = TILED };
-
-    if( PARSEC_DATATYPE_NULL == desc->packed_dtt ) return;
-    dplasma_set_dtt_to_info(ddc, adt, &info);
-}
-
-void dplasma_cleanup_device_datatype_info(const dplasma_data_collection_t *ddc)
-{
-    dplasma_datatype_lapack_helper_t *dtt_entry;
-    char static_desc[LAPACK_ADT_KEY_STR_SZ];
-    parsec_key_t k;
-
-    if( (PARSEC_DATATYPE_NULL == ddc->dc_original->packed_dtt) || (NULL == dplasma_datatypes_lapack_helper) ) return;
-    snprintf( static_desc, LAPACK_ADT_KEY_STR_SZ, "%p|%"PRIxPTR"|-1|-1|-1", ddc, (intptr_t)ddc->dc_original->packed_dtt);
-    k = (uint64_t)static_desc;
-    parsec_hash_table_lock_bucket(dplasma_datatypes_lapack_helper, k);
-    dtt_entry = (dplasma_datatype_lapack_helper_t *)parsec_hash_table_nolock_find(dplasma_datatypes_lapack_helper, k);
-    if( NULL != dtt_entry ) {
-        /* The arena belongs to the full tiles, and the datatype to the matrix */
-        dplasma_datatypes_lapack_helper_release((void*)dtt_entry, NULL);
-    }
-    parsec_hash_table_unlock_bucket(dplasma_datatypes_lapack_helper, k);
-}
-
 void dplasma_unwrap_data_collection(dplasma_data_collection_t *ddc)
 {
     free(ddc);

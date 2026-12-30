@@ -87,14 +87,17 @@ void dplasma_setup_adtt_loc(dplasma_data_collection_t * ddc,
 }
 
 /**
- * The datatype PaRSEC gives the host copies of the tiles of rows x cols of a
- * LAPACK storage matrix, if it has one: reading a tile with the datatype of
- * its host copy does not reshape it. On success, the arena holds a reference
+ * The datatype PaRSEC gives the copies of the tiles of rows x cols of a
+ * LAPACK storage matrix, if it has one: in LAPACK layout the one of their
+ * host copies, in TILED layout the one of their device copies. Reading a
+ * tile with the datatype of its copy does not reshape it, and PaRSEC alone
+ * decides how a tile is laid out. On success, the arena holds a reference
  * for the caller.
  */
 static inline
 int dplasma_lapack_tile_adt(const parsec_tiled_matrix_t *desc, int rows, int cols,
-                            int full_rows, int full_cols, parsec_arena_datatype_t *adt)
+                            int full_rows, int full_cols, int layout,
+                            parsec_arena_datatype_t *adt)
 {
     int bottom = (PARSEC_DATATYPE_NULL != desc->bottom_dtt);
     int right  = (PARSEC_DATATYPE_NULL != desc->right_dtt);
@@ -106,7 +109,8 @@ int dplasma_lapack_tile_adt(const parsec_tiled_matrix_t *desc, int rows, int col
     if( right && (cols == desc->ln - (desc->lnt - 1) * desc->nb) ) n = desc->lnt - 1;
     else if( (cols == full_cols) && (!right || (desc->lnt > 1)) ) n = 0;
     if( (m < 0) || (n < 0) ) return 0;
-    adt->opaque_dtt = parsec_tiled_matrix_tile_datatype(desc, m, n);
+    adt->opaque_dtt = (TILED == layout) ? parsec_tiled_matrix_device_datatype(desc, m, n)
+                                        : parsec_tiled_matrix_tile_datatype(desc, m, n);
     parsec_type_extent(adt->opaque_dtt, &lb, &extent);
     dplasma_get_or_construct_arena(&adt->arena, extent, PARSEC_ARENA_ALIGNMENT_SSE);
     return 1;
@@ -115,23 +119,25 @@ int dplasma_lapack_tile_adt(const parsec_tiled_matrix_t *desc, int rows, int col
 static inline
 void dplasma_setup_adtt_lapack_loc(dplasma_data_collection_t * ddc, parsec_datatype_t parsec_type,
                                    int uplo, int diag, int rows, int cols, int ld,
-                                   int loc, int shape, int full_rows, int full_cols)
+                                   int loc, int shape, int layout, int full_rows, int full_cols)
 {
     parsec_arena_datatype_t adt;
     int reuse = (uplo == PARSEC_MATRIX_FULL) &&
-                dplasma_lapack_tile_adt(ddc->dc_original, rows, cols, full_rows, full_cols, &adt);
-    dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, rows, cols, ld, loc, shape, LAPACK,
+                dplasma_lapack_tile_adt(ddc->dc_original, rows, cols, full_rows, full_cols, layout, &adt);
+    dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, rows, cols, ld, loc, shape, layout,
                            reuse ? &adt : NULL, rows, cols);
     if( reuse ) PARSEC_OBJ_RELEASE(adt.arena);
 }
 
-/* The datatypes of the host copies of the tiles belong to the matrix */
+/* The datatypes of the host and device copies of the tiles belong to the matrix */
 static inline
 int dplasma_is_tile_datatype(const parsec_tiled_matrix_t *desc, parsec_datatype_t dtt)
 {
     return (dtt == desc->super.default_dtt) ||
            ((PARSEC_DATATYPE_NULL != dtt) &&
-            ((dtt == desc->bottom_dtt) || (dtt == desc->right_dtt) || (dtt == desc->corner_dtt)));
+            ((dtt == desc->bottom_dtt) || (dtt == desc->right_dtt) || (dtt == desc->corner_dtt) ||
+             (dtt == desc->packed_dtt) || (dtt == desc->packed_bottom_dtt) ||
+             (dtt == desc->packed_right_dtt) || (dtt == desc->packed_corner_dtt)));
 }
 
 /**
@@ -192,31 +198,29 @@ void dplasma_setup_adtt_all_loc(dplasma_data_collection_t * ddc, parsec_datatype
         int full_cols = dplasma_get_cols(desc, 1);
 
         /* Try to reuse the datatypes of the host copies of the tiles for LAPACK layout */
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, full_cols, ld, DFULL_T, (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       left,      ld, DC00,    (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       right,     ld, DC0N,    (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    left,      ld, DCM0,    (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    right,     ld, DCMN,    (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       full_cols, ld, DTOP,    (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    full_cols, ld, DBOTTOM, (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, left,      ld, DLEFT,   (*shape), full_rows, full_cols);
-        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, right,     ld, DRIGHT,  (*shape), full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, full_cols, ld, DFULL_T, (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       left,      ld, DC00,    (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       right,     ld, DC0N,    (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    left,      ld, DCM0,    (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    right,     ld, DCMN,    (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       full_cols, ld, DTOP,    (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    full_cols, ld, DBOTTOM, (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, left,      ld, DLEFT,   (*shape), LAPACK, full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, right,     ld, DRIGHT,  (*shape), LAPACK, full_rows, full_cols);
 
-        /* Always create adt for TILED layout on scalapack storage */
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, full_rows, full_cols, full_rows, DFULL_T, (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, top,       left,      top,       DC00,    (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, top,       right,     top,       DC0N,    (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, bottom,    left,      bottom,    DCM0,    (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, bottom,    right,     bottom,    DCMN,    (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, top,       full_cols, top,       DTOP,    (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, bottom,    full_cols, bottom,    DBOTTOM, (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, full_rows, left,      full_rows, DLEFT,   (*shape), TILED, NULL, -1, -1);
-        dplasma_setup_adtt_loc(ddc, parsec_type, uplo, diag, full_rows, right,     full_rows, DRIGHT,  (*shape), TILED, NULL, -1, -1);
-
-        lapack_info_t tile_info = { .loc = DFULL_T, .shape = (*shape), .layout = TILED };
-        const parsec_arena_datatype_t *tile_adt;
-        dplasma_get_datatype_from_info(ddc, &tile_info, &tile_adt);
-        dplasma_set_device_datatype_info(ddc, tile_adt, (*shape));
+        /* Always create adt for TILED layout on scalapack storage, reusing the
+         * datatypes of the device copies of the tiles: every tile has leading
+         * dimension mb, so a tile received straight into device memory is laid
+         * out as the device copies, and as the kernels read it. */
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, full_cols, desc->mb, DFULL_T, (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       left,      desc->mb, DC00,    (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       right,     desc->mb, DC0N,    (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    left,      desc->mb, DCM0,    (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    right,     desc->mb, DCMN,    (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, top,       full_cols, desc->mb, DTOP,    (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, bottom,    full_cols, desc->mb, DBOTTOM, (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, left,      desc->mb, DLEFT,   (*shape), TILED,  full_rows, full_cols);
+        dplasma_setup_adtt_lapack_loc(ddc, parsec_type, uplo, diag, full_rows, right,     desc->mb, DRIGHT,  (*shape), TILED,  full_rows, full_cols);
     }
 
     if( NULL != adt_default ) {
@@ -244,7 +248,6 @@ void dplasma_clean_adtt_all_loc(const dplasma_data_collection_t * ddc, int max_s
     /* attempt all different shapes for the ddc */
     parsec_arena_datatype_t adt;
     lapack_info_t info;
-    dplasma_cleanup_device_datatype_info(ddc);
     for(int shape = 0; shape < max_shape; shape++){
         for(int layout = 0; layout < MAX_LAYOUT; layout++){
             for(int loc = 0; loc < LOC_SZ; loc++){
