@@ -170,6 +170,16 @@ int dplasma_lacpy_columns(parsec_context_t *context, parsec_data_collection_t *d
  */
 int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp);
 
+/**
+ * Whether a local tile in the part uplo of A (dplasmaUpper, dplasmaLower or
+ * dplasmaUpperLower, by tile) is owned by, or prefers, a CUDA or HIP device
+ * that tp may use. Memory-bound operations take their device path only then:
+ * moving host tiles to a device costs more than the operation itself. Only the existing local tile handles
+ * are inspected, and a submatrix counts only the tiles in its range.
+ */
+int dplasma_tiles_on_device(const parsec_taskpool_t *tp, dplasma_enum_t uplo,
+                            const parsec_tiled_matrix_t *A);
+
 #define dplasma_wait_until_completion( object ) \
     do {                                        \
         parsec_context_start( object );         \

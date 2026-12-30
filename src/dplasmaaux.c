@@ -14,6 +14,8 @@
 #include <string.h>
 #include <pthread.h>
 #include "parsec/utils/mca_param.h"
+#include "parsec/data_internal.h"
+#include "parsec/mca/device/device.h"
 #include "dplasmaaux.h"
 #include "lacpy_contiguous.h"
 #include "lacpy_columns.h"
@@ -227,6 +229,36 @@ int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp)
                        (NULL == tp->taskpool_name) ? "(anonymous)" : tp->taskpool_name);
     }
     return rc;
+}
+
+int dplasma_tiles_on_device(const parsec_taskpool_t *tp, dplasma_enum_t uplo,
+                            const parsec_tiled_matrix_t *A)
+{
+    unsigned int device_types = 0;
+#if defined(DPLASMA_HAVE_CUDA)
+    device_types |= PARSEC_DEV_CUDA;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    device_types |= PARSEC_DEV_HIP;
+#endif
+    if( 0 == device_types || NULL == tp || NULL == A || NULL == A->data_map || 0 == A->lmt )
+        return 0;
+
+    for( int i = 0; i < A->nb_local_tiles; ++i ) {
+        const parsec_data_t *tile = A->data_map[i];
+        if( NULL == tile || NULL == parsec_select_device_for_write_data(tp, tile, device_types) )
+            continue;
+
+        /* Submatrices share the parent's data map and column-major keys. */
+        int row = (int)(tile->key % A->lmt) - A->i / A->mb;
+        int col = (int)(tile->key / A->lmt) - A->j / A->nb;
+        if( row < 0 || row >= A->mt || col < 0 || col >= A->nt )
+            continue;
+        if( (dplasmaUpper == uplo && row > col) || (dplasmaLower == uplo && row < col) )
+            continue;
+        return 1;
+    }
+    return 0;
 }
 
 int

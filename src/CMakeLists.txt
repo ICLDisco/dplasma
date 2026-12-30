@@ -24,6 +24,7 @@ set(EXTRA_SOURCES
   dplasma_hqr_dbg.c
   dplasma_systolic_qr.c
   map2_wrapper.c
+  dplasma_apply_wrapper.c
   butterfly_map.c
   utils/dplasma_arena_datatype.c
   utils/dplasma_lapack_adtt.c
@@ -35,7 +36,8 @@ endif()
 if( DPLASMA_HAVE_CUDA )
   list(APPEND EXTRA_SOURCES dplasmaaux_cuda.c cuda/lapack_cuda_stage_in.c)
   if( DPLASMA_HAVE_CUDA_KERNELS )
-    list(APPEND EXTRA_SOURCES cuda/dplasma_cuda_lacpy.cu cuda/dplasma_cuda_tradd.cu)
+    list(APPEND EXTRA_SOURCES cuda/dplasma_cuda_lacpy.cu cuda/dplasma_cuda_tradd.cu
+                              cuda/dplasma_cuda_laset.cu)
   endif()
 endif()
 if( DPLASMA_HAVE_HIP )
@@ -142,6 +144,7 @@ list(APPEND generated_jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/map2.jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/lacpy_contiguous.jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/lacpy_columns.jdf
+  ${CMAKE_CURRENT_SOURCE_DIR}/dplasma_apply.jdf
 )
 
 
