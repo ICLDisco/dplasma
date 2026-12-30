@@ -109,6 +109,19 @@ if(DPLASMA_INSTALL_TESTS)
           DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/dplasma/tests)
 endif(DPLASMA_INSTALL_TESTS)
 
+# The GEMM of zgemm_NN.jdf built with the PaRSEC PTG construction API, in double only
+if("d" IN_LIST DPLASMA_PRECISIONS)
+  add_executable(testing_dgemm_ptgc testing_dgemm_ptgc.c)
+  add_dependencies(testing_dgemm_ptgc dplasma dplasma_includes)
+  target_link_libraries(testing_dgemm_ptgc
+                        PRIVATE dplasma_tests_common
+                        PUBLIC dplasma
+                        $<$<BOOL:${MPI_C_FOUND}>:MPI::MPI_C>)
+  if( CMAKE_Fortran_COMPILER_WORKS )
+    set_target_properties(testing_dgemm_ptgc PROPERTIES LINKER_LANGUAGE Fortran)
+  endif()
+endif()
+
 add_executable(testing_info testing_info.c)
 add_dependencies(testing_info dplasma dplasma_includes)
 target_link_libraries(testing_info PUBLIC dplasma $<$<BOOL:${MPI_C_FOUND}>:MPI::MPI_C>)
