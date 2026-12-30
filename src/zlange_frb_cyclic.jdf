@@ -184,7 +184,7 @@ BODY
             CORE_zlange(dplasmaMaxNorm, tempmm, tempnn,
                         A, ldam, NULL, &lnorm);
         }
-        *dW = ( lnorm > *dW ) ? lnorm : *dW;
+        *dW = dplasma_nanmax( lnorm, *dW );
     }
     break;
 
@@ -278,7 +278,7 @@ BODY
             *dW = 0.;
         }
         if(n > 0) {
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         }
     }
     break;
@@ -354,7 +354,7 @@ BODY
     case dplasmaMaxNorm:
     {
         if ( m < (MT-P) ) {
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         } else {
             *dW = *dA;
         }
@@ -368,10 +368,10 @@ BODY
         int i;
 
         for(i = 0; i < tempmm; i++, dA++)
-            maxval = ( maxval > *dA ) ? maxval : *dA;
+            maxval = dplasma_nanmax( maxval, *dA );
 
         if ( m < (MT-P) ) {
-            *dW = ( maxval > *dW ) ? maxval : *dW;
+            *dW = dplasma_nanmax( maxval, *dW );
         } else {
             *dW = maxval;
         }
@@ -429,7 +429,7 @@ BODY
             if (m  > (MT-1)) {
                 dW[0] = 0.;
             }
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         }
         break;
 

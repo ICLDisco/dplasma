@@ -259,7 +259,7 @@ BODY
             CORE_zlange(dplasmaMaxNorm, tempmm, tempnn,
                         A, ldam, NULL, &lnorm);
         }
-        *dW = ( lnorm > *dW ) ? lnorm : *dW;
+        *dW = dplasma_nanmax( lnorm, *dW );
     }
     /*
      * Frobenius Norm
@@ -365,7 +365,7 @@ BODY
         }
 
         if(n+Q < PQ) {
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         }
     }
     else if (ntype == dplasmaFrobeniusNorm) {
@@ -422,7 +422,7 @@ BODY
         double *dW = (double*)W;
 
         if (ntype == dplasmaMaxNorm) {
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         }
         else if (ntype == dplasmaFrobeniusNorm) {
 	    sumsq_update_2( dA, dA + 1, dW, dW + 1 );
@@ -467,7 +467,7 @@ BODY
 
     if (ntype == dplasmaMaxNorm){
         if ( m < (descA->mt-P) ) {
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         } else {
             *dW = *dA;
         }
@@ -484,10 +484,10 @@ BODY
         int i;
 
         for(i = 0; i < tempmm; i++, dA++)
-            maxval = ( maxval > *dA ) ? maxval : *dA;
+            maxval = dplasma_nanmax( maxval, *dA );
 
         if ( m < (descA->mt-P) ) {
-            *dW = ( maxval > *dW ) ? maxval : *dW;
+            *dW = dplasma_nanmax( maxval, *dW );
         } else {
             *dW = maxval;
         }
@@ -535,7 +535,7 @@ BODY
             *dW = 0.;
         }
         if(m > 0) {
-            *dW = ( *dA > *dW ) ? *dA : *dW;
+            *dW = dplasma_nanmax( *dA, *dW );
         }
     }
 }

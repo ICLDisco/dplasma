@@ -115,6 +115,10 @@ sumsq_update_2( const double *scalein, const double *sumsqin, double *scaleout, 
 		ratio = *scalein / *scaleout;
                 *sumsqout = *sumsqout + (*sumsqin) * ratio * ratio;
             }
+            else {
+                /* Both scales are 0: add the sums to keep a NaN */
+                *sumsqout += *sumsqin;
+            }
         }
     }
 }
@@ -132,6 +136,10 @@ sumsq_update_2( const float *scalein, const float *sumsqin, float *scaleout, flo
             if ( (*scaleout) > 0. ){
 		ratio = *scalein / *scaleout;
                 *sumsqout = *sumsqout + (*sumsqin) * ratio * ratio;
+            }
+            else {
+                /* Both scales are 0: add the sums to keep a NaN */
+                *sumsqout += *sumsqin;
             }
         }
     }

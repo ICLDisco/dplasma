@@ -150,6 +150,36 @@ int main(int argc, char ** argv)
             }
         }
 
+        /*
+         * A NaN anywhere makes every norm NaN, as in LAPACK: one NaN inside
+         * a random matrix, then a matrix made of NaN only.
+         */
+        dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+        for(u=0; u<2; u++) {
+            const char *what = (0 == u) ? "one NaN" : "NaN matrix";
+            if( 0 == u ) {
+                /* A view starts on a tile: the first element of the middle tile. */
+                parsec_tiled_matrix_t *elem = parsec_tiled_matrix_submatrix( (parsec_tiled_matrix_t *)&dcA,
+                                                                             (dcA.super.mt/2) * MB, (dcA.super.nt/2) * NB, 1, 1 );
+                dplasma_zlaset( parsec, dplasmaUpperLower, NAN, NAN, elem );
+                free(elem);
+            } else {
+                dplasma_zlaset( parsec, dplasmaUpperLower, NAN, NAN, (parsec_tiled_matrix_t *)&dcA );
+            }
+            for(i=0; i<4; i++) {
+                normdag = dplasma_zlange(parsec, norms[i], (parsec_tiled_matrix_t *)&dcA);
+                if ( rank == 0 ) {
+                    if ( isnan(normdag) ) {
+                        printf(" ----- TESTING ZLANGE (%s, %s) ... SUCCESS !\n", normsstr[i], what);
+                    } else {
+                        printf("       Ndag = %e, expected nan\n", normdag );
+                        printf(" ----- TESTING ZLANGE (%s, %s) ... FAILED !\n", normsstr[i], what);
+                        ret |= 1;
+                    }
+                }
+            }
+        }
+
         PASTE_CODE_FREE_MATRIX(dcA);
     }
 
@@ -311,6 +341,20 @@ int main(int argc, char ** argv)
                     } else {
                         printf(" ----- TESTING ZLANSY (%s, %s) ... FAILED !\n", uplostr[u], normsstr[i]);
                         printf("       | Ndag - Nlap | / Nlap = %e\n", normdag);
+                        ret |= 1;
+                    }
+                }
+            }
+
+            dplasma_zlaset( parsec, uplos[u], NAN, NAN, (parsec_tiled_matrix_t *)&dcA );
+            for(i=0; i<4; i++) {
+                normdag = dplasma_zlansy(parsec, norms[i], uplos[u], (parsec_tiled_matrix_t *)&dcA);
+                if ( rank == 0 ) {
+                    if ( isnan(normdag) ) {
+                        printf(" ----- TESTING ZLANSY (%s, %s, NaN matrix) ... SUCCESS !\n", uplostr[u], normsstr[i]);
+                    } else {
+                        printf("       Ndag = %e, expected nan\n", normdag );
+                        printf(" ----- TESTING ZLANSY (%s, %s, NaN matrix) ... FAILED !\n", uplostr[u], normsstr[i]);
                         ret |= 1;
                     }
                 }

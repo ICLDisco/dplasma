@@ -252,10 +252,10 @@ BODY
     int i;
 
     for(i = 0; i < tempnn; i++, dA++)
-        maxval = ( maxval > *dA ) ? maxval : *dA;
+        maxval = dplasma_nanmax( maxval, *dA );
 
     if ( n < (NT-Q) ) {
-        *dW = ( maxval > *dW ) ? maxval : *dW;
+        *dW = dplasma_nanmax( maxval, *dW );
     } else {
         *dW = maxval;
     }
@@ -293,7 +293,7 @@ BODY
         *dW = 0;
     }
     if(n > 0) {
-        *dW = ( *dA > *dW ) ? *dA : *dW;
+        *dW = dplasma_nanmax( *dA, *dW );
     }
 }
 END
