@@ -34,7 +34,6 @@ int main(int argc, char ** argv)
     iparam[IPARAM_P] = 1; /* only support 1-D cyclic */
     iparam[IPARAM_LDA] = -'m';
     iparam[IPARAM_LDB] = -'m';
-    iparam[IPARAM_NGPUS] = DPLASMA_ERR_NOT_SUPPORTED;
 
     /* Initialize PaRSEC */
     parsec = setup_parsec(argc, argv, iparam);
@@ -69,6 +68,7 @@ int main(int argc, char ** argv)
         if(loud > 2) printf("+++ Generate matrices ... ");
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, random_seed);
         PASTE_CODE_REGISTER_MATRIX(dcA);
+        PASTE_CODE_REGISTER_MATRIX(dcIPIV);
         if(loud > 2) printf("Done\n");
 
         parsec_devices_release_memory();

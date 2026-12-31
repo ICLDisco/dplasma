@@ -213,7 +213,7 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
     static int uid = 0;
 #endif
     parsec_taskpool_t *tp = NULL;
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection(A);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection(A);
 
     /* Check input arguments */
     if ((uplo != dplasmaUpper) && (uplo != dplasmaLower)) {
@@ -229,6 +229,7 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
         tp = (parsec_taskpool_t*)parsec_zpotrf_L_new( uplo, ddc_A, info);
     }
     parsec_zpotrf =  (parsec_zpotrf_L_taskpool_t*)tp;
+
 
     parsec_zpotrf->_g_PRI_CHANGE = dplasma_aux_get_priority_limit( "POTRF", A );
     if(0 == parsec_zpotrf->_g_PRI_CHANGE)

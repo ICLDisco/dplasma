@@ -15,6 +15,8 @@
 #include <pthread.h>
 #include "parsec/utils/mca_param.h"
 #include "dplasmaaux.h"
+#include "lacpy_contiguous.h"
+#include "lacpy_columns.h"
 #include "parsec/utils/show_help.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
@@ -107,6 +109,82 @@ int dplasma_aux_free_comm(void)
     return -1;
 }
 #endif
+
+static pthread_once_t lacpy_regions_once = PTHREAD_ONCE_INIT;
+static int lacpy_regions;
+
+static void lacpy_register_regions(void)
+{
+    (void)parsec_mca_param_reg_int_name("dplasma", "lacpy_regions",
+        "Number of contiguous host copy regions for LACPY, capped by PaRSEC workers. "
+        "-1 forces tiles, 0 selects automatically, 1 uses a single memmove.",
+        false, false, 0, &lacpy_regions);
+}
+
+int dplasma_lacpy_default_regions(void)
+{
+    pthread_once(&lacpy_regions_once, lacpy_register_regions);
+    return lacpy_regions;
+}
+
+int dplasma_lacpy_region_count(parsec_context_t *context, size_t bytes, size_t crossover,
+                               int requested)
+{
+    /* Keep copies below the crossover serial. Above it allow one worker
+     * per sixteenth of it; an explicit request may split smaller copies. */
+    size_t regions = requested > 0 ? (size_t)requested :
+                     (bytes < crossover ? 1 : bytes / (crossover / 16));
+    int workers = parsec_context_query(context, PARSEC_CONTEXT_QUERY_CORES);
+    if( workers <= 1 )
+        return 1;
+    return regions > (size_t)workers ? workers : (int)regions;
+}
+
+static int lacpy_run_host_taskpool(parsec_context_t *context, parsec_taskpool_t *copy)
+{
+    if( NULL == copy )
+        return PARSEC_ERR_OUT_OF_RESOURCE;
+    copy->devices_index_mask = 1; /* Host only. */
+    int rc = parsec_context_add_taskpool(context, copy);
+    if( PARSEC_SUCCESS == rc )
+        dplasma_wait_until_completion(context);
+    parsec_taskpool_free(copy);
+    return rc;
+}
+
+int dplasma_lacpy_contiguous(parsec_context_t *context, parsec_data_collection_t *dest,
+                             const void *input, void *output, size_t bytes, int requested)
+{
+    size_t regions = dplasma_lacpy_region_count(context, bytes, DPLASMA_LACPY_MEMMOVE_CROSSOVER,
+                                                requested);
+
+    /* Independent memmoves are not safe when one can overwrite another's input. */
+    uintptr_t source_addr = (uintptr_t)input, dest_addr = (uintptr_t)output;
+    uintptr_t distance = source_addr < dest_addr ? dest_addr - source_addr : source_addr - dest_addr;
+    if( regions == 1 || bytes / regions < 64 || distance < bytes ) {
+        memmove(output, input, bytes);
+        return PARSEC_SUCCESS;
+    }
+
+    return lacpy_run_host_taskpool(context, (parsec_taskpool_t *)parsec_lacpy_contiguous_new(
+        dest, input, output, bytes, (int)regions));
+}
+
+int dplasma_lacpy_columns(parsec_context_t *context, parsec_data_collection_t *dest,
+                          dplasma_enum_t uplo, int rows, int cols, size_t element,
+                          const void *input, size_t input_ld,
+                          void *output, size_t output_ld, int regions)
+{
+    if( regions > cols )
+        regions = cols;
+    /* About eight column blocks per region keeps triangles balanced. */
+    int width = cols / (8 * regions);
+    if( width < 1 )
+        width = 1;
+    return lacpy_run_host_taskpool(context, (parsec_taskpool_t *)parsec_lacpy_columns_new(
+        dest, input, output, rows, cols, input_ld * element, output_ld * element,
+        element, uplo, width, regions));
+}
 
 static pthread_once_t dplasma_trim_chores_once = PTHREAD_ONCE_INIT;
 static char *dplasma_trim_chores_spec = NULL;
