@@ -151,6 +151,105 @@ int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp)
     return rc;
 }
 
+struct dplasma_step_info_s {
+    int *slots;
+    int steps;
+    int step_rows;
+    int *INFO;
+    enum { DPLASMA_INFO_MALLOC, DPLASMA_INFO_CUDA, DPLASMA_INFO_HIP } allocator;
+    parsec_event_cb_t next_complete;
+    void *next_complete_data;
+    parsec_event_cb_t next_enqueue;
+    void *next_enqueue_data;
+};
+
+static int dplasma_step_info_fold(parsec_taskpool_t *tp, void *data)
+{
+    dplasma_step_info_t *info = (dplasma_step_info_t *)data;
+    for( int step = 0; step < info->steps; ++step ) {
+        if( 0 < info->slots[step] ) {
+            int index = step * info->step_rows + info->slots[step];
+            if( 0 == *info->INFO || index < *info->INFO )
+                *info->INFO = index;
+            break;
+        }
+    }
+    return (NULL != info->next_complete) ? info->next_complete(tp, info->next_complete_data)
+                                         : PARSEC_SUCCESS;
+}
+
+/* parsec_compose() requires no completion callback when it composes a
+ * taskpool, and installs its own before enqueuing it: chain at enqueue. */
+static int dplasma_step_info_enqueue(parsec_taskpool_t *tp, void *data)
+{
+    dplasma_step_info_t *info = (dplasma_step_info_t *)data;
+    parsec_taskpool_get_complete_callback(tp, &info->next_complete, &info->next_complete_data);
+    parsec_taskpool_set_complete_callback(tp, dplasma_step_info_fold, info);
+    return (NULL != info->next_enqueue) ? info->next_enqueue(tp, info->next_enqueue_data)
+                                        : PARSEC_SUCCESS;
+}
+
+dplasma_step_info_t *dplasma_step_info_new(parsec_taskpool_t *tp, int steps,
+                                           int step_rows, int *INFO)
+{
+    int cuda = 0, hip = 0;
+    for( unsigned int i = 0; i < parsec_nb_devices; i++ ) {
+        parsec_device_module_t *device = parsec_mca_device_get(i);
+        if( NULL == device ) continue;
+#if defined(DPLASMA_HAVE_CUDA)
+        cuda |= (PARSEC_DEV_CUDA == device->type);
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+        hip  |= (PARSEC_DEV_HIP  == device->type);
+#endif
+    }
+    (void)cuda; (void)hip;
+
+    dplasma_step_info_t *info = calloc(1, sizeof(dplasma_step_info_t));
+    size_t bytes = (size_t)(steps > 0 ? steps : 1) * sizeof(int);
+#if defined(DPLASMA_HAVE_CUDA)
+    if( cuda && cudaSuccess == cudaMallocHost((void**)&info->slots, bytes) )
+        info->allocator = DPLASMA_INFO_CUDA;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    if( NULL == info->slots && hip &&
+        hipSuccess == hipHostMalloc((void**)&info->slots, bytes, hipHostMallocDefault) )
+        info->allocator = DPLASMA_INFO_HIP;
+#endif
+    /* Copies into pageable memory are still correct, only synchronous. */
+    if( NULL == info->slots )
+        info->slots = malloc(bytes);
+    memset(info->slots, 0, bytes);
+    info->steps     = steps;
+    info->step_rows = step_rows;
+    info->INFO      = INFO;
+    parsec_taskpool_get_enqueue_callback(tp, &info->next_enqueue, &info->next_enqueue_data);
+    parsec_taskpool_set_enqueue_callback(tp, dplasma_step_info_enqueue, info);
+    return info;
+}
+
+int *dplasma_step_info_slot(dplasma_step_info_t *info, int step)
+{
+    assert(NULL != info && 0 <= step && step < info->steps);
+    return &info->slots[step];
+}
+
+void dplasma_step_info_free(dplasma_step_info_t *info)
+{
+    if( NULL == info )
+        return;
+    switch( info->allocator ) {
+#if defined(DPLASMA_HAVE_CUDA)
+    case DPLASMA_INFO_CUDA: cudaFreeHost(info->slots); break;
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    case DPLASMA_INFO_HIP: (void)hipHostFree(info->slots); break;
+#endif
+    default: free(info->slots); break;
+    }
+    free(info);
+}
+
 int
 dplasma_aux_get_priority_limit( char* function, const parsec_tiled_matrix_t* dc )
 {

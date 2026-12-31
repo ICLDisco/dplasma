@@ -81,6 +81,7 @@ subs = {
     ('smatrix',             'dmatrix',             'cmatrix',             'zmatrix'             ),
     ('stwoDBC',             'dtwoDBC',             'ctwoDBC',             'ztwoDBC'             ),
     ('float',               'double',              'cuFloatComplex',      'cuDoubleComplex'     ),
+    ('CUDA_R_32F',          'CUDA_R_64F',          'CUDA_C_32F',          'CUDA_C_64F'          ),
     ('float',               'double',              'hipComplex',          'hipDoubleComplex'    ),
     ('float',               'double',              'hipblasComplex',      'hipblasDoubleComplex'), ## both needed for make_hipComplex()
     ('float',               'double',              'cuCdivf',             'cuCdiv'              ),
@@ -157,6 +158,7 @@ subs = {
     ('SGEQR','DGEQR','CGEQR','ZGEQR'),
     ('sgetf2','dgetf2','cgetf2','zgetf2'),
     ('sgetrf','dgetrf','cgetrf','zgetrf'),
+    ('Sgetrf','Dgetrf','Cgetrf','Zgetrf'),
     ('SGETRF','DGETRF','CGETRF','ZGETRF'),
     ('sgetrs','dgetrs','cgetrs','zgetrs'),
     ('SGETRS','DGETRS','CGETRS','ZGETRS'),
