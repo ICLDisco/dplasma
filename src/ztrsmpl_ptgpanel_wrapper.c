@@ -78,11 +78,12 @@ dplasma_ztrsmpl_ptgpanel_New( const parsec_tiled_matrix_t *A,
     int nb = A->nb;
     int P = ((parsec_matrix_block_cyclic_t*)A)->grid.rows;
 
-    dplasma_data_collection_t * ddc_A    = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
     dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)IPIV);
-    dplasma_data_collection_t * ddc_B    = dplasma_wrap_gpu_data_collection(B);
+    dplasma_data_collection_t * ddc_B    = dplasma_wrap_data_collection(B);
 
     parsec_ztrsmpl_ptgpanel = parsec_ztrsmpl_ptgpanel_new(ddc_A, ddc_IPIV, ddc_B, P);
+
 
     /* The shapes must follow the order of the *_SHAPE defines of the JDF */
     int shape = 0;
