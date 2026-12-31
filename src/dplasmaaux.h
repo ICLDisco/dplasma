@@ -18,6 +18,18 @@
 int dplasma_register_gpu_handles(void);
 void dplasma_unregister_gpu_handles(void);
 
+/* Infokeys of the per-stream BLAS handles; PARSEC_INFO_ID_UNDEFINED when the
+ * device type is not compiled in. */
+int dplasma_cuda_handles_infokey(void);
+int dplasma_hip_handles_infokey(void);
+
+/* Register on every GPU a dplasma_gpu_stream_workspaces_t of size bytes per
+ * stream, owned by owner (a taskpool) until unregistered. Returns the infokey
+ * to give dplasma_gpu_stream_workspace(), or PARSEC_INFO_ID_UNDEFINED without
+ * GPU support. */
+int dplasma_gpu_stream_workspaces_register(const char *owner_name, const void *owner, size_t size);
+void dplasma_gpu_stream_workspaces_unregister(int infokey);
+
 /* Only for DPLASMA-owned storage. Pin after the first parallel fill, not
  * here: the registering thread would otherwise fault in every page. */
 static inline size_t dplasma_allocate_workspace(parsec_matrix_block_cyclic_t *matrix)
@@ -215,10 +227,8 @@ int dplasma_advise_data_on_device( parsec_context_t *parsec,
  * buffers that parsec_device_pop_workspace() hands out keep the size of the
  * first request made on a stream until the device memory is released, so a
  * later taskpool that needs more would overrun them; these are sized by the
- * taskpool that uses them and freed with it. The taskpool registers a
- * per-device info whose constructor returns this record (size and nb_streams
- * set, every buffer NULL) and whose destructor is
- * dplasma_gpu_stream_workspaces_destroy(). */
+ * taskpool that uses them and freed with it, see
+ * dplasma_gpu_stream_workspaces_register(). */
 typedef struct dplasma_gpu_stream_workspaces_s {
     parsec_device_gpu_module_t *gpu_device;  /* owner of the buffers */
     size_t                      size;        /* bytes in the buffer of each stream */
