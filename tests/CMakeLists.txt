@@ -23,6 +23,8 @@ set(TESTS
    # Lapack Auxiliary
    testing_zgeadd.c
    testing_zgeadd_sub.c
+   testing_zlacpy.c
+   testing_zlaswp.c
    testing_zprint.c
    testing_zlange.c
    testing_zlanm2.c
@@ -90,7 +92,9 @@ testings_addexec(targets "${DPLASMA_PRECISIONS}" "${TESTS}")
 if(TARGET testing_dgemm)
   add_executable(testing_dlapack testing_dlapack.c)
   target_link_libraries(testing_dlapack PRIVATE dplasma_tests_common)
-  list(APPEND targets testing_dlapack)
+  add_executable(benchmark_dlacpy benchmark_dlacpy.c)
+  target_link_libraries(benchmark_dlacpy PRIVATE dplasma_tests_common)
+  list(APPEND targets testing_dlapack benchmark_dlacpy)
 endif()
 
 if(TARGET dplasma_scalapack AND TARGET testing_dgemm AND MPI_C_FOUND)
