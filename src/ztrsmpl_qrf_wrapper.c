@@ -8,6 +8,7 @@
  */
 
 
+#include <string.h>
 #include "dplasma.h"
 #include "dplasmaaux.h"
 #include "dplasma/types.h"
@@ -16,7 +17,22 @@
 
 #include "parsec/private_mempool.h"
 
+#include "dplasma_zkernels.h"
+#include "dplasmajdf_lapack_dtt.h"
 #include "ztrsmpl_qrf.h"
+
+/* The flow A of the GPU incarnations comes from A, the others from B */
+static dplasma_data_collection_t *
+ztrsmpl_qrf_lapack_collection(const parsec_task_t *task, const parsec_flow_t *flow)
+{
+    const parsec_ztrsmpl_qrf_taskpool_t *tp = (const parsec_ztrsmpl_qrf_taskpool_t*)task->taskpool;
+    return (0 == strcmp(flow->name, "A")) ? tp->_g_ddescA : tp->_g_ddescB;
+}
+DPLASMA_LAPACK_STAGE_FUNCTIONS(ztrsmpl_qrf, ztrsmpl_qrf_lapack_collection)
+
+static const dplasma_incarnation_t ztrsmpl_qrf_incarnations[] = {
+    DPLASMA_LAPACK_INCARNATIONS("zgemm", dplasma_zgemm, ztrsmpl_qrf)
+};
 
 /* Number of shapes registered below; must match the A_SHAPE ... B_SHAPE
  * defines in ztrsmpl_qrf.jdf */
@@ -90,6 +106,13 @@ dplasma_ztrsmpl_qrf_New( dplasma_qrtree_t *qrtree,
                                 PARSEC_MATRIX_FULL/*uplo*/, 1/*diag*/,
                                 &shape);
     assert(shape == MAX_SHAPES);
+
+    if( PARSEC_SUCCESS != dplasma_add_incarnations((parsec_taskpool_t*)tp, ztrsmpl_qrf_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(ztrsmpl_qrf_incarnations)) ) {
+        dplasma_error("dplasma_ztrsmpl_qrf_New", "the runtime refused an incarnation");
+        dplasma_ztrsmpl_qrf_Destruct((parsec_taskpool_t*)tp);
+        return NULL;
+    }
 
     return (parsec_taskpool_t*)tp;
 }

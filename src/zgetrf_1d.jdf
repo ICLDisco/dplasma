@@ -46,6 +46,8 @@ extern "C" %{
 
 %}
 
+#include "dplasma_zkernels.jdfi"
+
 /** Globals */
 
 
@@ -286,17 +288,28 @@ BODY
 END
 
 
-gemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_NB(descA, n),descA->mb); %}]
+gemm(k, m, n) [implements = ZGEMM flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_NB(descA, n),descA->mb); %}]
   /* Execution space */
   k = 0   .. KT
   m = k+1 .. descA->mt-1
   n = k+1 .. descA->nt-1
 
-
   ntrd = %{ return nbthreads( k+1 ); %}
 
   /* Locality */
   :descA(m, n)
+
+// Values of ZGEMM
+@transA = dplasmaNoTrans
+@transB = dplasmaNoTrans
+@M      = (m == (descA->mt-1)) ? descA->m - m * descA->mb : descA->mb
+@N      = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb
+@K      = descA->mb
+@alpha  = -1.
+@lda    = LDA(ddescA, A)
+@ldb    = LDA(ddescA, B)
+@beta   = 1.
+@ldc    = LDA(ddescA, C)
 
   READ  A  <- A GEMM_A_in(k, m)                                     [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
   READ  B  <- B swptrsm(k, n)                                       [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
@@ -311,26 +324,6 @@ gemm(k, m, n) [flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), CLEAN_N
 
   /* Priority */
   ;descA->nt-n-1
-
-BODY
-{
-    int tempmm = (m == (descA->mt-1)) ? descA->m - m * descA->mb : descA->mb;
-    int tempnn = (n == (descA->nt-1)) ? descA->n - n * descA->nb : descA->nb;
-    int ldam_A = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-    int ldam_C = LDA(ddescA, C);
-
-    printlog("CORE_zgemm(%d, %d, %d)\n"
-             "\t(%d, %d, %d, dataA(%d,%d)[%p], %d, B(%d,%d)[%p], %d, C(%d,%d)[%p], %d)",
-             k, m, n, tempmm, tempnn, descA->mb, k, k, A, ldam_A, k, k, B, ldak_B, k, n, C, ldam_C);
-
-    CORE_zgemm(dplasmaNoTrans, dplasmaNoTrans,
-               tempmm, tempnn, descA->mb,
-               -1., A /*(m, k)*/, ldam_A,
-                    B /*(k, n)*/, ldak_B,
-               1.,  C /*(m, n)*/, ldam_C );
-}
-END
 
 /************************************************************************************
  *                              SWAP Backward                                       *

@@ -13,7 +13,12 @@
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
+#include "dplasma_zkernels.h"
 #include "zgetrf_ptgpanel.h"
+
+static const dplasma_incarnation_t zgetrf_ptgpanel_incarnations[] = {
+    DPLASMA_INCARNATIONS("GEMM", dplasma_zgemm)
+};
 
 #define IB  32
 
@@ -79,7 +84,7 @@ dplasma_zgetrf_ptgpanel_New( parsec_tiled_matrix_t *A,
     /* The code has to be fixed for N >> M */
     assert( A->m >= A->n );
 
-    dplasma_data_collection_t * ddc_A    = dplasma_wrap_gpu_data_collection(A);
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection(A);
     dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection(IPIV);
 
     *info = 0;
@@ -141,6 +146,13 @@ dplasma_zgetrf_ptgpanel_New( parsec_tiled_matrix_t *A,
 #else
     parsec_zgetrf_ptgpanel->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
+
+    if( PARSEC_SUCCESS != dplasma_add_incarnations((parsec_taskpool_t*)parsec_zgetrf_ptgpanel, zgetrf_ptgpanel_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zgetrf_ptgpanel_incarnations)) ) {
+        dplasma_error("dplasma_zgetrf_ptgpanel_New", "the runtime refused an incarnation");
+        dplasma_zgetrf_ptgpanel_Destruct((parsec_taskpool_t*)parsec_zgetrf_ptgpanel);
+        return NULL;
+    }
 
     return (parsec_taskpool_t*)parsec_zgetrf_ptgpanel;
 }

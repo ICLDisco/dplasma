@@ -33,8 +33,9 @@ enum regions {
              };
 
 int
-parsec_core_potrf(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_potrf(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     PLASMA_enum uplo;
     int m, lda, *info;
@@ -48,8 +49,9 @@ parsec_core_potrf(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_trsm(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_trsm(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     PLASMA_enum side, uplo, trans, diag;
     int  m, n, lda, ldc;
@@ -68,8 +70,9 @@ parsec_core_trsm(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_herk(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_herk(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     PLASMA_enum uplo, trans;
     int m, n, lda, ldc;
@@ -89,8 +92,9 @@ parsec_core_herk(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-parsec_core_gemm(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_gemm(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     PLASMA_enum transA, transB;
     int m, n, k, lda, ldb, ldc;
@@ -112,8 +116,9 @@ parsec_core_gemm(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-insert_task_lower(parsec_execution_stream_t *es, parsec_task_t *this_task)
+insert_task_lower(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     /* Parameters passed on to Insert_task() */
     int tempkm, tempmm, ldak, ldam, side, transA_p, transA_g, diag, trans, transB, ldan;
@@ -222,8 +227,9 @@ insert_task_lower(parsec_execution_stream_t *es, parsec_task_t *this_task)
 }
 
 int
-insert_task_upper(parsec_execution_stream_t *es, parsec_task_t *this_task)
+insert_task_upper(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     /* Parameters passed on to Insert_task() */
     int tempkm, tempmm, ldak, ldam, side, transA_p, transA_g, diag, trans, transB, ldan;

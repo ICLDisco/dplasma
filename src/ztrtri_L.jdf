@@ -34,6 +34,8 @@ extern "C" %{
 
 %}
 
+#include "dplasma_zkernels.jdfi"
+
 uplo      [type = "dplasma_enum_t"]
 diag      [type = "dplasma_enum_t"]
 ddescA [type = "dplasma_data_collection_t*"]
@@ -41,13 +43,24 @@ descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_co
 INFO      [type = "int*"]
 
 
-trtri_ztrsmR(k, m) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_MB(descA, m), descA->nb); %}]
+trtri_ztrsmR(k, m) [implements = ZTRSM(m, k) flops = inline_c %{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_MB(descA, m), descA->nb); %}]
   /* Execution Space */
   k = 0     .. (descA->mt-2)
   m = (k+1) .. (descA->mt-1)
 
   /* Locality */
   : descA(m, k)
+
+// Values of ZTRSM
+@side  = dplasmaRight
+@uplo  = uplo
+@trans = dplasmaNoTrans
+@diag  = diag
+@M     = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb
+@N     = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb
+@alpha = -1.0
+@lda   = LDA(ddescA, A)
+@ldb   = LDA(ddescA, B)
 
   CTL   ctl  -> (k == 0) ? ctlr trtri_ztrtri(0)
 
@@ -62,25 +75,7 @@ trtri_ztrsmR(k, m) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaRight, CLEAN_M
              -> (m == (k+1)) ? B trtri_ztrsmL(k+1, k)
              -> (m >  (k+1)) ? C trtri_zgemm(k+1, m, k)
 
-BODY
-{
-    int tempmm = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb;
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
-    int ldak = LDA(ddescA, A);
-    int ldam = LDA(ddescA, B);
-
-    printlog("CORE_ztrsm(%d, %d)\n"
-             "\t(dplasmaRight, uplo, dplasmaNoTrans, diag, tempmm, tempkn, -1, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldam)\n",
-             k, m, k, k, A, m, k, B);
-
-    CORE_ztrsm(dplasmaRight, uplo, dplasmaNoTrans, diag,
-               tempmm, tempkn,
-               -1.0, A /* descA(k,k) */, ldak,
-                     B /* descA(m,k) */, ldam );
-}
-END
-
-trtri_zgemm(k, m, n)  [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), descA->nb, descA->mb); %} ]
+trtri_zgemm(k, m, n)  [implements = ZGEMM flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m), descA->nb, descA->mb); %} ]
   /* Execution Space */
   k = 1     .. (descA->mt-2)
   m = (k+1) .. (descA->mt-1)
@@ -90,6 +85,19 @@ trtri_zgemm(k, m, n)  [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m)
   : descA(m, n)
 
     /* Release trtri_ztrsmL using A as C in next step */
+
+// Values of ZGEMM
+@transA = dplasmaNoTrans
+@transB = dplasmaNoTrans
+@M      = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb
+@N      = (n == (descA->nt-1)) ? (descA->n - n*descA->nb) : descA->nb
+@K      = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb
+@alpha  = 1.0
+@lda    = LDA(ddescA, A)
+@ldb    = LDA(ddescA, B)
+@beta   = 1.0
+@ldc    = LDA(ddescA, C)
+
   CTL   ctlA -> (m == (k+1)) ? ctlA trtri_ztrsmL(k+1, k)
     /* Release GEMM using A as C in next step */
              -> (m >  (k+1)) ? ctlC trtri_zgemm(k+1, m, k)
@@ -112,29 +120,7 @@ trtri_zgemm(k, m, n)  [ flops = inline_c%{ return FLOPS_ZGEMM(CLEAN_MB(descA, m)
              -> (m >  (k+1)) ? C trtri_zgemm(k+1, m, n)
              -> (m == (k+1)) &  (k < (descA->mt-2)) ? B trtri_zgemm(k+1, (m+1)..(descA->mt-1), n)
 
-BODY
-{
-    int tempmm = (m == (descA->mt-1)) ? (descA->m - m*descA->mb) : descA->mb;
-    int tempnn = (n == (descA->nt-1)) ? (descA->n - n*descA->nb) : descA->nb;
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
-    int ldak = LDA(ddescA, B);
-    int ldam = LDA(ddescA, A);
-    int ldam_C = LDA(ddescA, C);
-
-    printlog("CORE_zgemm(%d, %d, %d)\n"
-             "\t(dplasmaNoTrans, dplasmaNoTrans, tempmm, tempnn, tempkn, 1.000000, A(%d,%d)[%p], ldam, A(%d,%d)[%p], ldak, 1.000000, A(%d,%d)[%p], ldam)\n",
-             k, m, n, m, k, A, k, n, B, m, n, C);
-
-    CORE_zgemm(dplasmaNoTrans, dplasmaNoTrans,
-               tempmm, tempnn, tempkn,
-               1.0, A /* descA(m,k) */, ldam,
-                    B /* descA(k,n) */, ldak,
-               1.0, C /* descA(m,n) */, ldam_C );
-}
-END
-
-
-trtri_ztrsmL(k, n) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(descA, k), descA->nb); %}]
+trtri_ztrsmL(k, n) [implements = ZTRSM(k, n) flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB(descA, k), descA->nb); %}]
   /* Execution Space */
   k = 1 .. (descA->nt-1)
   n = 0 .. (k-1)
@@ -143,6 +129,18 @@ trtri_ztrsmL(k, n) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB
   : descA(k, n)
 
     /* Wait until no more gemms using local B as their A */
+
+// Values of ZTRSM
+@side  = dplasmaLeft
+@uplo  = uplo
+@trans = dplasmaNoTrans
+@diag  = diag
+@M     = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb
+@N     = descA->mb
+@alpha = 1.0
+@lda   = LDA(ddescA, A)
+@ldb   = LDA(ddescA, B)
+
   CTL   ctlA <- ((n == (k-1)) && (k > 1)) ? ctlA trtri_zgemm( k-1, k, 0 .. (k-2) )
 
     /* Wait until no more gemms using local B as their B */
@@ -155,23 +153,6 @@ trtri_ztrsmL(k, n) [ flops = inline_c %{ return FLOPS_ZTRSM(PlasmaLeft, CLEAN_MB
   RW    B    <- (k == (n+1)) ? B trtri_ztrsmR(k-1, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
              <- (k >  (n+1)) ? C trtri_zgemm(k-1, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
              -> ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(B, A, k, n); %} ]
-
-BODY
-{
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
-    int ldak = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-
-    printlog("CORE_ztrsm(%d, %d)\n"
-             "\t(dplasmaLeft, uplo, dplasmaNoTrans, diag, tempkn, descA->mb, 1.000000, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldak)\n",
-             k, n, k, k, A, k, n, B);
-
-    CORE_ztrsm(dplasmaLeft, uplo, dplasmaNoTrans, diag,
-               tempkn, descA->mb,
-               1.0, A /* descA(k,k) */, ldak,
-                    B /* descA(k,n) */, ldak_B );
-}
-END
 
 ztrsm_in_A(k) [profile = off]
   /* Execution Space */
@@ -195,12 +176,20 @@ BODY
 }
 END
 
-trtri_ztrtri(k) [ flops = inline_c %{ return FLOPS_ZTRTRI(CLEAN_NB(descA, k)); %} ]
+trtri_ztrtri(k) [implements = ZTRTRI flops = inline_c %{ return FLOPS_ZTRTRI(CLEAN_NB(descA, k)); %} ]
   /* Execution Space */
   k = 0 .. (descA->nt-1)
 
   /* Locality */
   : descA(k, k)
+
+// Values of ZTRTRI
+@uplo        = uplo
+@diag        = diag
+@N           = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb
+@lda         = LDA(ddescA, A)
+@info        = INFO
+@info_offset = k * descA->mb
 
   CTL   ctlr  <- ((k == 0)  && (descA->mt > 1)) ? ctl trtri_ztrsmR(0, 1 .. descA->mt-1)
   CTL   ctll  <-  (k > 0) ? ctl trtri_ztrsmL(k, 0 .. k-1)
@@ -209,23 +198,3 @@ trtri_ztrtri(k) [ flops = inline_c %{ return FLOPS_ZTRTRI(CLEAN_NB(descA, k)); %
   RW    A    <- A ztrsm_in_A(k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
              -> ddescA(k,k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_LOWER, k, k), ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k)); %} ]
 
-BODY
-{
-    int tempkn = (k == (descA->nt-1)) ? (descA->n - k*descA->nb) : descA->nb;
-    int ldak = LDA(ddescA, A);
-    int info = 0;
-
-    printlog("CORE_ztrtri(%d)\n"
-             "\t(uplo, diag, tempkn, A(%d,%d)[%p], ldan, sequence, request, descA->nb*k)\n",
-             k, k, k, A);
-
-    CORE_ztrtri(uplo, diag, tempkn,
-                A /* descA(k,k) */, ldak, &info );
-
-    if ( info != PLASMA_SUCCESS) {
-        *INFO = k*descA->mb + info; /* Should return if enter here */
-        fprintf(stderr, "ztrtri(%d) failed => %d\n", k, *INFO );
-    }
-
-}
-END

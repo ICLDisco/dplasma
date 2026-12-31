@@ -19,7 +19,8 @@
 int
 dplasma_cuda_lapack_stage_in(parsec_gpu_task_t *gtask,
                 uint32_t flow_mask,
-                parsec_gpu_exec_stream_t *gpu_stream)
+                parsec_gpu_exec_stream_t *gpu_stream,
+                dplasma_lapack_collection_fn_t *collection_of)
 {
     cudaError_t ret;
     parsec_data_copy_t * copy_in;
@@ -45,7 +46,7 @@ dplasma_cuda_lapack_stage_in(parsec_gpu_task_t *gtask,
                 return PARSEC_ERROR;
             }
             copy_out = task->data[i].data_out;
-            ddc = (dplasma_data_collection_t*)gtask->flow_info[i].flow_dc;
+            ddc = collection_of(task, gtask->flow_info[i].flow);
             assert(ddc != NULL);
             elem_sz = parsec_datadist_getsizeoftype(ddc->dc_original->mtype);
             in_elem_dev = (parsec_device_gpu_module_t*)parsec_mca_device_get( copy_in->device_index);
@@ -115,7 +116,8 @@ dplasma_cuda_lapack_stage_in(parsec_gpu_task_t *gtask,
 int
 dplasma_cuda_lapack_stage_out(parsec_gpu_task_t *gtask,
                  uint32_t flow_mask,
-                 parsec_gpu_exec_stream_t *gpu_stream)
+                 parsec_gpu_exec_stream_t *gpu_stream,
+                 dplasma_lapack_collection_fn_t *collection_of)
 {
     cudaError_t ret;
     parsec_data_copy_t * copy_in;
@@ -130,7 +132,7 @@ dplasma_cuda_lapack_stage_out(parsec_gpu_task_t *gtask,
         if(flow_mask & (1U << i)){
             copy_in = task->data[i].data_out;
             copy_out = copy_in->original->device_copies[0];
-            ddc = (dplasma_data_collection_t*)gtask->flow_info[i].flow_dc;
+            ddc = collection_of(task, gtask->flow_info[i].flow);
             assert(ddc != NULL);
             elem_sz = parsec_datadist_getsizeoftype(ddc->dc_original->mtype);
             out_elem_dev = (parsec_device_gpu_module_t*)parsec_mca_device_get( copy_out->device_index);

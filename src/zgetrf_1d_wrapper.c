@@ -14,7 +14,22 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 
+#include "dplasma_zkernels.h"
+#include "dplasmajdf_lapack_dtt.h"
 #include "zgetrf_1d.h"
+
+/* Every flow of the GPU incarnations comes from A */
+static dplasma_data_collection_t *
+zgetrf_1d_lapack_collection(const parsec_task_t *task, const parsec_flow_t *flow)
+{
+    (void)flow;
+    return ((const parsec_zgetrf_1d_taskpool_t*)task->taskpool)->_g_ddescA;
+}
+DPLASMA_LAPACK_STAGE_FUNCTIONS(zgetrf_1d, zgetrf_1d_lapack_collection)
+
+static const dplasma_incarnation_t zgetrf_1d_incarnations[] = {
+    DPLASMA_LAPACK_INCARNATIONS("gemm", dplasma_zgemm, zgetrf_1d)
+};
 
 #define MAX_SHAPES 2
 
@@ -114,6 +129,13 @@ dplasma_zgetrf_1d_New( parsec_tiled_matrix_t *A,
                                 PARSEC_MATRIX_FULL/*uplo*/, 1/*diag:for PARSEC_MATRIX_UPPER or PARSEC_MATRIX_LOWER types*/,
                                 &shape);
     assert(shape == MAX_SHAPES);
+
+    if( PARSEC_SUCCESS != dplasma_add_incarnations((parsec_taskpool_t*)parsec_getrf_1d, zgetrf_1d_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zgetrf_1d_incarnations)) ) {
+        dplasma_error("dplasma_zgetrf_1d_New", "the runtime refused an incarnation");
+        dplasma_zgetrf_1d_Destruct((parsec_taskpool_t*)parsec_getrf_1d);
+        return NULL;
+    }
 
     return (parsec_taskpool_t*)parsec_getrf_1d;
 }

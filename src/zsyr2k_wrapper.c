@@ -13,11 +13,19 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 
 #include "zsyr2k_LN.h"
 #include "zsyr2k_LT.h"
 #include "zsyr2k_UN.h"
 #include "zsyr2k_UT.h"
+
+/* The task classes are the same in all the variants */
+static const dplasma_incarnation_t zsyr2k_incarnations[] = {
+    DPLASMA_INCARNATIONS("zsyr2k", dplasma_zsyr2k)
+    DPLASMA_INCARNATIONS("zgemm_AB", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("zgemm_BA", dplasma_zgemm)
+};
 
 #define MAX_SHAPES 3
 
@@ -198,6 +206,12 @@ dplasma_zsyr2k_New( dplasma_enum_t uplo,
                                &shape);
     assert(shape == MAX_SHAPES);
 
+    if( PARSEC_SUCCESS != dplasma_add_incarnations(tp, zsyr2k_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zsyr2k_incarnations)) ) {
+        dplasma_error("dplasma_zsyr2k_New", "the runtime refused an incarnation");
+        dplasma_zsyr2k_Destruct(tp);
+        return NULL;
+    }
     return tp;
 }
 

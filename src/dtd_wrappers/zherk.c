@@ -11,8 +11,9 @@
 #include "dplasma_z_dtd.h"
 
 int
-parsec_core_zherk(parsec_execution_stream_t *es, parsec_task_t *this_task)
+parsec_core_zherk(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     int uplo, trans;
     int m, n, lda, ldc;
@@ -34,16 +35,17 @@ parsec_core_zherk(parsec_execution_stream_t *es, parsec_task_t *this_task)
 #if defined(DPLASMA_HAVE_CUDA)
 
 int
-parsec_core_zherk_cuda(parsec_device_gpu_module_t* gpu_device,
-                      parsec_gpu_task_t*          gpu_task,
-                      parsec_gpu_exec_stream_t*   gpu_stream)
+parsec_core_zherk_cuda(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
+    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
+    (void)es;
     int uplo, trans;
     int m, n, lda, ldc;
     double alpha, beta;
     dplasma_complex64_t *A, *Ag;
     dplasma_complex64_t *C, *Cg;
-    parsec_task_t* this_task = gpu_task->ec;
     cublasStatus_t status;
     dplasma_cuda_handles_t* handles;
 
@@ -83,16 +85,17 @@ parsec_core_zherk_cuda(parsec_device_gpu_module_t* gpu_device,
 #if defined(DPLASMA_HAVE_HIP)
 
 int
-parsec_core_zherk_hip(parsec_device_gpu_module_t* gpu_device,
-                      parsec_gpu_task_t*          gpu_task,
-                      parsec_gpu_exec_stream_t*   gpu_stream)
+parsec_core_zherk_hip(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
+    parsec_device_gpu_module_t *gpu_device = exec->gpu.device;
+    parsec_gpu_exec_stream_t *gpu_stream = exec->gpu.stream;
+    (void)es;
     int uplo, trans;
     int m, n, lda, ldc;
     double alpha, beta;
     dplasma_complex64_t *A, *Ag;
     dplasma_complex64_t *C, *Cg;
-    parsec_task_t* this_task = gpu_task->ec;
     hipblasStatus_t status;
     dplasma_hip_handles_t* handles;
 

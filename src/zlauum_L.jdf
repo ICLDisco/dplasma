@@ -35,6 +35,8 @@ extern "C" %{
 
 %}
 
+#include "dplasma_zkernels.jdfi"
+
 uplo      [type = "dplasma_enum_t"]
 ddescA [type = "dplasma_data_collection_t*"]
 descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
@@ -60,13 +62,23 @@ BODY
 }
 END
 
-lauum_zherk(k, n) [flops = inline_c %{ return FLOPS_ZHERK(descA->mb, CLEAN_MB(descA, k)); %}]
+lauum_zherk(k, n) [implements = ZHERK flops = inline_c %{ return FLOPS_ZHERK(descA->mb, CLEAN_MB(descA, k)); %}]
   /* Execution Space */
   k = 1 .. (descA->mt-1)
   n = 0 .. (k-1)
 
   /* Locality */
   : descA(n, n)
+
+// Values of ZHERK
+@uplo  = uplo
+@trans = dplasmaConjTrans
+@N     = descA->mb
+@K     = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb
+@alpha = 1.0
+@lda   = LDA(ddescA, A)
+@beta  = 1.0
+@ldc   = LDA(ddescA, C)
 
   CTL   ctl0 -> ctl0 lauum_ztrmm(k, n)
 
@@ -77,24 +89,7 @@ lauum_zherk(k, n) [flops = inline_c %{ return FLOPS_ZHERK(descA->mb, CLEAN_MB(de
              -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, n)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(C, A, A_LOWER, n, n)); %} ]
              -> (k == (descA->mt-1)) ? ddescA(n, n)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(C, A, A_LOWER, n, n), ADTT_MEM_OUT_DATA_S(A, A_LOWER, n, n)); %} ]
 
-BODY
-{
-    int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = LDA(ddescA, A);
-    int ldan = LDA(ddescA, C);
-
-    printlog("CORE_zherk(%d, %d)\n"
-             "\t(uplo, dplasmaConjTrans, descA->mb, tempkm, 1.000000, A(%d,%d)[%p], ldak, 1.000000, A(%d,%d)[%p], ldan)\n",
-             k, n, k, n, A, n, n, C);
-
-    CORE_zherk(uplo, dplasmaConjTrans, descA->mb, tempkm,
-               1.0, A /* descA(k,n) */, ldak,
-               1.0, C /* descA(n,n) */, ldan );
-
-}
-END
-
-lauum_zgemm(k, n, m) [flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb, CLEAN_MB(descA, k)); %}]
+lauum_zgemm(k, n, m) [implements = ZGEMM flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb, CLEAN_MB(descA, k)); %}]
   /* Execution Space */
   k = 2     .. (descA->mt-1)
   n = 0     .. (k-2)
@@ -102,6 +97,18 @@ lauum_zgemm(k, n, m) [flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb
 
   /* Locality */
   : descA(m, n)
+
+// Values of ZGEMM
+@transA = dplasmaConjTrans
+@transB = dplasmaNoTrans
+@M      = descA->mb
+@N      = descA->nb
+@K      = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb
+@alpha  = 1.0
+@lda    = LDA(ddescA, A)
+@ldb    = LDA(ddescA, B)
+@beta   = 1.0
+@ldc    = LDA(ddescA, C)
 
   CTL   ctl1 -> ctl1 lauum_ztrmm(k, m)
   CTL   ctl2 -> ctl2 lauum_ztrmm(k, n)
@@ -113,32 +120,24 @@ lauum_zgemm(k, n, m) [flops = inline_c%{ return FLOPS_ZGEMM(descA->mb, descA->nb
              -> (k == (descA->mt-1)) ? ddescA(m, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, m, n); %} ]
              -> (k <  (descA->mt-1)) ? C lauum_zgemm(k+1, n, m)
 
-BODY
-{
-    int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-    int ldam = LDA(ddescA, C);
-
-    printlog("CORE_zgemm(%d, %d, %d)\n"
-             "\t(dplasmaConjTrans, dplasmaNoTrans, descA->mb, descA->nb, tempkm, 1.0, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldak, 1.0, A(%d,%d)[%p], ldam)\n",
-             k, n, m, k, m, A, k, n, B, m, n, C);
-
-    CORE_zgemm(dplasmaConjTrans, dplasmaNoTrans,
-               descA->mb, descA->nb, tempkm,
-               1.0, A /* descA(k,m) */, ldak,
-                    B /* descA(k,n) */, ldak_B,
-               1.0, C /* descA(m,n) */, ldam );
-}
-END
-
-lauum_ztrmm(k, n) [ flops = inline_c %{ return FLOPS_ZTRMM(PlasmaLeft, CLEAN_MB(descA, k), descA->nb); %}]
+lauum_ztrmm(k, n) [implements = ZTRMM(k, n) flops = inline_c %{ return FLOPS_ZTRMM(PlasmaLeft, CLEAN_MB(descA, k), descA->nb); %}]
   /* Execution Space */
   k = 1 .. (descA->mt-1)
   n = 0 .. (k-1)
 
   /* Locality */
   : descA(k,n)
+
+// Values of ZTRMM
+@side  = dplasmaLeft
+@uplo  = uplo
+@trans = dplasmaConjTrans
+@diag  = dplasmaNonUnit
+@M     = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb
+@N     = descA->nb
+@alpha = 1.0
+@lda   = LDA(ddescA, A)
+@ldb   = LDA(ddescA, B)
 
   CTL   ctl0 <- ctl0 lauum_zherk(k, n)
   CTL   ctl1 <- ctl1 lauum_zgemm(k, n, (n+1)..(k-1))
@@ -150,48 +149,21 @@ lauum_ztrmm(k, n) [ flops = inline_c %{ return FLOPS_ZTRMM(PlasmaLeft, CLEAN_MB(
              -> (k <  (descA->mt-1)) ? C lauum_zgemm(k+1, n, k)
              -> (k == (descA->mt-1)) ? ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(B, A, k, n); %} ]
 
-BODY
-{
-    int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = LDA(ddescA, A);
-    int ldak_B = LDA(ddescA, B);
-
-    printlog("CORE_ztrmm(%d, %d)\n"
-             "\t(dplasmaLeft, uplo, dplasmaConjTrans, dplasmaNonUnit, tempkm, descA->nb, 1.0, A(%d,%d)[%p], ldak, A(%d,%d)[%p], ldak)\n",
-             k, n, k, k, A, k, n, B);
-
-    CORE_ztrmm(dplasmaLeft, uplo, dplasmaConjTrans, dplasmaNonUnit,
-               tempkm, descA->nb,
-               1.0, A /* descA(k,k) */, ldak,
-                    B /* descA(k,n) */, ldak_B );
-}
-END
-
-lauum_zlauum(k)
+lauum_zlauum(k) [implements = ZLAUUM]
   /* Execution Space */
   k = 0..(descA->mt-1)
 
   /* Locality */
   : descA(k,k)
 
+// Values of ZLAUUM
+@uplo = uplo
+@N    = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb
+@lda  = LDA(ddescA, A)
+
   CTL   ctl3 <- ctl3 lauum_ztrmm(k, 0..(k-1))
 
   RW    A    <- A readA(k,k)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_LOWER, k, k)); %} ]
              -> (k <  (descA->mt-1)) ? C lauum_zherk(k+1, k)  [ shape = %{ SHAPE_SEND(PARSEC_zlauum_L_DEFAULT_ADT->arena, ADTT_MEM_OUT_S(A, A, A_LOWER, k, k)); %} ]
              -> (k == (descA->mt-1)) ? ddescA(k, k)  [ shape = %{ SHAPE_WRITE(ADTT_MEM_OUT_S(A, A, A_LOWER, k, k), ADTT_MEM_OUT_DATA_S(A, A_LOWER, k, k)); %} ]
-
-BODY
-{
-    int tempkm = (k == (descA->mt-1)) ? (descA->m - k*descA->mb) : descA->mb;
-    int ldak = LDA(ddescA, A);
-
-    printlog("CORE_zlauum(%d)\n"
-             "\t(uplo, tempkm, A(%d,%d)[%p], ldak)\n",
-             k, k, k, A);
-
-    CORE_zlauum(uplo, tempkm,
-                A /* descA(k,k) */, ldak );
-}
-END
-
 

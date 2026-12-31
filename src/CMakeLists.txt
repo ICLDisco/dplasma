@@ -136,6 +136,11 @@ list(APPEND generated_jdf
   ${CMAKE_CURRENT_SOURCE_DIR}/map2.jdf
 )
 
+### The task interfaces of dplasma_zkernels.c, included by the JDF above
+precisions_rules_py(generated_jdfi
+  dplasma_zkernels.jdfi
+  PRECISIONS "${DPLASMA_PRECISIONS}")
+
 
 ### Generate the dplasma wrappers for all required precisions
 set(SOURCES
@@ -222,6 +227,9 @@ set(SOURCES
   zhetrs_wrapper.c
   ztrdsm_wrapper.c
   zheev_wrapper.c
+  # Kernels of the task interfaces
+  dplasma_zkernels.h
+  dplasma_zkernels.c
 )
 precisions_rules_py(generated_wrappers
                     "${SOURCES}"
@@ -238,6 +246,8 @@ endif(NOT TARGET dplasma)
 
 target_sources(dplasma PRIVATE
   ${EXTRA_SOURCES})
+target_ptg_interfaces(dplasma PRIVATE
+  ${generated_jdfi})
 target_ptg_sources(dplasma PRIVATE
   ${generated_jdf})
 

@@ -13,11 +13,21 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasmajdf.h"
 #include "potrf_gpu_workspaces.h"
 
 #include "zpotrf_U.h"
 #include "zpotrf_L.h"
+#include "dplasma_zkernels.h"
 #include "cores/dplasma_plasmatypes.h"
+#include "dplasmajdf_lapack_dtt.h"
+#if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
+#include "parsec/data_dist/matrix/subtile.h"
+#include "parsec/recursive.h"
+#endif  /* defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT) */
+#if defined(DPLASMA_HAVE_CUDA)
+#include "parsec/mca/device/cuda/device_cuda.h"
+#endif  /* defined(DPLASMA_HAVE_CUDA) */
 
 #define MAX_SHAPES 1
 
@@ -136,6 +146,382 @@ static void zpotrf_destroy_hip_workspace(void *_ws, void *_n)
 }
 #endif
 
+/*
+ * The incarnations of the task classes of zpotrf_L.jdf and zpotrf_U.jdf. They
+ * implement the task interfaces ZPOTRF, ZTRSM, ZHERK and ZGEMM: the CPU, CUDA
+ * and HIP kernels of these interfaces (dplasma_zkernels.c) serve both JDFs.
+ * The recursive versions build a new taskpool on the tiles of descA, so they
+ * stay specific to each task class, and PARSEC_<jdf>_<task class>_BODY_ARGS()
+ * gives them the names a BODY could use.
+ */
+
+#if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
+/*
+ * A function to recursively update the value of the INFO argument for
+ * recursive calls. We need a special function because the recursive calls being asynchronous
+ * will be completed by another thread at a later date. This means we cannot use the stack of
+ * the thread creating the recursive algorithm to store any temporary value (such as INFO).
+ * We are therefore forced to create a local variable on the task, and use it as the INFO
+ * for the recursive calls.
+ *
+ * As we are handling the diagonal tiles recursively, we have to scale the INFO in case of errors
+ * to reflect the position in the global matrix and not on the current tile.
+ */
+static void zpotrf_L_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_callback_t* data)
+{
+    __parsec_zpotrf_L_potrf_zpotrf_task_t* task = (__parsec_zpotrf_L_potrf_zpotrf_task_t*)data->task;
+    parsec_zpotrf_L_taskpool_t* parent = (parsec_zpotrf_L_taskpool_t*)task->taskpool;
+
+    if( (0 < task->locals->info.value) && (0 == *parent->_g_INFO) ) {
+        /* we need to scale the INFO according to the parent taskpool tile size */
+        *parent->_g_INFO = task->locals->info.value + task->locals->k.value * parent->_g_descA->nb;
+    }
+    dplasma_zpotrf_Destruct(tp);
+}
+static void zpotrf_U_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_callback_t* data)
+{
+    __parsec_zpotrf_U_potrf_zpotrf_task_t* task = (__parsec_zpotrf_U_potrf_zpotrf_task_t*)data->task;
+    parsec_zpotrf_U_taskpool_t* parent = (parsec_zpotrf_U_taskpool_t*)task->taskpool;
+
+    if( (0 < task->locals->info.value) && (0 == *parent->_g_INFO) ) {
+        *parent->_g_INFO = task->locals->info.value + task->locals->k.value * parent->_g_descA->nb;
+    }
+    dplasma_zpotrf_Destruct(tp);
+}
+static void zpotrf_zgemm_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_callback_t* data) {
+    (void)data;
+    dplasma_zgemm_Destruct(tp);
+}
+static void zpotrf_zherk_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_callback_t* data) {
+    (void)data;
+    dplasma_zherk_Destruct(tp);
+}
+static void zpotrf_ztrsm_recursive_cb(parsec_taskpool_t* tp, const parsec_recursive_callback_t* data) {
+    (void)data;
+    dplasma_ztrsm_Destruct(tp);
+}
+#endif /* PARSEC_HAVE_DEV_RECURSIVE_SUPPORT */
+
+#if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
+/**************************************************
+ *               zpotrf_L: RECURSIVE              *
+ **************************************************/
+static int zpotrf_L_potrf_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_L_potrf_zpotrf_BODY_ARGS(task);
+    int tempkm = k == descA->mt-1 ? descA->m - k*descA->mb : descA->mb;
+    (void)es;
+
+    if (tempkm > smallnb)
+    {
+        subtile_desc_t *small_descT;
+        parsec_taskpool_t *parsec_zpotrf;
+
+        small_descT = subtile_desc_create( descA, k, k,
+                                           smallnb, smallnb, 0, 0, tempkm, tempkm );
+        small_descT->mat = A;
+
+        parsec_zpotrf = dplasma_zpotrf_New(uplo, (parsec_tiled_matrix_t *)small_descT,
+                                           &this_task->locals->info.value );
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_zpotrf, zpotrf_L_recursive_cb,
+                             1, small_descT);
+
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go for the sequential CPU version */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+static int zpotrf_L_trsm_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_L_potrf_ztrsm_BODY_ARGS(task);
+    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
+    (void)es;
+
+    if ( (tempmm > smallnb) || (descA->nb > smallnb) )
+    {
+        subtile_desc_t *small_descT;
+        subtile_desc_t *small_descC;
+        parsec_taskpool_t* parsec_ztrsm;
+
+        small_descT = subtile_desc_create( descA, k, k,
+                                           smallnb, smallnb, 0, 0, descA->nb, descA->nb );
+        small_descT->mat = A;
+
+        small_descC = subtile_desc_create( descA, m, k,
+                                           smallnb, smallnb, 0, 0, tempmm, descA->nb );
+        small_descC->mat = B;
+
+        parsec_ztrsm = dplasma_ztrsm_New(dplasmaRight, dplasmaLower,
+                                        dplasmaConjTrans, dplasmaNonUnit,
+                                        (dplasma_complex64_t)1.0,
+                                        (parsec_tiled_matrix_t *)small_descT,
+                                        (parsec_tiled_matrix_t *)small_descC );
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_ztrsm, zpotrf_ztrsm_recursive_cb,
+                             2, small_descT, small_descC );
+
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go for the sequential CPU version */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+static int zpotrf_L_herk_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_L_potrf_zherk_BODY_ARGS(task);
+    int tempmm = m == descA->mt-1 ? descA->m - m*descA->mb : descA->mb;
+    (void)es;
+
+    if ( (tempmm > smallnb) || (descA->nb > smallnb) )
+    {
+        subtile_desc_t *small_descT;
+        subtile_desc_t *small_descA;
+        parsec_taskpool_t* parsec_zherk;
+
+        small_descT = subtile_desc_create( descA, m, m,
+                                           smallnb, smallnb, 0, 0, tempmm, tempmm );
+        small_descT->mat = C;
+
+        small_descA = subtile_desc_create( descA, m, k,
+                                           smallnb, smallnb, 0, 0, tempmm, descA->nb );
+        small_descA->mat = A;
+
+        parsec_zherk = dplasma_zherk_New( dplasmaLower, dplasmaNoTrans,
+                                         (double)-1.0, (parsec_tiled_matrix_t*) small_descA,
+                                         (double)1.0,  (parsec_tiled_matrix_t*) small_descT);
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_zherk, zpotrf_zherk_recursive_cb,
+                             2, small_descA, small_descT);
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go for the sequential CPU version */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+static int zpotrf_L_gemm_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_L_potrf_zgemm_BODY_ARGS(task);
+    int tempmm = m == descA->mt-1 ? descA->m - m * descA->mb : descA->mb;
+    (void)es;
+
+    if ( (tempmm > smallnb) || (descA->nb > smallnb) )
+    {
+        subtile_desc_t *small_descA;
+        subtile_desc_t *small_descB;
+        subtile_desc_t *small_descC;
+        parsec_taskpool_t *parsec_zgemm;
+
+        small_descA = subtile_desc_create( descA, m, k,
+                                           smallnb, smallnb, 0, 0, tempmm, descA->nb );
+        small_descA->mat = A;
+
+        small_descB = subtile_desc_create( descA, n, k,
+                                           smallnb, smallnb, 0, 0, descA->mb, descA->nb );
+        small_descB->mat = B;
+
+        small_descC = subtile_desc_create( descA, m, n,
+                                           smallnb, smallnb, 0, 0, tempmm, descA->nb );
+        small_descC->mat = C;
+
+        parsec_zgemm = dplasma_zgemm_New(dplasmaNoTrans, dplasmaConjTrans,
+                                        (dplasma_complex64_t)-1.0,
+                                        (parsec_tiled_matrix_t *)small_descA,
+                                        (parsec_tiled_matrix_t *)small_descB,
+                                        (dplasma_complex64_t) 1.0,
+                                        (parsec_tiled_matrix_t *)small_descC);
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_zgemm, zpotrf_zgemm_recursive_cb,
+                             3, small_descA, small_descB, small_descC );
+
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go to CPU sequential kernel */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+/**************************************************
+ *               zpotrf_U: RECURSIVE              *
+ **************************************************/
+static int zpotrf_U_potrf_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_U_potrf_zpotrf_BODY_ARGS(task);
+    int tempkn = k == descA->nt-1 ? descA->n - k*descA->nb : descA->nb;
+    (void)es;
+
+    if (tempkn > smallnb)
+    {
+        subtile_desc_t *small_descT;
+        parsec_taskpool_t *parsec_zpotrf;
+
+        small_descT = subtile_desc_create( descA, k, k,
+                                           smallnb, smallnb, 0, 0, tempkn, tempkn );
+        small_descT->mat = A;
+
+        parsec_zpotrf = dplasma_zpotrf_New(uplo, (parsec_tiled_matrix_t *)small_descT,
+                                           &this_task->locals->info.value );
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_zpotrf, zpotrf_U_recursive_cb,
+                             1, small_descT);
+
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go for the sequential CPU version */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+static int zpotrf_U_trsm_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_U_potrf_ztrsm_BODY_ARGS(task);
+    int tempmm = m == descA->nt-1 ? descA->n - m * descA->nb : descA->nb;
+    (void)es;
+
+    if ( (tempmm > smallnb) || (descA->mb > smallnb) )
+    {
+        subtile_desc_t *small_descT;
+        subtile_desc_t *small_descC;
+        parsec_taskpool_t* parsec_ztrsm;
+
+        small_descT = subtile_desc_create( descA, k, k,
+                                           smallnb, smallnb, 0, 0, descA->mb, descA->mb );
+        small_descT->mat = A;
+
+        small_descC = subtile_desc_create( descA, k, m,
+                                           smallnb, smallnb, 0, 0, descA->mb, tempmm );
+        small_descC->mat = B;
+
+        parsec_ztrsm = dplasma_ztrsm_New(dplasmaLeft, dplasmaUpper,
+                                        dplasmaConjTrans, dplasmaNonUnit,
+                                        (dplasma_complex64_t)1.0,
+                                        (parsec_tiled_matrix_t *)small_descT,
+                                        (parsec_tiled_matrix_t *)small_descC );
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_ztrsm, zpotrf_ztrsm_recursive_cb,
+                             2, small_descT, small_descC );
+
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go for the sequential CPU version */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+static int zpotrf_U_herk_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_U_potrf_zherk_BODY_ARGS(task);
+    int tempmm = m == descA->nt-1 ? descA->n - m*descA->nb : descA->nb;
+    (void)es;
+
+    if ( (tempmm > smallnb) || (descA->mb > smallnb) )
+    {
+        subtile_desc_t *small_descT;
+        subtile_desc_t *small_descA;
+        parsec_taskpool_t* parsec_zherk;
+
+        small_descT = subtile_desc_create( descA, m, m,
+                                           smallnb, smallnb, 0, 0, tempmm, tempmm );
+        small_descT->mat = C;
+
+        small_descA = subtile_desc_create( descA, k, m,
+                                           smallnb, smallnb, 0, 0, descA->mb, tempmm );
+        small_descA->mat = A;
+
+        parsec_zherk = dplasma_zherk_New( dplasmaUpper, dplasmaConjTrans,
+                                         (double)-1.0, (parsec_tiled_matrix_t*) small_descA,
+                                         (double)1.0,  (parsec_tiled_matrix_t*) small_descT);
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_zherk, zpotrf_zherk_recursive_cb,
+                             2, small_descA, small_descT);
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go for the sequential CPU version */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+
+static int zpotrf_U_gemm_recursive(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
+{
+    parsec_task_t *task = exec->task;
+    PARSEC_zpotrf_U_potrf_zgemm_BODY_ARGS(task);
+    int tempnn = n == descA->nt-1 ? descA->n - n * descA->nb : descA->nb;
+    (void)es;
+
+    if ( (tempnn > smallnb) || (descA->mb > smallnb) )
+    {
+        subtile_desc_t *small_descA;
+        subtile_desc_t *small_descB;
+        subtile_desc_t *small_descC;
+        parsec_taskpool_t *parsec_zgemm;
+
+        small_descA = subtile_desc_create( descA, k, m,
+                                           smallnb, smallnb, 0, 0, descA->mb, descA->nb );
+        small_descA->mat = A;
+
+        small_descB = subtile_desc_create( descA, k, n,
+                                           smallnb, smallnb, 0, 0, descA->mb, tempnn );
+        small_descB->mat = B;
+
+        small_descC = subtile_desc_create( descA, m, n,
+                                           smallnb, smallnb, 0, 0, descA->mb, tempnn );
+        small_descC->mat = C;
+
+        parsec_zgemm = dplasma_zgemm_New(dplasmaConjTrans, dplasmaNoTrans,
+                                        (dplasma_complex64_t)-1.0,
+                                        (parsec_tiled_matrix_t *)small_descA,
+                                        (parsec_tiled_matrix_t *)small_descB,
+                                        (dplasma_complex64_t) 1.0,
+                                        (parsec_tiled_matrix_t *)small_descC);
+
+        parsec_recursivecall((parsec_task_t*)this_task,
+                             parsec_zgemm, zpotrf_zgemm_recursive_cb,
+                             3, small_descA, small_descB, small_descC );
+
+        return PARSEC_HOOK_RETURN_ASYNC;
+    }
+    /* Go to CPU sequential kernel */
+    return PARSEC_HOOK_RETURN_NEXT;
+}
+#endif /* PARSEC_HAVE_DEV_RECURSIVE_SUPPORT */
+
+/* For each task class, in the order the runtime tries them: GPUs, then the
+ * recursive version, which falls back to the CPU one for small tiles. */
+#define ZPOTRF_INCARNATIONS(UPLO, TC, RECURSIVE, KERNEL)                                         \
+    DPLASMA_CUDA_INCARNATION(TC, KERNEL)                                                         \
+    DPLASMA_HIP_INCARNATION(TC, KERNEL)                                                          \
+    ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, RECURSIVE)                                            \
+    DPLASMA_CPU_INCARNATION(TC, KERNEL)
+#if defined(PARSEC_HAVE_DEV_RECURSIVE_SUPPORT)
+#define ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, RECURSIVE) { TC, PARSEC_DEV_RECURSIVE, zpotrf_##UPLO##_##RECURSIVE##_recursive, NULL, NULL },
+#else
+#define ZPOTRF_RECURSIVE_INCARNATION(UPLO, TC, RECURSIVE)
+#endif
+
+static const dplasma_incarnation_t zpotrf_L_incarnations[] = {
+    ZPOTRF_INCARNATIONS(L, "potrf_zpotrf", potrf, dplasma_zpotrf)
+    ZPOTRF_INCARNATIONS(L, "potrf_ztrsm",  trsm,  dplasma_ztrsm)
+    ZPOTRF_INCARNATIONS(L, "potrf_zherk",  herk,  dplasma_zherk)
+    ZPOTRF_INCARNATIONS(L, "potrf_zgemm",  gemm,  dplasma_zgemm)
+};
+static const dplasma_incarnation_t zpotrf_U_incarnations[] = {
+    ZPOTRF_INCARNATIONS(U, "potrf_zpotrf", potrf, dplasma_zpotrf)
+    ZPOTRF_INCARNATIONS(U, "potrf_ztrsm",  trsm,  dplasma_ztrsm)
+    ZPOTRF_INCARNATIONS(U, "potrf_zherk",  herk,  dplasma_zherk)
+    ZPOTRF_INCARNATIONS(U, "potrf_zgemm",  gemm,  dplasma_zgemm)
+};
+
 /**
  *******************************************************************************
  *
@@ -213,7 +599,8 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
     static int uid = 0;
 #endif
     parsec_taskpool_t *tp = NULL;
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection(A);
+    int rc;
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection(A);
 
     /* Check input arguments */
     if ((uplo != dplasmaUpper) && (uplo != dplasmaLower)) {
@@ -225,10 +612,21 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
 
     if ( uplo == dplasmaUpper ) {
         tp = (parsec_taskpool_t*)parsec_zpotrf_U_new( uplo, ddc_A, info);
+        rc = dplasma_add_incarnations(tp, zpotrf_U_incarnations,
+                                      DPLASMA_NB_INCARNATIONS(zpotrf_U_incarnations));
     } else {
         tp = (parsec_taskpool_t*)parsec_zpotrf_L_new( uplo, ddc_A, info);
+        rc = dplasma_add_incarnations(tp, zpotrf_L_incarnations,
+                                      DPLASMA_NB_INCARNATIONS(zpotrf_L_incarnations));
+    }
+    if( PARSEC_SUCCESS != rc ) {
+        dplasma_error("dplasma_zpotrf_New", "the runtime refused an incarnation");
+        parsec_taskpool_free(tp);
+        dplasma_unwrap_data_collection(ddc_A);
+        return NULL;
     }
     parsec_zpotrf =  (parsec_zpotrf_L_taskpool_t*)tp;
+
 
     parsec_zpotrf->_g_PRI_CHANGE = dplasma_aux_get_priority_limit( "POTRF", A );
     if(0 == parsec_zpotrf->_g_PRI_CHANGE)
@@ -236,27 +634,23 @@ dplasma_zpotrf_New( dplasma_enum_t uplo,
 #if defined(DPLASMA_HAVE_CUDA)
     /* It doesn't cost anything to define these infos if we have CUDA but
      * don't have GPUs on the current machine, so we do it non-conditionally */
-    parsec_zpotrf->_g_cuda_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
     snprintf(workspace_info_name, 64, "DPLASMA::ZPOTRF(%d)::WS", uid++);
     parsec_zpotrf->_g_cuda_workspaces_infokey = parsec_info_register(&parsec_per_device_infos, workspace_info_name,
                                                            zpotrf_destroy_cuda_workspace, NULL,
                                                            zpotrf_create_cuda_workspace, parsec_zpotrf,
                                                            NULL);
 #else
-    parsec_zpotrf->_g_cuda_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpotrf->_g_cuda_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
 #if defined(DPLASMA_HAVE_HIP)
     /* It doesn't cost anything to define these infos if we have HIP but
      * don't have GPUs on the current machine, so we do it non-conditionally */
-    parsec_zpotrf->_g_hip_handles_infokey = parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
     snprintf(workspace_info_name, 64, "DPLASMA::ZPOTRF(%d)::WS", uid++);
     parsec_zpotrf->_g_hip_workspaces_infokey = parsec_info_register(&parsec_per_device_infos, workspace_info_name,
                                                            zpotrf_destroy_hip_workspace, NULL,
                                                            zpotrf_create_hip_workspace, parsec_zpotrf,
                                                            NULL);
 #else
-    parsec_zpotrf->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
     parsec_zpotrf->_g_hip_workspaces_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
     int shape = 0;

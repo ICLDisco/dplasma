@@ -11,6 +11,7 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 #include "cores/core_blas.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
@@ -24,6 +25,12 @@
 #include "ztrmm_RUT.h"
 
 #define MAX_SHAPES 2
+
+/* The task classes are the same in all the variants */
+static const dplasma_incarnation_t ztrmm_incarnations[] = {
+    DPLASMA_INCARNATIONS("ztrmm", dplasma_ztrmm)
+    DPLASMA_INCARNATIONS("zgemm", dplasma_zgemm)
+};
 
 /**
  *******************************************************************************
@@ -101,8 +108,8 @@ dplasma_ztrmm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
                    parsec_tiled_matrix_t *B )
 {
     parsec_taskpool_t *parsec_tp = NULL;
-    dplasma_data_collection_t * ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t * ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t * ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
 
     /* Check input arguments */
     if (side != dplasmaLeft && side != dplasmaRight) {
@@ -184,27 +191,6 @@ dplasma_ztrmm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
         }
     }
 
-    /*
-     * All ztrmm variants declare the same hidden HIP handle key.  The taskpool
-     * structs keep the generated globals in the same prefix, so this mirrors
-     * the existing common ddescA/ddescB handling below instead of duplicating
-     * the assignment in each of the eight constructor branches.
-     */
-#if defined(DPLASMA_HAVE_HIP)
-    ((parsec_ztrmm_LLN_taskpool_t*)parsec_tp)->_g_hip_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-    ((parsec_ztrmm_LLN_taskpool_t*)parsec_tp)->_g_hip_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
-#if defined(DPLASMA_HAVE_CUDA)
-    ((parsec_ztrmm_LLN_taskpool_t*)parsec_tp)->_g_cuda_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
-#else
-    ((parsec_ztrmm_LLN_taskpool_t*)parsec_tp)->_g_cuda_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
-
     /* When supporting LAPACK we can't assume both matrixes have the same layout, e.g. LDA.
      * Therefore, generate types for both.
      */
@@ -221,6 +207,12 @@ dplasma_ztrmm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
 
     assert(shape == MAX_SHAPES);
 
+    if( PARSEC_SUCCESS != dplasma_add_incarnations(parsec_tp, ztrmm_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(ztrmm_incarnations)) ) {
+        dplasma_error("dplasma_ztrmm_New", "the runtime refused an incarnation");
+        dplasma_ztrmm_Destruct(parsec_tp);
+        return NULL;
+    }
     return parsec_tp;
 }
 

@@ -12,9 +12,24 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 
 #include "ztrtri_L.h"
 #include "ztrtri_U.h"
+
+static const dplasma_incarnation_t ztrtri_L_incarnations[] = {
+    DPLASMA_INCARNATIONS("trtri_ztrsmR", dplasma_ztrsm)
+    DPLASMA_INCARNATIONS("trtri_zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("trtri_ztrsmL", dplasma_ztrsm)
+    DPLASMA_CPU_INCARNATION("trtri_ztrtri", dplasma_ztrtri)
+};
+
+static const dplasma_incarnation_t ztrtri_U_incarnations[] = {
+    DPLASMA_INCARNATIONS("ztrsmL", dplasma_ztrsm)
+    DPLASMA_INCARNATIONS("zgemm", dplasma_zgemm)
+    DPLASMA_INCARNATIONS("ztrsmR", dplasma_ztrsm)
+    DPLASMA_CPU_INCARNATION("ztrtri", dplasma_ztrtri)
+};
 
 #define MAX_SHAPES 2
 
@@ -115,6 +130,13 @@ dplasma_ztrtri_New( dplasma_enum_t uplo,
     }
     assert(shape == MAX_SHAPES);
 
+    if( PARSEC_SUCCESS != ((dplasmaLower == uplo)
+                           ? dplasma_add_incarnations(parsec_trtri, ztrtri_L_incarnations, DPLASMA_NB_INCARNATIONS(ztrtri_L_incarnations))
+                           : dplasma_add_incarnations(parsec_trtri, ztrtri_U_incarnations, DPLASMA_NB_INCARNATIONS(ztrtri_U_incarnations))) ) {
+        dplasma_error("dplasma_ztrtri_New", "the runtime refused an incarnation");
+        dplasma_ztrtri_Destruct(parsec_trtri);
+        return NULL;
+    }
     return parsec_trtri;
 }
 

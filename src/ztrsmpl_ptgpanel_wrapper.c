@@ -14,7 +14,12 @@
 #include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
 
+#include "dplasma_zkernels.h"
 #include "ztrsmpl_ptgpanel.h"
+
+static const dplasma_incarnation_t ztrsmpl_ptgpanel_incarnations[] = {
+    DPLASMA_INCARNATIONS("B_GEMM", dplasma_zgemm)
+};
 
 /* Number of shapes registered below; must match the *_SHAPE defines of
  * ztrsmpl_ptgpanel.jdf */
@@ -78,11 +83,12 @@ dplasma_ztrsmpl_ptgpanel_New( const parsec_tiled_matrix_t *A,
     int nb = A->nb;
     int P = ((parsec_matrix_block_cyclic_t*)A)->grid.rows;
 
-    dplasma_data_collection_t * ddc_A    = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
     dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)IPIV);
-    dplasma_data_collection_t * ddc_B    = dplasma_wrap_gpu_data_collection(B);
+    dplasma_data_collection_t * ddc_B    = dplasma_wrap_data_collection(B);
 
     parsec_ztrsmpl_ptgpanel = parsec_ztrsmpl_ptgpanel_new(ddc_A, ddc_IPIV, ddc_B, P);
+
 
     /* The shapes must follow the order of the *_SHAPE defines of the JDF */
     int shape = 0;
@@ -126,6 +132,13 @@ dplasma_ztrsmpl_ptgpanel_New( const parsec_tiled_matrix_t *A,
 #else
     parsec_ztrsmpl_ptgpanel->_g_hip_handles_infokey = PARSEC_INFO_ID_UNDEFINED;
 #endif
+
+    if( PARSEC_SUCCESS != dplasma_add_incarnations((parsec_taskpool_t*)parsec_ztrsmpl_ptgpanel, ztrsmpl_ptgpanel_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(ztrsmpl_ptgpanel_incarnations)) ) {
+        dplasma_error("dplasma_ztrsmpl_ptgpanel_New", "the runtime refused an incarnation");
+        dplasma_ztrsmpl_ptgpanel_Destruct((parsec_taskpool_t*)parsec_ztrsmpl_ptgpanel);
+        return NULL;
+    }
 
     return (parsec_taskpool_t*)parsec_ztrsmpl_ptgpanel;
 }

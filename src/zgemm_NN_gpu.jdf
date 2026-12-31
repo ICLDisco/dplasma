@@ -427,7 +427,7 @@ BODY [type=CUDA]
     dplasma_cuda_handles_t *handles;
     handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
     assert(NULL != handles);
-    cublasSetStream( handles->cublas_handle, parsec_body.stream );
+    cublasSetStream( handles->cublas_handle, cuda_stream->cuda_stream );
     status = cublasZgemm_v2( handles->cublas_handle, dplasma_cublas_op(transA), dplasma_cublas_op(transB),
              tempmm, tempnn, tempkk,
              &lalpha, A, ldam,
@@ -444,14 +444,18 @@ BODY [type=CUDA]
         }
         assert(chore_id < 8*sizeof(this_task->chore_mask));
         __parsec_zgemm_NN_gpu_GEMM_task_t next_gemm;
-        memcpy(&next_gemm, this_task, sizeof(__parsec_zgemm_NN_gpu_GEMM_task_t));
-        next_gemm.locals.k.value = descC->mt -1;
+        memcpy(&next_gemm, this_task, sizeof(parsec_task_t));
+        next_gemm.storage.locals = *this_task->locals;
+        next_gemm.storage.data = *this_task->data;
+        next_gemm.locals = &next_gemm.storage.locals;
+        next_gemm.data = &next_gemm.storage.data;
+        next_gemm.locals->k.value = descC->mt -1;
         assert( PARSEC_DEV_CUDA == next_gemm.task_class->incarnations[chore_id].type );
         if(NULL != next_gemm.task_class->incarnations[chore_id].evaluate) {
             if( next_gemm.task_class->incarnations[chore_id].evaluate((parsec_task_t*)&next_gemm) ==
                 PARSEC_HOOK_RETURN_NEXT ) {
                     /* The next GEMM wants to run on the CPUs... */
-                    gpu_task->pushout |= (1 << 0);
+                    exec->pushout |= (1 << 0);
             }
         }
     }
@@ -506,14 +510,18 @@ BODY [type=HIP]
         }
         assert(chore_id < 8*sizeof(this_task->chore_mask));
         __parsec_zgemm_NN_gpu_GEMM_task_t next_gemm;
-        memcpy(&next_gemm, this_task, sizeof(__parsec_zgemm_NN_gpu_GEMM_task_t));
-        next_gemm.locals.k.value = descC->mt -1;
+        memcpy(&next_gemm, this_task, sizeof(parsec_task_t));
+        next_gemm.storage.locals = *this_task->locals;
+        next_gemm.storage.data = *this_task->data;
+        next_gemm.locals = &next_gemm.storage.locals;
+        next_gemm.data = &next_gemm.storage.data;
+        next_gemm.locals->k.value = descC->mt -1;
         assert( PARSEC_DEV_HIP == next_gemm.task_class->incarnations[chore_id].type );
         if(NULL != next_gemm.task_class->incarnations[chore_id].evaluate) {
             if( next_gemm.task_class->incarnations[chore_id].evaluate((parsec_task_t*)&next_gemm) ==
                 PARSEC_HOOK_RETURN_NEXT ) {
                     /* The next GEMM wants to run on the CPUs... */
-                    gpu_task->pushout |= (1 << 0);
+                    exec->pushout |= (1 << 0);
             }
         }
     }

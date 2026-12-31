@@ -13,6 +13,7 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 
 #include "ztrsm_LLN.h"
 #include "ztrsm_LLT.h"
@@ -24,6 +25,12 @@
 #include "ztrsm_RUT.h"
 
 #define MAX_SHAPES 2
+
+/* The task classes are the same in all the variants */
+static const dplasma_incarnation_t ztrsm_incarnations[] = {
+    DPLASMA_INCARNATIONS("ztrsm", dplasma_ztrsm)
+    DPLASMA_INCARNATIONS("zgemm", dplasma_zgemm)
+};
 
 /**
  *******************************************************************************
@@ -102,8 +109,8 @@ dplasma_ztrsm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
                    parsec_tiled_matrix_t *B )
 {
     parsec_taskpool_t *parsec_trsm = NULL;
-    dplasma_data_collection_t *ddc_A = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)A);
-    dplasma_data_collection_t *ddc_B = dplasma_wrap_gpu_data_collection((parsec_tiled_matrix_t*)B);
+    dplasma_data_collection_t *ddc_A = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)A);
+    dplasma_data_collection_t *ddc_B = dplasma_wrap_data_collection((parsec_tiled_matrix_t*)B);
 
     if ( side == dplasmaLeft ) {
         if ( uplo == dplasmaLower ) {
@@ -159,20 +166,14 @@ dplasma_ztrsm_New( dplasma_enum_t side,  dplasma_enum_t uplo,
         }
     }
 
-#if defined(DPLASMA_HAVE_CUDA)
-    ((parsec_ztrsm_LLN_taskpool_t*)parsec_trsm)->_g_cuda_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::CUDA::HANDLES", NULL);
-#else
-    ((parsec_ztrsm_LLN_taskpool_t*)parsec_trsm)->_g_cuda_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
-#if defined(DPLASMA_HAVE_HIP)
-    ((parsec_ztrsm_LLN_taskpool_t*)parsec_trsm)->_g_hip_handles_infokey =
-        parsec_info_lookup(&parsec_per_stream_infos, "DPLASMA::HIP::HANDLES", NULL);
-#else
-    ((parsec_ztrsm_LLN_taskpool_t*)parsec_trsm)->_g_hip_handles_infokey =
-        PARSEC_INFO_ID_UNDEFINED;
-#endif
+    if( PARSEC_SUCCESS != dplasma_add_incarnations(parsec_trsm, ztrsm_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(ztrsm_incarnations)) ) {
+        dplasma_error("dplasma_ztrsm_New", "the runtime refused an incarnation");
+        parsec_taskpool_free(parsec_trsm);
+        dplasma_unwrap_data_collection(ddc_A);
+        dplasma_unwrap_data_collection(ddc_B);
+        return NULL;
+    }
 
     int shape = 0;
     dplasma_setup_adtt_all_loc(ddc_A,

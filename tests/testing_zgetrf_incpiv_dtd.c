@@ -30,8 +30,9 @@ static int TILE_FULL,
            L_TILE_RECTANGLE;
 
 int
-parsec_core_getrf_incpiv(parsec_execution_stream_t *es, parsec_task_t * this_task)
+parsec_core_getrf_incpiv(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     int m;
     int n;
@@ -54,8 +55,9 @@ parsec_core_getrf_incpiv(parsec_execution_stream_t *es, parsec_task_t * this_tas
 }
 
 int
-parsec_core_gessm(parsec_execution_stream_t *es, parsec_task_t * this_task)
+parsec_core_gessm(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     int m;
     int n;
@@ -78,8 +80,9 @@ parsec_core_gessm(parsec_execution_stream_t *es, parsec_task_t * this_task)
 }
 
 int
-parsec_core_tstrf(parsec_execution_stream_t *es, parsec_task_t * this_task)
+parsec_core_tstrf(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     int m;
     int n;
@@ -109,8 +112,9 @@ parsec_core_tstrf(parsec_execution_stream_t *es, parsec_task_t * this_task)
 }
 
 int
-parsec_core_ssssm(parsec_execution_stream_t *es, parsec_task_t * this_task)
+parsec_core_ssssm(parsec_execution_stream_t *es, parsec_task_exec_t *exec)
 {
+    parsec_task_t *this_task = exec->task;
     (void)es;
     int m1;
     int n1;

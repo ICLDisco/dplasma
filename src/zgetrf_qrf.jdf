@@ -61,6 +61,8 @@ dplasma_log2(int n)
 
 %}
 
+#include "dplasma_zkernels.jdfi"
+
 ddescA [type = "dplasma_data_collection_t*"]
 descA  [type = "parsec_tiled_matrix_t*" hidden = on default = "((dplasma_data_collection_t*)ddescA)->dc_original"]
 ddescIPIV [type = "dplasma_data_collection_t*" aligned=ddescA]
@@ -163,7 +165,7 @@ swptrsm_u(k, n)
   READ  IP   <- IP zgetrf(k)  [ shape = %{ SHAPE_FROM_REMOTE(IPIV, k, k); %} ]
   RW    C    <- Ashm selector(k, k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
              -> ddescA(k, n)  [ shape = %{ SHAPE_WRITE_TILE(C, A, k, n); %} ]
-             -> ( k < (descA->mt-1) ) ? V zgemm(k, (k+1)..(descA->mt-1), n)
+             -> ( k < (descA->mt-1) ) ? B zgemm(k, (k+1)..(descA->mt-1), n)
 
   CTL   ctl  <- ( k > 0 ) ? ctl tile2panel(k-1, n)
 
@@ -217,7 +219,7 @@ ztrsm_l(k, m)
 
   RW   C  <- A selector(k, m, k)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
           -> ddescA(m, k)  [ shape = %{ SHAPE_WRITE_TILE(C, A, m, k); %} ]
-          -> ( k < (descA->nt-1) ) ? H zgemm(k, m, (k+1)..(descA->nt-1))
+          -> ( k < (descA->nt-1) ) ? A zgemm(k, m, (k+1)..(descA->nt-1))
 
 ; descA->nt - k - 1
 BODY
@@ -250,7 +252,7 @@ END
  *
  ********************************************************************************************/
 
-zgemm(k, m, n)
+zgemm(k, m, n) [implements = ZGEMM]
   /* Execution space */
   k = 0   .. minMNT
   m = k+1 .. descA->mt-1
@@ -261,8 +263,20 @@ zgemm(k, m, n)
 
   : descA(m, n)
 
-  READ H   <- C ztrsm_l(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
-  READ V   <- C swptrsm_u(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
+// Values of ZGEMM
+@transA = dplasmaNoTrans
+@transB = dplasmaNoTrans
+@M      = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb)
+@N      = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb)
+@K      = descA->mb
+@alpha  = -1.
+@lda    = LDA(ddescA, A)
+@ldb    = LDA(ddescA, B)
+@beta   = 1.
+@ldc    = LDA(ddescA, C)
+
+  READ A   <- C ztrsm_l(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, k); %} ]
+  READ B   <- C swptrsm_u(k, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, k, n); %} ]
 
   RW   C   <- (diagdom0 == 0) ? Ashm selector(k, m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
            <- !(diagdom0 == 0) ? A selector(k,   m, n)  [ shape = %{ SHAPE_FROM_REMOTE(A, m, n); %} ]
@@ -272,25 +286,6 @@ zgemm(k, m, n)
   CTL  ctl -> ( (diagdom1 == 0) && (n > (k+1)) ) ? ctl tile2panel(k, n)
 
 ; descA->nt - n - 1
-
-BODY
-{
-    int tempnn = ((n)==((descA->nt)-1)) ? ((descA->n)-(n*(descA->nb))) : (descA->nb);
-    int tempmm = ((m)==((descA->mt)-1)) ? ((descA->m)-(m*(descA->mb))) : (descA->mb);
-    int ldam = LDA(ddescA, H);
-    int ldam_C = LDA(ddescA, C);
-    int ldak = LDA(ddescA, V);
-
-    printlog("zgemm( k=%d, m=%d, n=%d )\n", k, m, n);
-
-    CORE_zgemm(dplasmaNoTrans, dplasmaNoTrans,
-               tempmm, tempnn, descA->mb,
-               -1., H /*(m, k)*/, ldam,
-                    V /*(k, n)*/, ldak,
-               1.,  C /*(m, n)*/, ldam_C );
-}
-END
-
 
 /*==========================================================================================
 

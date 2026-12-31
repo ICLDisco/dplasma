@@ -12,12 +12,19 @@
 #include "dplasma/types.h"
 #include "dplasma/types_lapack.h"
 #include "dplasmaaux.h"
+#include "dplasma_zkernels.h"
 #include "cores/core_blas.h"
 
 #include "zherk_LN.h"
 #include "zherk_LC.h"
 #include "zherk_UN.h"
 #include "zherk_UC.h"
+
+/* The task classes are the same in all the variants */
+static const dplasma_incarnation_t zherk_incarnations[] = {
+    DPLASMA_INCARNATIONS("zherk", dplasma_zherk)
+    DPLASMA_INCARNATIONS("zgemm", dplasma_zgemm)
+};
 
 #define MAX_SHAPES 2
 
@@ -152,6 +159,12 @@ dplasma_zherk_New( dplasma_enum_t uplo,
                                &shape);
     assert(shape == MAX_SHAPES);
 
+    if( PARSEC_SUCCESS != dplasma_add_incarnations(tp, zherk_incarnations,
+                                                   DPLASMA_NB_INCARNATIONS(zherk_incarnations)) ) {
+        dplasma_error("dplasma_zherk_New", "the runtime refused an incarnation");
+        dplasma_zherk_Destruct(tp);
+        return NULL;
+    }
     return tp;
 }
 
