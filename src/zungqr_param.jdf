@@ -11,7 +11,12 @@ extern "C" %{
  */
 #include "dplasma/config.h"
 #include "dplasmajdf.h"
+#include "dplasmaaux.h"
 #include "parsec/data_dist/matrix/matrix.h"
+
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+#include "cores/dplasma_zcores.h"
+#endif  /* defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP) */
 
 /* Define the different shapes this JDF is using */
 #define A_SHAPE 0
@@ -54,6 +59,10 @@ KT     [type = "int" hidden = on default = "descA->nt-1" ]
 KT2    [type = "int" hidden = on default = "dplasma_imin( KT, descQ->mt-2 )" ]
 
 p_work [type = "parsec_memory_pool_t *" size = "((sizeof(dplasma_complex64_t))*ib)*(descTT->nb)"]
+
+cuda_handles_infokey    [type = "int" hidden = on default = -1 ]
+hip_handles_infokey     [type = "int" hidden = on default = -1 ]
+gpu_workspaces_infokey  [type = "int" hidden = on default = -1 ]
 
 zlaset(m, n) [profile = off]
   /* Execution Space */
@@ -226,6 +235,68 @@ zttmqr(k, m, n)
           <- (type != 0) ? V zttmqr_in_V(k, m)  [ shape = %{ SHAPE_DATA(ADTT_REMOTE_S(A, A_UPPER, m, k)); %} ]
 
   READ  T <- T zttmqr_in_T(k, m)  [ shape = %{ SHAPE_FROM_REMOTE(TT, m, k); %} ]
+
+BODY [type=CUDA
+      evaluate=%{ return (type == DPLASMA_QR_KILLED_BY_TS) ? PARSEC_HOOK_RETURN_DONE : PARSEC_HOOK_RETURN_NEXT; %}]
+{
+    int tempnn  = ( n == descQ->nt-1 ) ? descQ->n - n * descQ->nb : descQ->nb;
+    int tempmm  = ( m == descQ->mt-1 ) ? descQ->m - m * descQ->mb : descQ->mb;
+    int tempAkn = ( k == descA->nt-1 ) ? descA->n - k * descA->nb : descA->nb;
+    int ldqk = LDA(ddescQ, A1);
+    int ldqm = LDA(ddescQ, A2);
+    int ldam = LDA(ddescA, V);
+    int ld_T = LDA(ddescTT, T);
+    dplasma_complex64_t *WORK, *WORKC;
+    dplasma_cuda_handles_t *handles = parsec_info_get(&gpu_stream->infos, cuda_handles_infokey);
+    assert(NULL != handles);
+
+    /* WORK (ib x nb) and WORKC (mb x ib), sized by the wrapper. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+    WORKC = WORK + (size_t)dplasma_imax(descQ->mb, descQ->nb) * ib;
+
+    if( DPLASMA_SUCCESS != dplasma_cuda_ztsmqr(dplasmaLeft, dplasmaNoTrans,
+                                             descQ->mb, tempnn, tempmm, tempnn, tempAkn, ib,
+                                             A1 /* descQ( p, n) */, ldqk,
+                                             A2 /* descQ( m, n) */, ldqm,
+                                             V  /* descA( m, k) */, ldam,
+                                             T  /* descTS(m, k) */, ld_T,
+                                             WORK, ib, WORKC, descQ->mb,
+                                             handles->cublas_handle, parsec_body.stream) )
+        return PARSEC_HOOK_RETURN_ERROR;
+}
+END
+
+BODY [type=HIP
+      evaluate=%{ return (type == DPLASMA_QR_KILLED_BY_TS) ? PARSEC_HOOK_RETURN_DONE : PARSEC_HOOK_RETURN_NEXT; %}]
+{
+    int tempnn  = ( n == descQ->nt-1 ) ? descQ->n - n * descQ->nb : descQ->nb;
+    int tempmm  = ( m == descQ->mt-1 ) ? descQ->m - m * descQ->mb : descQ->mb;
+    int tempAkn = ( k == descA->nt-1 ) ? descA->n - k * descA->nb : descA->nb;
+    int ldqk = LDA(ddescQ, A1);
+    int ldqm = LDA(ddescQ, A2);
+    int ldam = LDA(ddescA, V);
+    int ld_T = LDA(ddescTT, T);
+    dplasma_complex64_t *WORK, *WORKC;
+    dplasma_hip_handles_t *handles = parsec_info_get(&gpu_stream->infos, hip_handles_infokey);
+    assert(NULL != handles);
+
+    /* WORK (ib x nb) and WORKC (mb x ib), sized by the wrapper. */
+    WORK = (dplasma_complex64_t*)dplasma_gpu_stream_workspace(gpu_device, gpu_stream, gpu_workspaces_infokey);
+    if( NULL == WORK ) return PARSEC_HOOK_RETURN_AGAIN;
+    WORKC = WORK + (size_t)dplasma_imax(descQ->mb, descQ->nb) * ib;
+
+    if( DPLASMA_SUCCESS != dplasma_hip_ztsmqr(dplasmaLeft, dplasmaNoTrans,
+                                            descQ->mb, tempnn, tempmm, tempnn, tempAkn, ib,
+                                            A1 /* descQ( p, n) */, ldqk,
+                                            A2 /* descQ( m, n) */, ldqm,
+                                            V  /* descA( m, k) */, ldam,
+                                            T  /* descTS(m, k) */, ld_T,
+                                            WORK, ib, WORKC, descQ->mb,
+                                            handles->hipblas_handle, parsec_body.stream) )
+        return PARSEC_HOOK_RETURN_ERROR;
+}
+END
 
 BODY
 {

@@ -79,7 +79,7 @@ dplasma_zgetrf_ptgpanel_New( parsec_tiled_matrix_t *A,
     /* The code has to be fixed for N >> M */
     assert( A->m >= A->n );
 
-    dplasma_data_collection_t * ddc_A    = dplasma_wrap_gpu_data_collection(A);
+    dplasma_data_collection_t * ddc_A    = dplasma_wrap_data_collection(A);
     dplasma_data_collection_t * ddc_IPIV = dplasma_wrap_data_collection(IPIV);
 
     *info = 0;

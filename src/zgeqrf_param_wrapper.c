@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * @precisions normal z -> s d c
  *
@@ -118,6 +119,14 @@ dplasma_zgeqrf_param_New( dplasma_qrtree_t *qrtree,
     tp->_g_p_tau = (parsec_memory_pool_t*)malloc(sizeof(parsec_memory_pool_t));
     parsec_private_memory_init( tp->_g_p_tau, TS->nb * sizeof(dplasma_complex64_t) );
 
+    tp->_g_cuda_handles_infokey = dplasma_cuda_handles_infokey();
+    tp->_g_hip_handles_infokey = dplasma_hip_handles_infokey();
+    /* The device scratch of ztsmqr on each stream: WORK (ib x nb) and
+     * WORKC (mb x ib) in one buffer, see the GPU bodies. */
+    tp->_g_gpu_workspaces_infokey =
+        dplasma_gpu_stream_workspaces_register("ZGEQRF_PARAM", tp,
+                                               2 * (size_t)dplasma_imax(A->mb, A->nb) * ib * sizeof(dplasma_complex64_t));
+
     int shape = 0;
     dplasma_setup_adtt_all_loc( ddc_A,
                                 parsec_datatype_double_complex_t,
@@ -185,6 +194,7 @@ dplasma_zgeqrf_param_Destruct( parsec_taskpool_t *tp )
     parsec_private_memory_fini( parsec_zgeqrf_param->_g_p_tau  );
     free( parsec_zgeqrf_param->_g_p_work );
     free( parsec_zgeqrf_param->_g_p_tau  );
+    dplasma_gpu_stream_workspaces_unregister(parsec_zgeqrf_param->_g_gpu_workspaces_infokey);
 
     parsec_taskpool_free(tp);
 

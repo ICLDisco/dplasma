@@ -42,6 +42,12 @@ int main(int argc, char ** argv)
     PASTE_CODE_IPARAM_LOCALS(iparam);
     PASTE_CODE_FLOPS(FLOPS_ZGEQRF, ((DagDouble_t)M, (DagDouble_t)N));
 
+    if( check && M < N ) {
+        if( rank == 0 ) fprintf(stderr, "The QR solve check requires M >= N\n");
+        cleanup_parsec(parsec, iparam);
+        return 1;
+    }
+
     seed = getpid();
 #if defined(PARSEC_HAVE_MPI)
     /* If we are in a distributed run, broadcast the seed of rank 0 */
@@ -49,6 +55,7 @@ int main(int argc, char ** argv)
 #endif  /* defined(PARSEC_HAVE_MPI) */
 
     LDA = max(M, LDA);
+    LDB = max(M, LDB);
     /* initializing matrix structure */
     parsec_matrix_tabular_t dcA;
     parsec_matrix_tabular_init(&dcA, PARSEC_MATRIX_COMPLEX_DOUBLE,
@@ -73,16 +80,16 @@ int main(int argc, char ** argv)
                                rank, MB, NB, LDA, N, 0, 0,
                                M, N, P, nodes/P, KP, KQ, IP, JQ));
 
-    /* Check the solution */
+    /* GEQRS applies Q^H to all M rows, then solves in the first N rows. */
     PASTE_CODE_ALLOCATE_MATRIX(dcB, check,
         parsec_matrix_block_cyclic, (&dcB, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, MB, NB, LDB, NRHS, 0, 0,
-                               N, NRHS, P, nodes/P, KP, KQ, IP, JQ));
+                               M, NRHS, P, nodes/P, KP, KQ, IP, JQ));
 
     PASTE_CODE_ALLOCATE_MATRIX(dcX, check,
         parsec_matrix_block_cyclic, (&dcX, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
                                rank, MB, NB, LDB, NRHS, 0, 0,
-                               N, NRHS, P, nodes/P, KP, KQ, IP, JQ));
+                               M, NRHS, P, nodes/P, KP, KQ, IP, JQ));
 
     /* matrix generation */
     if(loud > 3) printf("+++ Generate matrices ... ");
@@ -106,11 +113,13 @@ int main(int argc, char ** argv)
 
     if( check ) {
         if(loud > 2) printf("+++ Generate the Q ...");
+        if( gpus > 0 )
+            dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., &dcQ.super );
+        PASTE_CODE_REGISTER_MATRIX(dcQ);
         dplasma_zungqr( parsec,
                         (parsec_tiled_matrix_t *)&dcA,
                         (parsec_tiled_matrix_t *)&dcT,
                         (parsec_tiled_matrix_t *)&dcQ);
-        PASTE_CODE_REGISTER_MATRIX(dcQ);
         if(loud > 2) printf("Done\n");
 
         if(loud > 2) printf("+++ Solve the system ...");
@@ -119,10 +128,7 @@ int main(int argc, char ** argv)
         dplasma_zlacpy( parsec, dplasmaUpperLower,
                         (parsec_tiled_matrix_t *)&dcX, (parsec_tiled_matrix_t *)&dcB );
         PASTE_CODE_REGISTER_MATRIX(dcB);
-        dplasma_zgeqrs( parsec,
-                       (parsec_tiled_matrix_t *)&dcA,
-                       (parsec_tiled_matrix_t *)&dcT,
-                       (parsec_tiled_matrix_t *)&dcX);
+        ret |= dplasma_zgeqrs( parsec, &dcA.super, &dcT.super, &dcX.super );
         if(loud > 2) printf("Done\n");
 
         /* Check the orthogonality, factorization and the solution */
@@ -244,7 +250,9 @@ check_factorization(parsec_context_t *parsec, int loud,
     /* Extract the R */
     dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., (parsec_tiled_matrix_t *)&R);
     PASTE_CODE_REGISTER_MATRIX(R);
-    dplasma_zlacpy( parsec, dplasmaUpper, A, (parsec_tiled_matrix_t *)&R );
+    parsec_tiled_matrix_t *leading_square = parsec_tiled_matrix_submatrix(A, 0, 0, N, N);
+    int copy_status = dplasma_zlacpy( parsec, dplasmaUpper, leading_square, &R.super );
+    free(leading_square);
 
     /* Perform Residual = Aorig - Q*R */
     dplasma_zgemm( parsec, dplasmaNoTrans, dplasmaNoTrans,
@@ -265,7 +273,7 @@ check_factorization(parsec_context_t *parsec, int loud,
         printf("-- ||A-QR||_oo/(||A||_oo.N.eps) = %e \n", result );
     }
 
-    if ( isnan(result) || isinf(result) || (result > 60.0) ) {
+    if ( copy_status != 0 || isnan(result) || isinf(result) || (result > 60.0) ) {
         if ( loud ) printf("-- Factorization is suspicious ! \n");
         info_factorization = 1;
     }
@@ -288,28 +296,40 @@ static int check_solution( parsec_context_t *parsec, int loud,
     double Anorm = 0.0;
     double Bnorm = 0.0;
     double Xnorm, result;
-    int m = dcB->m;
+    parsec_tiled_matrix_t *solution = parsec_tiled_matrix_submatrix(dcX, 0, 0, dcA->n, dcX->n);
+    int least_squares = dcA->m > dcA->n;
     double eps = LAPACKE_dlamch_work('e');
 
     Anorm = dplasma_zlange(parsec, dplasmaInfNorm, dcA);
     Bnorm = dplasma_zlange(parsec, dplasmaInfNorm, dcB);
-    Xnorm = dplasma_zlange(parsec, dplasmaInfNorm, dcX);
+    Xnorm = dplasma_zlange(parsec, dplasmaInfNorm, solution);
 
-    /* Compute b - A*x */
-    dplasma_zgemm( parsec, dplasmaNoTrans, dplasmaNoTrans, -1.0, dcA, dcX, 1.0, dcB);
+    /* A least-squares residual need not vanish, but it must be orthogonal
+     * to the columns of A. Reuse the solution storage for its projection. */
+    int status = dplasma_zgemm( parsec, dplasmaNoTrans, dplasmaNoTrans,
+                                -1.0, dcA, solution, 1.0, dcB );
+    if( least_squares && status == 0 )
+        status = dplasma_zgemm( parsec, dplasmaConjTrans, dplasmaNoTrans,
+                                1.0, dcA, dcB, 0.0, solution );
+    if( status != 0 ) {
+        free(solution);
+        return 1;
+    }
 
-    Rnorm = dplasma_zlange(parsec, dplasmaInfNorm, dcB);
+    Rnorm = dplasma_zlange(parsec, dplasmaInfNorm, least_squares ? solution : dcB);
+    free(solution);
 
-    result = Rnorm / ( ( Anorm * Xnorm + Bnorm ) * m * eps ) ;
+    result = Rnorm / ( ( Anorm * Xnorm + Bnorm ) * dcA->n * eps ) ;
 
     if ( loud > 2 ) {
         printf("============\n");
         printf("Checking the Residual of the solution \n");
         if ( loud > 3 )
-            printf( "-- ||A||_oo = %e, ||X||_oo = %e, ||B||_oo= %e, ||A X - B||_oo = %e\n",
+            printf( "-- ||A||_oo = %e, ||X||_oo = %e, ||B||_oo= %e, residual norm = %e\n",
                     Anorm, Xnorm, Bnorm, Rnorm );
 
-        printf("-- ||Ax-B||_oo/((||A||_oo||x||_oo+||B||_oo).N.eps) = %e \n", result);
+        printf("-- ||%s||_oo/((||A||_oo||X||_oo+||B||_oo).N.eps) = %e\n",
+               least_squares ? "A'*(B-AX)" : "B-AX", result);
     }
 
     if (  isnan(Xnorm) || isinf(Xnorm) || isnan(result) || isinf(result) || (result > 60.0) ) {

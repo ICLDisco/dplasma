@@ -138,12 +138,14 @@ int main(int argc, char ** argv)
     if(loud > 3) printf("Done\n");
 
     if(loud > 3) printf("+++ Generate Q ... ");
+    if( gpus > 0 )
+        dplasma_zlaset( parsec, dplasmaUpperLower, 0., 0., &dcQ.super );
+    PASTE_CODE_REGISTER_MATRIX(dcQ);
     dplasma_zunglq_param( parsec, &qrtree,
                           (parsec_tiled_matrix_t *)&dcA,
                           (parsec_tiled_matrix_t *)&dcTS,
                           (parsec_tiled_matrix_t *)&dcTT,
                           (parsec_tiled_matrix_t *)&dcQ);
-    PASTE_CODE_REGISTER_MATRIX(dcQ);
     if(loud > 3) printf("Done\n");
 
     ret |= check_orthogonality( parsec, (rank == 0) ? loud : 0,
