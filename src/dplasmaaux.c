@@ -14,6 +14,8 @@
 #include <string.h>
 #include <pthread.h>
 #include "parsec/utils/mca_param.h"
+#include "parsec/data_internal.h"
+#include "parsec/mca/device/device.h"
 #include "dplasmaaux.h"
 #include "parsec/utils/show_help.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
@@ -149,6 +151,132 @@ int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp)
                        (NULL == tp->taskpool_name) ? "(anonymous)" : tp->taskpool_name);
     }
     return rc;
+}
+
+typedef enum dplasma_device_policy_e {
+    DPLASMA_DEVICE_FOLLOW_DATA,
+    DPLASMA_DEVICE_ALWAYS,
+    DPLASMA_DEVICE_NEVER
+} dplasma_device_policy_t;
+
+static pthread_once_t dplasma_device_policy_once = PTHREAD_ONCE_INIT;
+static dplasma_device_policy_t dplasma_device_memory_bound = DPLASMA_DEVICE_FOLLOW_DATA;
+
+static void dplasma_device_policy_register(void)
+{
+    char *policy = NULL;
+    (void)parsec_mca_param_reg_string_name("dplasma", "device_memory_bound",
+        "Where the memory-bound operations (copies, scalings, additions, rank-1 updates, norms, "
+        "row interchanges) run when the process has a device: \"data\" follows the data, running "
+        "on a device only the tasks whose tile is already owned by one or prefers one; \"always\" "
+        "lets all their tasks use the devices; \"never\" keeps them on the CPU. The compute-bound "
+        "operations are not affected. Default \"data\".",
+        false, false, "data", &policy);
+    if( NULL == policy || 0 == strcmp(policy, "data") )
+        dplasma_device_memory_bound = DPLASMA_DEVICE_FOLLOW_DATA;
+    else if( 0 == strcmp(policy, "always") )
+        dplasma_device_memory_bound = DPLASMA_DEVICE_ALWAYS;
+    else if( 0 == strcmp(policy, "never") )
+        dplasma_device_memory_bound = DPLASMA_DEVICE_NEVER;
+    else
+        parsec_fatal("dplasma_device_memory_bound \"%s\" is not one of data, always or never", policy);
+}
+
+static dplasma_device_policy_t dplasma_device_policy(void)
+{
+    pthread_once(&dplasma_device_policy_once, dplasma_device_policy_register);
+    return dplasma_device_memory_bound;
+}
+
+/* The device types DPLASMA has bodies for. */
+static const uint32_t dplasma_built_device_types = 0
+#if defined(DPLASMA_HAVE_CUDA)
+    | PARSEC_DEV_CUDA
+#endif
+#if defined(DPLASMA_HAVE_HIP)
+    | PARSEC_DEV_HIP
+#endif
+    ;
+
+uint32_t dplasma_device_types(void)
+{
+    uint32_t types = 0;
+    if( 0 == dplasma_built_device_types )
+        return 0;
+    for( uint32_t i = 0; i < parsec_nb_devices; i++ ) {
+        parsec_device_module_t *device = parsec_mca_device_get(i);
+        if( NULL != device )
+            types |= device->type & dplasma_built_device_types;
+    }
+    return types;
+}
+
+static int dplasma_tile_on_device(const parsec_data_t *tile)
+{
+    if( NULL == tile )
+        return 0;
+    /* Unset devices are negative, which no device index matches. */
+    parsec_device_module_t *preferred = parsec_mca_device_get((uint32_t)tile->preferred_device);
+    parsec_device_module_t *owner = parsec_mca_device_get((uint32_t)tile->owner_device);
+    return (NULL != preferred && (preferred->type & dplasma_built_device_types)) ||
+           (NULL != owner && (owner->type & dplasma_built_device_types));
+}
+
+static int dplasma_matrix_on_device(const parsec_tiled_matrix_t *A, int uplo)
+{
+    if( NULL == A || NULL == A->data_map || 0 == A->lmt )
+        return 0;
+
+    for( int i = 0; i < A->nb_local_tiles; ++i ) {
+        const parsec_data_t *tile = A->data_map[i];
+        if( !dplasma_tile_on_device(tile) )
+            continue;
+        /* Submatrices share the data map, and the column-major keys, of their parent. */
+        int row = (int)(tile->key % A->lmt) - A->i / A->mb;
+        int col = (int)(tile->key / A->lmt) - A->j / A->nb;
+        if( row < 0 || row >= A->mt || col < 0 || col >= A->nt )
+            continue;
+        if( (dplasmaUpper == uplo && row > col) || (dplasmaLower == uplo && row < col) )
+            continue;
+        return 1;
+    }
+    return 0;
+}
+
+int dplasma_device_allowed(dplasma_workload_t workload, int uplo,
+                           const parsec_tiled_matrix_t *A,
+                           const parsec_tiled_matrix_t *B)
+{
+    dplasma_device_policy_t policy = dplasma_device_policy();
+    if( 0 == dplasma_device_types() )
+        return 0;
+    if( DPLASMA_COMPUTE_BOUND == workload )
+        return 1;
+    switch( policy ) {
+    case DPLASMA_DEVICE_ALWAYS: return 1;
+    case DPLASMA_DEVICE_NEVER:  return 0;
+    default: break;
+    }
+    return dplasma_matrix_on_device(A, uplo) || dplasma_matrix_on_device(B, uplo);
+}
+
+int dplasma_device_evaluate(const parsec_data_t *tile)
+{
+    dplasma_device_policy_t policy = dplasma_device_policy();
+    if( 0 == dplasma_device_types() )
+        return PARSEC_HOOK_RETURN_NEXT;
+    switch( policy ) {
+    case DPLASMA_DEVICE_ALWAYS: return PARSEC_HOOK_RETURN_DONE;
+    case DPLASMA_DEVICE_NEVER:  return PARSEC_HOOK_RETURN_NEXT;
+    default: break;
+    }
+    return dplasma_tile_on_device(tile) ? PARSEC_HOOK_RETURN_DONE : PARSEC_HOOK_RETURN_NEXT;
+}
+
+void dplasma_taskpool_set_devices(parsec_taskpool_t *tp, int allowed)
+{
+    if( !allowed )
+        tp->devices_index_mask = 1 << 0;
 }
 
 int

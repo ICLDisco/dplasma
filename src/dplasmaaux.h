@@ -154,6 +154,85 @@ extern void *dplasma_pcomm;
  */
 int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp);
 
+/**
+ * @defgroup dplasma_device_placement Where DPLASMA runs its tasks
+ *
+ * Every operation with device bodies follows one rule, chosen by the work it
+ * does per entry of its matrices:
+ *
+ * - Compute-bound operations (GEMM, TRSM, TRMM, the factorizations, ...) do
+ *   O(n) or O(nb) work per entry, so moving a tile to a device pays off. They
+ *   may use every device, and PaRSEC places each task by data affinity and
+ *   load.
+ *
+ * - Memory-bound operations (copies, scalings, additions, rank-1 updates,
+ *   norms, row interchanges, ...) do O(1) work per entry, so moving a tile
+ *   costs more than processing it on the host. They follow the data: their
+ *   taskpool may use the devices only if one of its matrices has a tile on a
+ *   device, and then a task runs on a device only if the tile it writes is
+ *   already on one.
+ *
+ * A wrapper decides once, before building its taskpool:
+ *
+ *     int on_device = dplasma_device_allowed(DPLASMA_MEMORY_BOUND, uplo, A, B);
+ *     ddc_A = dplasma_wrap_data_collection(A);
+ *     ...
+ *     dplasma_taskpool_set_devices(tp, on_device);
+ *
+ * and the device bodies of a memory-bound JDF decline the tasks whose tile is
+ * on the host:
+ *
+ *     BODY [type=CUDA evaluate=%{ return dplasma_device_evaluate(descA->super.data_of(&descA->super, m, n)); %}]
+ *
+ * None of this looks at a tile when there is no device: dplasma_device_types()
+ * is then 0 and every decision is "CPU". That covers a DPLASMA built without
+ * CUDA or HIP (at compile time), and a process without accelerators or with
+ * its devices disabled (at run time).
+ *
+ * The MCA parameter dplasma_device_memory_bound overrides the rule for the
+ * memory-bound operations: "data" (the default) follows the data, "always"
+ * lets all their tasks use the devices, and "never" keeps them on the CPU.
+ * @{
+ */
+
+/** The kind of work an operation does, which decides its device rule. */
+typedef enum dplasma_workload_e {
+    DPLASMA_COMPUTE_BOUND,
+    DPLASMA_MEMORY_BOUND
+} dplasma_workload_t;
+
+/**
+ * The device types (PARSEC_DEV_CUDA, PARSEC_DEV_HIP) that DPLASMA has bodies
+ * for and PaRSEC has enabled in this process, 0 if none. Call it after
+ * parsec_init().
+ */
+uint32_t dplasma_device_types(void);
+
+/**
+ * Whether a taskpool doing workload on A, and on B unless it is NULL, may use
+ * the devices. For a memory-bound workload, only the existing local tiles in
+ * the part uplo (dplasmaUpper, dplasmaLower or dplasmaUpperLower, by tile) of
+ * A and B are looked at; a submatrix counts only the tiles in its range.
+ */
+int dplasma_device_allowed(dplasma_workload_t workload, int uplo,
+                           const parsec_tiled_matrix_t *A,
+                           const parsec_tiled_matrix_t *B);
+
+/**
+ * The evaluate function of the device body of a memory-bound task writing
+ * tile: PARSEC_HOOK_RETURN_DONE lets it run on a device, and
+ * PARSEC_HOOK_RETURN_NEXT sends it to the next incarnation.
+ */
+int dplasma_device_evaluate(const parsec_data_t *tile);
+
+/**
+ * Apply the result of dplasma_device_allowed() to tp: when allowed is 0, tp
+ * runs on the CPU only. Call it before giving tp to a context.
+ */
+void dplasma_taskpool_set_devices(parsec_taskpool_t *tp, int allowed);
+
+/** @} */
+
 #define dplasma_wait_until_completion( object ) \
     do {                                        \
         parsec_context_start( object );         \
