@@ -66,6 +66,12 @@ void *dplasma_create_hip_handles(void *obj, void *_n)
 
     new = malloc(sizeof(dplasma_hip_handles_t));
     new->hipblas_handle = hipblas_handle;
+    /* The norm kernels expect the counter at the end of the scratch to start at 0. */
+    if( hipSuccess != hipMalloc(&new->norm_scratch, dplasma_hip_tile_norm_scratch_size()) ||
+        hipSuccess != hipMemset(new->norm_scratch, 0, dplasma_hip_tile_norm_scratch_size()) ) {
+        parsec_fatal("Unable to allocate the scratch of the HIP norm kernels");
+        return NULL;
+    }
 
     return new;
 }
@@ -75,5 +81,6 @@ void dplasma_destroy_hip_handles(void *_h, void *_n)
     dplasma_hip_handles_t *handles = (dplasma_hip_handles_t*)_h;
     (void)_n;
     hipblasDestroy(handles->hipblas_handle);
+    if( NULL != handles->norm_scratch ) hipFree(handles->norm_scratch);
     free(handles);
 }

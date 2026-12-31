@@ -11,6 +11,19 @@
 #include "common.h"
 #include "parsec/data_dist/matrix/sym_two_dim_rectangle_cyclic.h"
 #include "parsec/data_dist/matrix/two_dim_rectangle_cyclic.h"
+#include "dplasmaaux.h"
+
+/* The memory-bound operations use the GPUs only for a matrix that is already
+ * on one, or prefers one. uplo is the part of A that it stores. */
+static void advise_on_gpus( parsec_context_t *parsec, parsec_matrix_uplo_t uplo, parsec_tiled_matrix_t *A )
+{
+#if defined(DPLASMA_HAVE_CUDA) || defined(DPLASMA_HAVE_HIP)
+    dplasma_advise_data_on_device( parsec, uplo, A,
+                                   (parsec_tiled_matrix_unary_op_t)dplasma_advise_data_on_device_ops_2D, NULL );
+#else
+    (void)parsec; (void)uplo; (void)A;
+#endif
+}
 
 int main(int argc, char ** argv)
 {
@@ -60,6 +73,7 @@ int main(int argc, char ** argv)
         PASTE_CODE_REGISTER_MATRIX(dcA0);
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  3872);
         PASTE_CODE_REGISTER_MATRIX(dcA);
+        advise_on_gpus( parsec, dplasmaUpperLower, (parsec_tiled_matrix_t *)&dcA );
         if(loud > 2) printf("Done\n");
 
         for(i=0; i<4; i++) {
@@ -136,6 +150,36 @@ int main(int argc, char ** argv)
             }
         }
 
+        /*
+         * A NaN anywhere makes every norm NaN, as in LAPACK: one NaN inside
+         * a random matrix, then a matrix made of NaN only.
+         */
+        dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA, 3872);
+        for(u=0; u<2; u++) {
+            const char *what = (0 == u) ? "one NaN" : "NaN matrix";
+            if( 0 == u ) {
+                /* A view starts on a tile: the first element of the middle tile. */
+                parsec_tiled_matrix_t *elem = parsec_tiled_matrix_submatrix( (parsec_tiled_matrix_t *)&dcA,
+                                                                             (dcA.super.mt/2) * MB, (dcA.super.nt/2) * NB, 1, 1 );
+                dplasma_zlaset( parsec, dplasmaUpperLower, NAN, NAN, elem );
+                free(elem);
+            } else {
+                dplasma_zlaset( parsec, dplasmaUpperLower, NAN, NAN, (parsec_tiled_matrix_t *)&dcA );
+            }
+            for(i=0; i<4; i++) {
+                normdag = dplasma_zlange(parsec, norms[i], (parsec_tiled_matrix_t *)&dcA);
+                if ( rank == 0 ) {
+                    if ( isnan(normdag) ) {
+                        printf(" ----- TESTING ZLANGE (%s, %s) ... SUCCESS !\n", normsstr[i], what);
+                    } else {
+                        printf("       Ndag = %e, expected nan\n", normdag );
+                        printf(" ----- TESTING ZLANGE (%s, %s) ... FAILED !\n", normsstr[i], what);
+                        ret |= 1;
+                    }
+                }
+            }
+        }
+
         PASTE_CODE_FREE_MATRIX(dcA);
     }
 
@@ -159,6 +203,7 @@ int main(int argc, char ** argv)
         for(u=0; u<2; u++) {
             dplasma_zplrnt( parsec, 0., (parsec_tiled_matrix_t *)&dcA, 3872);
             PASTE_CODE_REGISTER_MATRIX(dcA);
+            advise_on_gpus( parsec, dplasmaUpperLower, (parsec_tiled_matrix_t *)&dcA );
 
             for(d=0; d<2; d++) {
                 for(i=0; i<4; i++) {
@@ -244,6 +289,7 @@ int main(int argc, char ** argv)
 
             dplasma_zplgsy( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcA, 3872);
             PASTE_CODE_REGISTER_MATRIX(dcA);
+            advise_on_gpus( parsec, uplos[u], (parsec_tiled_matrix_t *)&dcA );
 
             for(i=0; i<4; i++) {
                 if ( rank == 0 ) {
@@ -300,6 +346,20 @@ int main(int argc, char ** argv)
                 }
             }
 
+            dplasma_zlaset( parsec, uplos[u], NAN, NAN, (parsec_tiled_matrix_t *)&dcA );
+            for(i=0; i<4; i++) {
+                normdag = dplasma_zlansy(parsec, norms[i], uplos[u], (parsec_tiled_matrix_t *)&dcA);
+                if ( rank == 0 ) {
+                    if ( isnan(normdag) ) {
+                        printf(" ----- TESTING ZLANSY (%s, %s, NaN matrix) ... SUCCESS !\n", uplostr[u], normsstr[i]);
+                    } else {
+                        printf("       Ndag = %e, expected nan\n", normdag );
+                        printf(" ----- TESTING ZLANSY (%s, %s, NaN matrix) ... FAILED !\n", uplostr[u], normsstr[i]);
+                        ret |= 1;
+                    }
+                }
+            }
+
             PASTE_CODE_FREE_MATRIX(dcA);
         }
     }
@@ -324,6 +384,7 @@ int main(int argc, char ** argv)
 
             dplasma_zplghe( parsec, 0., uplos[u], (parsec_tiled_matrix_t *)&dcA, 3872);
             PASTE_CODE_REGISTER_MATRIX(dcA);
+            advise_on_gpus( parsec, uplos[u], (parsec_tiled_matrix_t *)&dcA );
 
             for(i=0; i<4; i++) {
                 if ( rank == 0 ) {

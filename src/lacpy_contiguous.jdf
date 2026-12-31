@@ -1,0 +1,27 @@
+extern "C" %{
+/*
+ * Copyright (c) 2026 NVIDIA Corporation. All rights reserved.
+ */
+#include <string.h>
+%}
+
+dest [type = "parsec_data_collection_t *"]
+input [type = "const unsigned char *"]
+output [type = "unsigned char *"]
+bytes [type = "size_t"]
+regions
+
+/* The synchronous caller owns both arrays and publishes the host write
+ * after all regions finish. The descriptor only supplies task locality. */
+COPY_REGION(region)
+  region = 0 .. regions-1
+  : dest(0, 0)
+
+BODY
+{
+    size_t chunk = (bytes / regions) & ~(size_t)63;
+    size_t offset = region * chunk;
+    size_t length = (region == regions - 1) ? bytes - offset : chunk;
+    memmove(output + offset, input + offset, length);
+}
+END

@@ -2,6 +2,7 @@
  * Copyright (c) 2011-2022 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2013      Inria. All rights reserved.
  *
  * @precisions normal z -> z c
@@ -171,6 +172,16 @@ dplasma_zlanhe_New( dplasma_enum_t norm,
     dplasma_add2arena_rectangle( &((parsec_zlansy_taskpool_t*)parsec_zlanhe)->arenas_datatypes[PARSEC_zlansy_ELT_ADT_IDX],
                                  elt * sizeof(double), PARSEC_ARENA_ALIGNMENT_SSE,
                                  parsec_datatype_double_t, elt, 1, -1 );
+
+    /* Moving A to a device costs more than the norm unless A is
+     * already on one. */
+    if( !dplasma_tiles_on_device( (parsec_taskpool_t*)parsec_zlanhe, uplo, (parsec_tiled_matrix_t*)A ) )
+        (void)parsec_taskpool_trim_chores( (parsec_taskpool_t*)parsec_zlanhe, "*:gpu" );
+
+#if defined(DPLASMA_HAVE_CUDA) && !defined(DPLASMA_HAVE_CUDA_KERNELS)
+    /* The device bodies of STEP1 are DPLASMA's own CUDA kernels. */
+    (void)parsec_taskpool_trim_chores( (parsec_taskpool_t*)parsec_zlanhe, "STEP1:cuda" );
+#endif
 
     return (parsec_taskpool_t*)parsec_zlanhe;
 }

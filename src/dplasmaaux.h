@@ -127,6 +127,22 @@ int dplasma_aux_free_comm(void);
  */
 extern void *dplasma_pcomm;
 
+int dplasma_lacpy_default_regions(void);
+/* Serial copies win below these sizes: memmove for compact arrays, LAPACK
+ * for strided or triangular ones. */
+#define DPLASMA_LACPY_MEMMOVE_CROSSOVER ((size_t)4 * 1024 * 1024)
+#define DPLASMA_LACPY_STRIDED_CROSSOVER ((size_t)1024 * 1024)
+int dplasma_lacpy_region_count(parsec_context_t *context, size_t bytes, size_t crossover,
+                               int requested);
+int dplasma_lacpy_contiguous(parsec_context_t *context, parsec_data_collection_t *dest,
+                             const void *input, void *output, size_t bytes, int requested);
+/* Copy columns in regions > 1 parallel host tasks. The arrays must not share
+ * an element; leading dimensions are in elements. */
+int dplasma_lacpy_columns(parsec_context_t *context, parsec_data_collection_t *dest,
+                          dplasma_enum_t uplo, int rows, int cols, size_t element,
+                          const void *input, size_t input_ld,
+                          void *output, size_t output_ld, int regions);
+
 /**
  * Apply the process-wide "dplasma_trim_chores" MCA parameter to a taskpool that
  * has not been given to a context yet.
@@ -153,6 +169,16 @@ extern void *dplasma_pcomm;
  *         placement cannot pass without having got it.
  */
 int dplasma_taskpool_trim_chores_from_mca(parsec_taskpool_t *tp);
+
+/**
+ * Whether a local tile in the part uplo of A (dplasmaUpper, dplasmaLower or
+ * dplasmaUpperLower, by tile) is owned by, or prefers, a CUDA or HIP device
+ * that tp may use. Memory-bound operations take their device path only then:
+ * moving host tiles to a device costs more than the operation itself. Only the existing local tile handles
+ * are inspected, and a submatrix counts only the tiles in its range.
+ */
+int dplasma_tiles_on_device(const parsec_taskpool_t *tp, dplasma_enum_t uplo,
+                            const parsec_tiled_matrix_t *A);
 
 #define dplasma_wait_until_completion( object ) \
     do {                                        \

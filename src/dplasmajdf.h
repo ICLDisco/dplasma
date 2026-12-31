@@ -2,10 +2,12 @@
  * Copyright (c) 2020-2024 The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  */
 #ifndef _DPLASMAJDF_H_
 #define _DPLASMAJDF_H_
 
+#include <math.h>
 #include "dplasma.h"
 #include "dplasmaaux.h"
 #include "cores/core_blas.h"
@@ -18,6 +20,12 @@
 #define dplasma_csqrt csqrtf
 #define dplasma_dsqrt sqrt
 #define dplasma_ssqrt sqrtf
+
+/* Larger of two values; NaN if either one is, as LAPACK's norms. */
+static inline double dplasma_nanmax( double a, double b )
+{
+    return ( a > b || isnan(a) ) ? a : b;
+}
 
 #define QUOTEME_(x) #x
 #define QUOTEME(x) QUOTEME_(x)
